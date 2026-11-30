@@ -4,13 +4,13 @@ import RDModels
 import SwiftUI
 
 /// 앱 목록의 한 줄: 아이콘, 앱 이름(프로젝트 이름은 보조), 스킴, [빌드해서 게시], 최신 게시 버전과 시각.
-/// 게시 취소·이전 빌드·연결 해제처럼 가끔 쓰는 동작은 더 보기 메뉴에 둔다.
+/// 빌드 삭제·이전 빌드·연결 해제처럼 가끔 쓰는 동작은 더 보기 메뉴에 둔다.
 struct AppRow: View {
     let entry: AppListEntry
     let projects: ProjectsModel?
     var expanded = false
     var toggleOlder: () -> Void = {}
-    let unpublish: (LibraryBuild) -> Void
+    let deleteBuild: (LibraryBuild) -> Void
     let showInfo: (LibraryBuild) -> Void
     let removeProject: (ConnectedProject) -> Void
     let connectAgents: (ConnectedProject) -> Void
@@ -119,9 +119,9 @@ struct AppRow: View {
                         Text("게시 \(old.descriptor.publishedAt.formatted(date: .abbreviated, time: .shortened))")
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button("게시 취소") { unpublish(old) }
+                        Button("빌드 삭제…", role: .destructive) { deleteBuild(old) }
                             .controlSize(.small)
-                            .accessibilityLabel("\(old.descriptor.displayName) \(old.descriptor.publishedAt.formatted(date: .abbreviated, time: .shortened)) 빌드 게시 취소")
+                            .accessibilityLabel("\(old.descriptor.displayName) \(old.descriptor.publishedAt.formatted(date: .abbreviated, time: .shortened)) 빌드 삭제")
                     }
                     .font(.callout)
                 }
@@ -282,7 +282,7 @@ struct AppRow: View {
                 Divider()
             }
             if let build {
-                Button("게시 취소…", role: .destructive) { unpublish(build) }
+                Button("빌드 삭제…", role: .destructive) { deleteBuild(build) }
             }
             if let controls {
                 Button("연결 해제…", role: .destructive) { removeProject(controls) }

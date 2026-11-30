@@ -55,6 +55,7 @@ MCP가 없으면 `~/Library/Application Support/RemoteDebug/agent/rd`로 같은 
 ## 하는 일
 
 - **빌드와 게시**: 프로젝트 폴더나 `.xcodeproj`, `.xcworkspace`를 Mac 창이나 Dock 아이콘에 끌어 놓으면 스킴을 읽고 `xcodebuild`로 Debug 기기용 빌드를 만들어 게시한다. 연결한 프로젝트는 목록에 남고, Xcode에서 기기용 Debug로 빌드할 때마다 결과를 자동으로 가져온다. 창을 닫아도 메뉴 막대에 남는다.
+- **빌드 삭제**: Mac의 **앱** 화면에서 최신 빌드는 **더 보기 → 빌드 삭제…**, 이전 빌드는 해당 행의 **빌드 삭제…**로 삭제한다. Mac의 배포용 IPA를 제거하고 해당 빌드의 설치 세션을 종료한다. 원본 파일, 프로젝트 연결, iPhone에 설치한 앱은 유지된다.
 - **iPhone에 설치**: iPhone 앱이 게시된 빌드를 앱별로 묶어 아이콘과 함께 보여 주고 설치한다. 다른 앱의 무선 설치는 실제 iPhone에서 확인했다.
 - **iPhone 앱 자체 설치**: Mac의 **iPhone 앱 설치…**가 이 저장소의 iPhone 앱을 사용자의 서명 팀으로 빌드해 케이블로 연결한 iPhone에 설치한다([설정 문서](docs/setup.md#mac-앱으로-iphone-앱-설치)).
 - **iPhone 앱 업데이트**: RemoteDebug 앱은 자기 VPN으로는 스스로 업데이트하지 못한다. 설치 중에 iOS가 터널을 멈추기 때문이다. 대신 Mac이 공식 Tailscale 앱을 거치는 업데이트 페이지를 내준다([설정 문서](docs/setup.md#iphone-앱-업데이트)).

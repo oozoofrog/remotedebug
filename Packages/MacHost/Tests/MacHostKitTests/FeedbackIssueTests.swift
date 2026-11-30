@@ -717,7 +717,7 @@ import Testing
         let names = AgentMCPServer.tools.compactMap { $0["name"] as? String }
         #expect(names == ["remotedebug_status", "remotedebug_pairing_code", "remotedebug_pair_requests", "remotedebug_pair_decide",
                           "remotedebug_push_file", "remotedebug_push_link", "remotedebug_files", "remotedebug_schemes", "remotedebug_build",
-                          "remotedebug_feedback_setup", "remotedebug_feedback_checklist", "remotedebug_feedback_issue",
+                          "remotedebug_feedback_setup", "remotedebug_update_setup", "remotedebug_feedback_checklist", "remotedebug_feedback_issue",
                           "remotedebug_device_logs", "remotedebug_import_diagnostics", "remotedebug_crash_logs"])
         let tool = try #require(AgentMCPServer.tools.first { $0["name"] as? String == "remotedebug_feedback_issue" })
         let schema = try #require(tool["inputSchema"] as? [String: Any])
@@ -729,7 +729,7 @@ import Testing
 
         let script = AgentScript.text(agentDir: "/tmp/agent", bundleID: "com.example.host")
         #expect(script.contains("issue <기록 id> [confirm] | issues | issue-target <경로>\n") && !script.contains("auto-on") && !script.contains("owner/repo"))
-        #expect(script.contains("push|connect|schemes|build|feedback|issue-target)"))
+        #expect(script.contains("push|connect|schemes|build|feedback|update-setup|issue-target)"))
         let usage = AgentScript.usage(script: "/tmp/rd", container: "/tmp/App.xcodeproj")
         for text in [AgentScript.feedbackGuidance, usage, AgentScript.globalSkill(script: "/tmp/rd")] {
             #expect(!text.contains("auto-on") && !text.contains("|clear|") && !text.contains("`repo`"), "바꾸는 명령을 알려 주지 않는다")

@@ -46,7 +46,7 @@ struct AppsView: View {
 
     @State private var choosingFolder = false
     @State private var choosingProject = false
-    @State private var buildToUnpublish: LibraryBuild?
+    @State private var buildToDelete: LibraryBuild?
     @State private var projectToRemove: ConnectedProject?
     @State private var buildToInspect: LibraryBuild?
     @State private var showingAgentInstall = false
@@ -148,16 +148,21 @@ struct AppsView: View {
             return true
         }
         .confirmationDialog(
-            "게시를 취소할까요?",
-            isPresented: Binding(get: { buildToUnpublish != nil }, set: { if !$0 { buildToUnpublish = nil } }),
-            presenting: buildToUnpublish
+            "빌드를 삭제할까요?",
+            isPresented: Binding(get: { buildToDelete != nil }, set: { if !$0 { buildToDelete = nil } }),
+            presenting: buildToDelete
         ) { build in
-            Button("게시 취소", role: .destructive) {
+            Button("삭제", role: .destructive) {
                 Task { await model.unpublish(build.id) }
             }
             Button("돌아가기", role: .cancel) {}
         } message: { build in
-            Text("\(build.descriptor.displayName) \(build.descriptor.version) (\(build.descriptor.buildNumber)): iPhone의 빌드 목록에서 빠지고, 진행 중인 설치는 끊깁니다. 원본 파일은 그대로 둡니다.")
+            let d = build.descriptor
+            let published = d.publishedAt.formatted(date: .abbreviated, time: .standard)
+            let detail = String(localized: "\(d.displayName) \(d.version) (\(d.buildNumber)) · 게시 \(published)\nMac에서 배포용 IPA를 삭제합니다. 원본 파일과 iPhone에 설치된 앱은 유지됩니다.")
+            let downloading = model.installsInProgress.contains { $0.buildId == build.id }
+            let warning = downloading ? "\n" + String(localized: "이 빌드를 받는 중인 iPhone의 전송이 중단됩니다.") : ""
+            Text(verbatim: detail + warning)
         }
         .confirmationDialog(
             "연결을 해제할까요?",
@@ -254,7 +259,7 @@ struct AppsView: View {
                             projects: projects,
                             expanded: entry.group.map { expandedApps.contains($0.bundleId) } ?? false,
                             toggleOlder: { if let id = entry.group?.bundleId { expandedApps.formSymmetricDifference([id]) } },
-                            unpublish: { buildToUnpublish = $0 },
+                            deleteBuild: { buildToDelete = $0 },
                             showInfo: { buildToInspect = $0 },
                             removeProject: { projectToRemove = $0 },
                             connectAgents: connectAgents)

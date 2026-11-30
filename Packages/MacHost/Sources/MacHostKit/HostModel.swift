@@ -1278,7 +1278,7 @@ public final class HostModel {
         do {
             try await library.unpublish(id: id)
         } catch {
-            lastError = String(localized: "게시를 취소하지 못했습니다: \(Self.message(for: error))")
+            lastError = String(localized: "빌드를 삭제하지 못했습니다: \(Self.message(for: error))")
         }
         await refreshLibrary()
     }

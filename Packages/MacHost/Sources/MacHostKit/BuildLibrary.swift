@@ -600,9 +600,14 @@ public actor BuildLibrary {
                     try await host.unpublish(buildID: id)
                 } catch where HostErrorText.isBuildNotFound(error) {}
             }
-            try? FileManager.default.removeItem(at: paths.ipaURL(forBuildID: id))
-            builds.removeAll { $0.id == id }
-            try saveIndex()
+            // A retry can find the IPA already removed after an index write failed.
+            let ipa = paths.ipaURL(forBuildID: id)
+            if unlink(ipa.path) != 0, errno != ENOENT {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            let remaining = builds.filter { $0.id != id }
+            try index.save(Index(builds: remaining))
+            builds = remaining
         }
     }
 

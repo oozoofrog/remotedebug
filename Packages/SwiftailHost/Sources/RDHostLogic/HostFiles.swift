@@ -111,9 +111,12 @@ extension HostLogic {
 
     public func unpublish(buildID: String) throws {
         try locked {
-            guard let build = builds.removeValue(forKey: buildID) else { throw HostErrors.make("build_not_found") }
+            guard let build = builds[buildID] else { throw HostErrors.make("build_not_found") }
+            if unlink(build.file.path) != 0, errno != ENOENT {
+                throw HostErrors.make("internal", "배포용 IPA 사본을 삭제하지 못했습니다.")
+            }
+            builds.removeValue(forKey: buildID)
             for session in sessions.values where session.buildID == buildID { failSession(session) }
-            try? FileManager.default.removeItem(atPath: build.file.path)
         }
     }
 

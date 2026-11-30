@@ -55,6 +55,7 @@ Rules for agents:
 ## What it does
 
 - **Build and publish**: drop a project folder, `.xcodeproj`, or `.xcworkspace` on the Mac window or Dock icon. The app reads the schemes, builds a Debug device build with `xcodebuild`, and publishes it. Connected projects stay listed, and every Debug device build you make in Xcode is picked up automatically. The app stays in the menu bar after you close the window.
+- **Delete a build**: On the **Apps** screen on Mac, choose **Show More → Delete Build…** for the latest build, or **Delete Build…** next to an older build. This removes its distribution IPA and ends its open install sessions. It preserves the original file, the project connection, and the app installed on iPhone.
 - **Install on iPhone**: the iPhone app shows published builds (grouped by app, with the app icon) and installs them. Over-the-air installs of other apps were confirmed on a real iPhone.
 - **Install the iPhone app itself**: **iPhone 앱 설치…** (Install iPhone app) on the Mac builds the iPhone app from this repository with your signing team and installs it on a cabled iPhone ([setup](docs/setup.md#mac-앱으로-iphone-앱-설치)).
 - **Updating the iPhone app**: the RemoteDebug app cannot update itself over its own VPN; iOS stops the tunnel during the install. The Mac serves an update page through the official Tailscale app instead ([setup](docs/setup.md#iphone-앱-업데이트)).

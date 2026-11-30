@@ -119,7 +119,7 @@ import Testing
 
     @Test func scriptKeepsIdsAndAddresses() {
         let script = AgentScript.text(agentDir: "/tmp/rd", bundleID: "com.example")
-        #expect(script.contains("push|connect|schemes|build|feedback|issue-target) case \"$path\""))
+        #expect(script.contains("push|connect|schemes|build|feedback|update-setup|issue-target) case \"$path\""))
     }
 }
 

@@ -250,36 +250,36 @@
         }
       }
     },
-    "%@ %@ (%@): iPhone의 빌드 목록에서 빠지고, 진행 중인 설치는 끊깁니다. 원본 파일은 그대로 둡니다.": {
+    "%@ %@ (%@) · 게시 %@\nMac에서 배포용 IPA를 삭제합니다. 원본 파일과 iPhone에 설치된 앱은 유지됩니다.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ %2$@ (%3$@): It will be removed from the build list on iPhone, and any installation in progress will be interrupted. The original file is left as is."
+            "value": "%1$@ %2$@ (%3$@) · Published %4$@\nDeletes the distribution IPA from this Mac. The original file and the app installed on iPhone are kept."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ %2$@ (%3$@): iPhoneのビルド一覧から削除され、進行中のインストールは中断されます。元のファイルはそのまま残ります。"
+            "value": "%1$@ %2$@ (%3$@) · 公開日時：%4$@\nこの Mac から配布用 IPA を削除します。元のファイルと iPhone にインストール済みのアプリは残ります。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "new",
-            "value": "%1$@ %2$@ (%3$@): iPhone의 빌드 목록에서 빠지고, 진행 중인 설치는 끊깁니다. 원본 파일은 그대로 둡니다."
+            "value": "%@ %@ (%@) · 게시 %@\nMac에서 배포용 IPA를 삭제합니다. 원본 파일과 iPhone에 설치된 앱은 유지됩니다."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ %2$@（%3$@）：将从 iPhone 的构建列表中移除，进行中的安装会中断。原始文件保持不变。"
+            "value": "%1$@ %2$@ (%3$@) · 发布于 %4$@\n将从此 Mac 删除用于分发的 IPA。原始文件和 iPhone 上已安装的 App 将保留。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ %2$@ (%3$@)：會從 iPhone 的建置列表中移除，進行中的安裝也會中斷。原始檔案不受影響。"
+            "value": "%1$@ %2$@ (%3$@) · 發佈於 %4$@\n將從這部 Mac 刪除用於發佈的 IPA。原始檔案和 iPhone 上已安裝的 App 會保留。"
           }
         }
       }
@@ -318,36 +318,36 @@
         }
       }
     },
-    "%@ %@ 빌드 게시 취소": {
+    "%@ %@ 빌드 삭제": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unpublish %1$@ %2$@ build"
+            "value": "Delete %1$@ build published %2$@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ %2$@のビルドの公開を取り消す"
+            "value": "%2$@ に公開した %1$@ のビルドを削除"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "new",
-            "value": "%1$@ %2$@ 빌드 게시 취소"
+            "value": "%@ %@ 빌드 삭제"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消发布 %1$@ %2$@ 构建"
+            "value": "删除于 %2$@ 发布的 %1$@ 构建"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消發布 %1$@ %2$@ 建置"
+            "value": "刪除於 %2$@ 發佈的 %1$@ 建置"
           }
         }
       }
@@ -13657,62 +13657,6 @@
         }
       }
     },
-    "게시 취소": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unpublish"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "公開を取り消す"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "取消发布"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "取消發布"
-          }
-        }
-      }
-    },
-    "게시 취소…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unpublish…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "公開を取り消す…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "取消发布…"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "取消發布…"
-          }
-        }
-      }
-    },
     "게시 폴더 밖의 파일은 게시할 수 없습니다. 빌드를 다시 가져오세요.": {
       "localizations": {
         "en": {
@@ -13765,62 +13709,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "這是未發布的建置。"
-          }
-        }
-      }
-    },
-    "게시를 취소하지 못했습니다: %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't unpublish: %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "公開の取り消しに失敗しました: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法取消发布：%@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "無法取消發布：%@"
-          }
-        }
-      }
-    },
-    "게시를 취소할까요?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unpublish?"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "公開を取り消しますか?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要取消发布吗？"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要取消發布嗎？"
           }
         }
       }
@@ -20751,6 +20639,40 @@
         }
       }
     },
+    "빌드 삭제…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Build…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ビルドを削除…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "빌드 삭제…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除构建…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除建置…"
+          }
+        }
+      }
+    },
     "빌드 정보…": {
       "localizations": {
         "en": {
@@ -20971,6 +20893,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在檢查並發布建置"
+          }
+        }
+      }
+    },
+    "빌드를 삭제하지 못했습니다: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t delete the build: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ビルドを削除できませんでした：%@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "빌드를 삭제하지 못했습니다: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法删除构建：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法刪除建置：%@"
+          }
+        }
+      }
+    },
+    "빌드를 삭제할까요?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this build?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このビルドを削除しますか？"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "빌드를 삭제할까요?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除此构建？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要刪除此建置嗎？"
           }
         }
       }
@@ -21419,6 +21409,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法讀取照片。"
+          }
+        }
+      }
+    },
+    "삭제": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "삭제"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除"
           }
         }
       }
@@ -28496,6 +28520,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "已安裝此建置"
+          }
+        }
+      }
+    },
+    "이 빌드를 받는 중인 iPhone의 전송이 중단됩니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloads of this build in progress on iPhone will stop."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このビルドをダウンロード中の iPhone では、転送が中断されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "new",
+            "value": "이 빌드를 받는 중인 iPhone의 전송이 중단됩니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在 iPhone 上下载此构建的传输将中断。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在 iPhone 上下載此建置的傳輸將中斷。"
           }
         }
       }

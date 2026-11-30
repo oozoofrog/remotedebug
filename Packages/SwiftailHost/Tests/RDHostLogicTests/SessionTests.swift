@@ -5,6 +5,25 @@ import Testing
 
 @Suite("게시 빌드와 설치 세션")
 struct SessionTests {
+    @Test func failedSnapshotDeletionKeepsBuildForRetry() async throws {
+        let fixture = try HostFixture()
+        let request = try fixture.writeBuild()
+        let id = try fixture.host.publish(request)
+        let snapshot = URL(fileURLWithPath: fixture.host.snapshotDirectory).appendingPathComponent(id + ".ipa")
+        let fm = FileManager.default
+        try fm.removeItem(at: snapshot)
+        try fm.createDirectory(at: snapshot, withIntermediateDirectories: false)
+        expectError("internal") { try fixture.host.unpublish(buildID: id) }
+        let list: BuildsResponse = try decode(await fixture.request("/v1/builds"))
+        #expect(list.builds.map(\.id) == [id])
+
+        try fm.removeItem(at: snapshot)
+        try fixture.host.unpublish(buildID: id)
+        let after: BuildsResponse = try decode(await fixture.request("/v1/builds"))
+        #expect(after.builds.isEmpty)
+        #expect(fm.fileExists(atPath: request.ipaPath))
+    }
+
     @Test("게시 검증과 사본 불변 및 설명 교체")
     func 게시검증() async throws {
         let fixture = try HostFixture()

@@ -246,6 +246,32 @@ struct BuildLibrarySafetyTests {
         #expect(try JSONFile<BuildLibrary.Index>(url: env.paths.buildsFile).load()?.builds.count == 3)
     }
 
+    @Test(arguments: [false, true])
+    func failedDeleteCanBeRetried(indexWriteFails: Bool) async throws {
+        let env = try make("delete-retry")
+        let ids = try await importThree(env)
+        let target = ids[1]
+        let ipa = env.paths.ipaURL(forBuildID: target)
+        let blocked = indexWriteFails ? env.paths.buildsFile : ipa
+        let fm = FileManager.default
+        let original = try Data(contentsOf: blocked)
+        try fm.removeItem(at: blocked)
+        try fm.createDirectory(at: blocked, withIntermediateDirectories: false)
+
+        await #expect(throws: (any Error).self) { try await env.lib.unpublish(id: target) }
+        #expect(await env.lib.builds.contains { $0.id == target })
+        #expect(fm.fileExists(atPath: blocked.path))
+        #expect(fm.fileExists(atPath: ipa.path) == !indexWriteFails)
+
+        try fm.removeItem(at: blocked)
+        try original.write(to: blocked)
+        try await env.lib.unpublish(id: target)
+        let fresh = restarted(env)
+        try await fresh.load()
+        #expect(Set(await fresh.builds.map(\.id)) == [ids[0], ids[2]])
+        #expect(!fm.fileExists(atPath: ipa.path))
+    }
+
     @Test func republishFailureKeepsTheBuild() async throws {
         let env = try make("republish-fail")
         let ids = try await importThree(env)

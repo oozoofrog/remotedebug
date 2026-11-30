@@ -84,7 +84,7 @@ struct AppWiringTests {
     @Test func rootViewRendersWithTheAppModel() throws {
         let delegate = try #require(AppDelegate.shared)
         let model = try #require(delegate.model)
-        let host = NSHostingView(rootView: RootView(selection: .builds).environment(model))
+        let host = NSHostingView(rootView: RootView(selection: .apps).environment(model))
         host.frame = NSRect(x: 0, y: 0, width: 960, height: 640)
         host.layoutSubtreeIfNeeded()
     }

@@ -181,7 +181,7 @@ extension ScreenTests {
         #expect(!SharingIssueBanner.shows(StatusGuidance(kind: .stopped, title: "", message: ""), selection: .network))
     }
 
-    /// 앱 화면: 연결한 프로젝트와 게시한 빌드가 각각 한 줄이다. 게시 취소는 줄에 드러나지 않고 더 보기 메뉴에 있다.
+    /// 앱 화면: 연결한 프로젝트와 게시한 빌드가 각각 한 줄이다. 빌드 삭제는 줄에 드러나지 않고 더 보기 메뉴에 있다.
     @Test(.timeLimit(.minutes(1)))
     func appsScreenShowsProjectsAndBuildsAsRows() async throws {
         let tmp = try UITempDir("apps")
@@ -203,7 +203,7 @@ extension ScreenTests {
         #expect(texts.contains { $0.hasPrefix("1.4.0 (128) · 게시 ") })
         #expect(texts.filter { $0.hasPrefix("프로필 만료") }.count == 1, "만료가 30일 안인 빌드만 보인다: \(texts)")
         #expect(!texts.contains { $0.contains("Debug-iphoneos 폴더") }, "구성 근거는 빌드 정보에만 있다")
-        #expect(AXTree.buttons("게시 취소", in: view).isEmpty, "게시 취소는 더 보기 메뉴 안에 있다")
+        #expect(AXTree.buttons("빌드 삭제…", in: view).isEmpty, "빌드 삭제는 더 보기 메뉴 안에 있다")
         await model.shutdown()
     }
 
