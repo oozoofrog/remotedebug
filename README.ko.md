@@ -29,6 +29,8 @@ Mac 앱의 **에이전트에 설치…**는 Claude Code와 Codex에 MCP 서버 `
 | `remotedebug_crash_logs` | iPhone이 보낸 크래시 기록과 피드백의 목록과 원문. `id`와 `handled`를 주면 문의를 처리했다고 표시하고, 그날부터 90일 뒤에 기록과 첨부를 지운다 |
 | `remotedebug_push_file`, `remotedebug_push_link` | 페어링한 iPhone에 파일(`file_path`)이나 링크(`url`, 선택 `title`)를 보낸다. 선택 `project`(연결한 프로젝트의 이름이나 `.xcodeproj`·`.xcworkspace` 경로)를 주면 그 프로젝트 구역에, 비우면 공통 구역에 넣는다 |
 | `remotedebug_files` | 보낸 목록을 구역과 함께 본다. 선택 `project`로 한 구역만 본다 |
+| `remotedebug_review_request` | 봇의 초안 묶음(동영상 여러 개, 썸네일 여러 개, `.vtt` 자막, `summary`, `metadata`, 선택 `review_url`)을 iPhone **검토** 탭에 올리고 알림을 보낸다. 사용자가 iPhone에서 승인, 수정 요청(메모), 보류로 답하면 `callback_url`(이 Mac의 루프백 주소만)과 `decision_file`로 온다. 답을 정하는 도구는 없다 |
+| `remotedebug_reviews`, `remotedebug_review_withdraw`, `remotedebug_review_redeliver` | 검토 목록과 답(`id`, `state`, `source_bot`), 철회, 마지막 답을 웹훅으로 다시 보내기 |
 
 MCP가 없으면 `~/Library/Application Support/RemoteDebug/agent/rd`로 같은 명령을 쓴다(`rd status`, `rd build <프로젝트> [스킴] [업데이트 내역|내역 파일]`, `rd pair`, `rd requests`, `rd deny <id>`, `rd push <파일> [프로젝트]`, `rd link <주소> [이름] [프로젝트]`, `rd files [프로젝트]`).
 

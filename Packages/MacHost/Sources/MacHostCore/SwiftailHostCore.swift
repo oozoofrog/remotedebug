@@ -380,6 +380,16 @@ public final class SwiftailHostCore: HostCore, Sendable {
         try await Self.detached { try session.logic.unpublishResource(id: id) }
     }
 
+    public func publishReview(_ request: ReviewPublishRequest) async throws {
+        let session = try current()
+        _ = try await Self.detached { try session.logic.publishReview(request) }
+    }
+
+    public func unpublishReview(id: String) async throws {
+        let session = try current()
+        try await Self.detached { try session.logic.unpublishReview(id: id) }
+    }
+
     public func setAgentBoard(_ board: Data) async throws {
         try current().logic.setAgentBoard(board)
     }

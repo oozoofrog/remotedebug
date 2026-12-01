@@ -655,6 +655,8 @@ private let otherInfo = Examples.info
             "https://\(hostFQDN)/v1/info", "https://\(hostFQDN)/v1/builds",
             // 파일 목록은 빌드 목록 뒤에 따로 받는다.
             "https://\(hostFQDN)/v1/resources",
+            // 검토 목록(addenda U). 이전 Mac은 404라 검토 탭을 숨긴다.
+            "https://\(hostFQDN)/v1/reviews",
             // 목록을 받은 뒤 쌓인 진단 로그를 보낸다.
             "https://\(hostFQDN)/v1/logs",
         ])

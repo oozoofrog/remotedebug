@@ -188,6 +188,52 @@ public struct AgentMCPServer: Sendable {
                 "handled": ["type": "boolean", "description": "id와 함께 준다. true면 문의를 처리했다고 표시해 \(CrashLogStore.handledRetentionDays)일 뒤에 기록과 첨부가 지워지게 하고, false면 표시를 지운다. 주지 않으면 읽기만 한다"],
             ] as [String: Any], "required": [String]()] as [String: Any],
         ],
+        [
+            "name": "remotedebug_review_request",
+            "description": "봇이 만든 초안(동영상, 이미지, 썸네일, VTT 자막, 웹 주소)을 페어링한 iPhone의 RemoteDebug 앱 검토 탭에 올리고 알림을 보낸다. 사용자가 iPhone에서 승인(approve), 수정 요청(revise, 메모 포함), 보류(hold)로 답하면 callback_url(이 Mac의 주소만)로 POST하고 decision_file에 JSON을 쓴다. 답은 remotedebug_reviews로도 읽는다. 같은 source_bot의 같은 item_id를 다시 보내면 새 수정본(revision)이 되고 대기로 돌아간다. 이 도구로 답을 정할 수는 없다(사용자만 iPhone에서 정한다). 동영상·이미지는 iPhone 앱이 Mac에서 직접 받아 보이므로 다른 포트나 브라우저가 필요 없다.",
+            "inputSchema": ["type": "object", "properties": [
+                "title": ["type": "string", "description": "검토 제목(200바이트까지)"],
+                "summary": ["type": "string", "description": "요약(선택, 8KB까지, 여러 줄)"],
+                "review_url": ["type": "string", "description": "웹에서 볼 https 주소(선택). 미디어만으로도 된다"],
+                "metadata": ["type": "array", "description": "메타데이터 줄(선택, 32개까지): [키, 값] 또는 {key, value}", "items": [:] as [String: Any]],
+                "media": ["type": "array", "description": "붙일 파일(선택, 16개까지). 동영상 mp4·mov·m4v, 이미지 png·jpg·heic·gif·webp, 자막 vtt", "items": ["type": "object", "properties": [
+                    "file_path": ["type": "string", "description": "이 Mac의 절대 경로"],
+                    "role": ["type": "string", "description": "primary(기본, 상세 화면) 또는 thumbnail(목록 그림, 이미지만, 5MB까지)"],
+                    "label": ["type": "string", "description": "화면 이름(선택): 본편 16:9, 쇼츠 9:16, 썸네일 A, 본편 자막"],
+                    "id": ["type": "string", "description": "미디어 id(선택, 영문·숫자·_·-). 비우면 m1, m2…"],
+                    "for_media": ["type": "string", "description": "자막이 붙는 동영상의 id(선택). 비우면 모든 동영상"],
+                ] as [String: Any], "required": ["file_path"]] as [String: Any]] as [String: Any],
+                "item_id": ["type": "string", "description": "봇의 항목 키(선택, 영문·숫자·.·_·:·-). 같은 키로 다시 보내면 새 수정본"],
+                "source_bot": ["type": "string", "description": "보낸 봇 이름(선택, 예: 스위프티)"],
+                "project": projectProperty,
+                "callback_url": ["type": "string", "description": "답을 POST할 이 Mac의 주소(선택, http(s)://127.0.0.1·localhost·[::1]만)"],
+                "callback_token": ["type": "string", "description": "callback_url에 Authorization: Bearer로 싣는 값(선택). Mac 키체인에만 둔다"],
+                "decision_file": ["type": "string", "description": "답을 JSON으로 쓸 절대 경로(선택). 폴더는 있어야 한다"],
+            ] as [String: Any], "required": ["title"]] as [String: Any],
+        ],
+        [
+            "name": "remotedebug_reviews",
+            "description": "검토 요청 목록이나 하나(id). 항목마다 state(pending, held, approved, revisionRequested, withdrawn), revision, decision(답, 메모, 기기, 시각), history, delivery(웹훅 전달: pending, delivered, failed와 lastError)가 있다.",
+            "inputSchema": ["type": "object", "properties": [
+                "id": ["type": "string", "description": "검토 id(rv_…)나 item_id(선택). 주면 그 항목만"],
+                "state": ["type": "string", "description": "pending(기본, 대기·보류), held, done(승인·수정 요청), all"],
+                "source_bot": ["type": "string", "description": "이 봇의 항목만(선택)"],
+            ] as [String: Any], "required": [String]()] as [String: Any],
+        ],
+        [
+            "name": "remotedebug_review_withdraw",
+            "description": "검토 요청을 철회한다. iPhone 목록에서 빠지고 답을 받지 않는다.",
+            "inputSchema": ["type": "object", "properties": [
+                "id": ["type": "string", "description": "검토 id나 item_id"],
+            ] as [String: Any], "required": ["id"]] as [String: Any],
+        ],
+        [
+            "name": "remotedebug_review_redeliver",
+            "description": "마지막 답을 callback_url로 다시 보내고 decision_file을 다시 쓴다(전달에 실패했을 때).",
+            "inputSchema": ["type": "object", "properties": [
+                "id": ["type": "string", "description": "검토 id나 item_id"],
+            ] as [String: Any], "required": ["id"]] as [String: Any],
+        ],
     ] }
 
     static var projectProperty: [String: Any] { [
@@ -332,6 +378,30 @@ public struct AgentMCPServer: Sendable {
             }
             if name == "remotedebug_update_setup" {
                 let data = await send("update-setup", arguments["project_path"] as? String ?? "", "", "")
+                let ok = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["ok"] as? Bool ?? false
+                return result(["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]], "isError": !ok])
+            }
+            if name == "remotedebug_review_request" {
+                // 셋째 줄: 등록 내용(한 줄 JSON). 키 이름은 MCP의 snake_case 그대로 넘긴다(Mac이 둘 다 읽는다).
+                var spec = arguments
+                spec.removeValue(forKey: "confirm")
+                guard let json = try? JSONSerialization.data(withJSONObject: spec) else {
+                    return Self.encode(["jsonrpc": "2.0", "id": id, "error": ["code": -32602, "message": "검토 내용을 읽을 수 없습니다."]])
+                }
+                let data = await send("review", "", String(decoding: json, as: UTF8.self), "")
+                let ok = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["ok"] as? Bool ?? false
+                return result(["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]], "isError": !ok])
+            }
+            if name == "remotedebug_reviews" || name == "remotedebug_review_withdraw" || name == "remotedebug_review_redeliver" {
+                let key = Self.oneLine(arguments["id"])
+                let data: Data
+                switch name {
+                case "remotedebug_reviews":
+                    data = key.isEmpty ? await send("reviews", Self.oneLine(arguments["state"]), Self.oneLine(arguments["source_bot"]), "")
+                        : await send("review-show", key, "", "")
+                case "remotedebug_review_withdraw": data = await send("review-withdraw", key, "", "")
+                default: data = await send("review-redeliver", key, "", "")
+                }
                 let ok = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["ok"] as? Bool ?? false
                 return result(["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]], "isError": !ok])
             }
@@ -507,6 +577,8 @@ extension AgentScript {
         - `remotedebug_push_file`: `file_path`(절대 경로)의 파일을 iPhone RemoteDebug 앱으로 보낸다. 같은 이름의 이전 파일은 바뀐다. `project`(선택)에 연결한 프로젝트의 이름이나 `.xcodeproj`·`.xcworkspace` 경로를 주면 iPhone 파일 탭의 그 프로젝트 구역에, 비우면 공통 구역에 넣는다. 작업 중인 프로젝트의 파일이면 그 프로젝트를 준다. 사용자는 iPhone 앱의 파일 탭에서 받아 파일 앱이나 공유 시트로 다른 앱에 넘긴다.
         - `remotedebug_push_link`: `url`(https://… 또는 앱스킴://… 딥 링크), `title`(선택), `project`(선택, 위와 같다)를 iPhone으로 보낸다. 사용자가 iPhone 파일 탭의 링크를 눌러 Safari나 디버그 중인 앱으로 연다.
         - `remotedebug_files`: 보낸 파일·링크 목록. 항목의 `project`가 구역이고 없으면 공통이다. `project`(선택)를 주면 그 구역만 본다.
+        - `remotedebug_review_request`: 봇이 만든 초안(동영상 여러 개, 썸네일 여러 개, VTT 자막, 요약, `metadata`, 선택 `review_url`)을 iPhone 검토 탭에 올린다. `media`는 `file_path`, `role`(primary·thumbnail), `label`, `id`, `for_media`(자막이 붙는 동영상 id). 사용자가 iPhone에서 승인·수정 요청(메모)·보류로 답하면 `callback_url`(이 Mac의 주소만)로 POST하고 `decision_file`에 JSON을 쓴다. 같은 `source_bot`·`item_id`로 다시 보내면 새 수정본이 된다. 답은 사용자만 정한다: 에이전트는 답을 정하는 도구가 없다.
+        - `remotedebug_reviews`(`id`, `state`, `source_bot`), `remotedebug_review_withdraw`(`id`), `remotedebug_review_redeliver`(`id`): 검토 목록과 답, 철회, 웹훅 다시 보내기.
         - `remotedebug_status`
 
         도구가 보이지 않으면 같은 일을 하는 명령을 쓴다. JSON 한 줄을 출력하고 성공하면 종료 코드 0이다.
@@ -528,6 +600,11 @@ extension AgentScript {
         \(rd) link <주소> [이름] [프로젝트]
         \(rd) files [프로젝트]
         \(rd) unpush <파일 id>
+        \(rd) review <검토 JSON 파일>
+        \(rd) reviews [pending|held|done|all] [봇 이름]
+        \(rd) review-show <검토 id|item_id>
+        \(rd) review-withdraw <검토 id>
+        \(rd) review-redeliver <검토 id>
         ```
 
         ## 결과 읽기

@@ -45,6 +45,11 @@ public struct HostPaths: Sendable, Hashable {
     /// iPhone에 보내는 파일의 사본(`<resourceId>`). 코어가 읽을 수 있게 게시 폴더 안에 둔다.
     public var filesDir: URL { publishedDir.appendingPathComponent("Files", isDirectory: true) }
 
+    /// 검토 요청 목록(docs/protocol-addenda.md U.8).
+    public var reviewsFile: URL { root.appendingPathComponent("reviews.json") }
+    /// 검토 미디어의 사본(`<reviewId>/<mediaId>.<확장자>`). 코어가 읽을 수 있게 게시 폴더 안에 둔다.
+    public var reviewsDir: URL { publishedDir.appendingPathComponent("Reviews", isDirectory: true) }
+
     public func resourceURL(forID id: String) -> URL {
         filesDir.appendingPathComponent(id)
     }

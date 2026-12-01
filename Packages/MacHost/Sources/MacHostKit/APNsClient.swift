@@ -8,6 +8,8 @@ public struct APNsNotification: Sendable, Hashable {
         case build
         case resource
         case test
+        /// 검토 요청(addenda U.7).
+        case review
     }
 
     /// 키를 못 찾을 때 보이는 제목. Mac의 언어로 만든다.
@@ -25,9 +27,15 @@ public struct APNsNotification: Sendable, Hashable {
     public var id: String?
     /// iPhone이 동작 버튼을 고르는 분류. `id`가 있을 때만 넣는다.
     public var category: PushCategory?
+    /// 검토 알림의 수정본 번호(`rd.rev`). 다른 알림은 없다.
+    public var revision: Int?
+    /// 알림 묶음(`aps.thread-id`). 없으면 키를 넣지 않는다.
+    public var threadID: String?
 
     public init(title: String, body: String, kind: Kind, id: String? = nil, category: PushCategory? = nil,
-                titleLocKey: String? = nil, bodyLocKey: String? = nil, bodyLocArgs: [String] = []) {
+                titleLocKey: String? = nil, bodyLocKey: String? = nil, bodyLocArgs: [String] = [], revision: Int? = nil, threadID: String? = nil) {
+        self.revision = revision
+        self.threadID = threadID
         self.title = title
         self.body = body
         self.titleLocKey = titleLocKey
@@ -54,13 +62,17 @@ public struct APNsNotification: Sendable, Hashable {
                 case locArgs = "loc-args"
             }
         }
-        struct APS: Encodable { var alert: Alert; var category: String?; var sound = "default" }
-        struct RD: Encodable { var kind: String; var id: String? }
+        struct APS: Encodable {
+            var alert: Alert; var category: String?; var sound = "default"; var threadID: String?
+            enum CodingKeys: String, CodingKey { case alert, category, sound, threadID = "thread-id" }
+        }
+        struct RD: Encodable { var kind: String; var id: String?; var rev: Int? }
         struct Payload: Encodable { var aps: APS; var rd: RD }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let value = Payload(aps: APS(alert: Alert(title: title, body: body, titleLocKey: titleLocKey, locKey: bodyLocKey,
-                                                           locArgs: bodyLocArgs.isEmpty ? nil : bodyLocArgs), category: category?.rawValue), rd: RD(kind: kind.rawValue, id: id))
+                                                           locArgs: bodyLocArgs.isEmpty ? nil : bodyLocArgs), category: category?.rawValue, threadID: threadID),
+                            rd: RD(kind: kind.rawValue, id: id, rev: revision))
         return (try? encoder.encode(value)) ?? Data()
     }
 }

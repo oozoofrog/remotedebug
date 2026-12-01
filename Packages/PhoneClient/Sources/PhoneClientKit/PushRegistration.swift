@@ -160,6 +160,8 @@ public enum PushRegistrationPolicy {
 public enum PushTarget: Equatable, Sendable {
     case builds
     case files
+    /// 검토 탭(addenda U.7).
+    case reviews
     /// 탭을 바꾸지 않는다(시험 알림, 모르는 종류, `rd` 없음).
     case unchanged
 
@@ -167,6 +169,7 @@ public enum PushTarget: Equatable, Sendable {
         switch kind {
         case "build": self = .builds
         case "resource": self = .files
+        case "review": self = .reviews
         default: self = .unchanged
         }
     }
@@ -188,23 +191,39 @@ public enum PushActionID: String, Sendable, CaseIterable {
     case download = "rd.download"
     /// 목록으로만 간다(알림 본문을 누른 것과 같다).
     case show = "rd.show"
+    /// 검토 항목을 연다(앱을 앞으로).
+    case reviewOpen = "rd.review.open"
+    /// 검토를 승인한다(잠금을 푼 뒤 백그라운드에서).
+    case reviewApprove = "rd.review.approve"
+    /// 검토를 보류한다(잠금을 푼 뒤 백그라운드에서).
+    case reviewHold = "rd.review.hold"
 }
 
 /// 알림이나 그 동작 버튼을 눌러 할 일.
 public struct PushOpen: Equatable, Sendable {
     public enum Action: Equatable, Sendable {
         case show, install, openLink, download
+        /// 검토 상세를 연다.
+        case reviewOpen
+        /// 백그라운드에서 승인·보류를 보낸다(addenda U.7).
+        case approve, hold
+
+        /// 앱을 열지 않고 백그라운드에서 처리하는 동작.
+        public var isBackgroundDecision: Bool { self == .approve || self == .hold }
     }
 
     public var target: PushTarget
     public var action: Action
-    /// 빌드 id 또는 리소스 id(`rd.id`).
+    /// 빌드 id, 리소스 id 또는 검토 id(`rd.id`).
     public var id: String?
+    /// 검토 알림의 수정본 번호(`rd.rev`). 없으면 nil.
+    public var revision: Int?
 
-    public init(target: PushTarget, action: Action = .show, id: String? = nil) {
+    public init(target: PushTarget, action: Action = .show, id: String? = nil, revision: Int? = nil) {
         self.target = target
         self.action = action
         self.id = id
+        self.revision = revision
     }
 
     /// 알림의 `userInfo`와 누른 동작으로 정한다. 종류와 맞지 않는 동작, `id` 없는 알림, 모르는 동작은 목록으로만 간다.
@@ -212,10 +231,17 @@ public struct PushOpen: Equatable, Sendable {
         let rd = userInfo["rd"] as? [AnyHashable: Any]
         target = PushTarget(kind: rd?["kind"] as? String)
         id = (rd?["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        revision = (rd?["rev"] as? NSNumber).flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0.intValue }.flatMap { $0 >= 1 ? $0 : nil }
+        let tapped = actionIdentifier == "com.apple.UNNotificationDefaultActionIdentifier"
         switch (PushActionID(rawValue: actionIdentifier), target) {
         case (.install, .builds) where id != nil: action = .install
         case (.openLink, .files) where id != nil: action = .openLink
         case (.download, .files) where id != nil: action = .download
+        case (.reviewOpen, .reviews) where id != nil: action = .reviewOpen
+        case (.reviewApprove, .reviews) where id != nil: action = .approve
+        case (.reviewHold, .reviews) where id != nil: action = .hold
+        // 검토 알림 본문을 누르면 그 항목을 연다.
+        case (nil, .reviews) where id != nil && tapped: action = .reviewOpen
         default: action = .show
         }
     }
@@ -227,6 +253,8 @@ public enum PushFollowUp: Equatable, Sendable {
     case install(BuildDescriptor)
     case openLink(URL)
     case download(ResourceDescriptor)
+    /// 검토 상세를 연다(검토 id).
+    case openReview(String)
 }
 
 extension String {

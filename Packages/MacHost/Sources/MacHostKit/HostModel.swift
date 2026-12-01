@@ -98,6 +98,8 @@ public final class HostModel {
     /// iPhone이 보낸 진단 로그.
     public let deviceLogs: DeviceLogStore
     public let crashLogs: CrashLogStore
+    /// 봇이 등록한 검토 요청(docs/protocol-addenda.md U).
+    public let reviewDesk: ReviewDesk
     public private(set) var watchedFolder: URL?
     /// 감시 폴더가 사라졌거나 읽을 수 없거나, 저장한 폴더를 다시 열 수 없다. 폴더를 다시 골라야 한다.
     public private(set) var watchProblem: WatchProblem?
@@ -123,6 +125,7 @@ public final class HostModel {
     @ObservationIgnored private let paths: HostPaths
     @ObservationIgnored let library: BuildLibrary
     @ObservationIgnored let fileLibrary: ResourceLibrary
+    @ObservationIgnored private var reviewsLoaded = false
     @ObservationIgnored private let bookmarks: any FolderBookmarking
     @ObservationIgnored private let watcherOptions: FolderWatcher.Options
     @ObservationIgnored private let appVersion: String
@@ -201,6 +204,8 @@ public final class HostModel {
         tailscaleClients: any TailscaleClientStoring = KeychainTailscaleClientStore(),
         feedbackKeys: any FeedbackKeyStoring = KeychainFeedbackKeyStore(),
         advertiser: (any DirectAdvertising)? = nil,
+        reviewTokens: any ReviewTokenStoring = KeychainReviewTokenStore(),
+        reviewWebhook: any ReviewWebhookTransport = URLSessionReviewWebhookTransport(),
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.core = core
@@ -225,6 +230,7 @@ public final class HostModel {
         self.tailscaleTags = client?.tags ?? []
         self.deviceLogs = DeviceLogStore(directory: paths.deviceLogsDir, now: now)
         self.crashLogs = CrashLogStore(directory: paths.crashLogsDir, now: now)
+        self.reviewDesk = ReviewDesk(paths: paths, core: core, tokens: reviewTokens, transport: reviewWebhook, now: now)
     }
 
     // MARK: 파생 상태
@@ -340,6 +346,7 @@ public final class HostModel {
 
     private func performLoad() async {
         let generation = folderGeneration
+        if !reviewsLoaded { reviewDesk.load(); reviewsLoaded = true }
         // 읽지 못한 쪽만 다시 읽는다.
         if !libraryLoaded { await loadLibrary() }
         if !devicesLoaded { loadDevices() }
@@ -525,6 +532,10 @@ public final class HostModel {
         if !report.failed.isEmpty {
             lastError = String(localized: "빌드 \(String(report.failed.count))개를 다시 게시하지 못했습니다(다음 시작 때 다시 시도합니다): \(report.failed[0].message)")
         }
+        let failedReviews = await reviewDesk.activate()
+        if !failedReviews.isEmpty {
+            lastError = String(localized: "검토 항목 \(String(failedReviews.count))개를 iPhone에 다시 게시하지 못했습니다(다음 시작 때 다시 시도합니다).")
+        }
         let failedFiles = await fileLibrary.activate()
         if !failedFiles.isEmpty {
             lastError = String(localized: "파일 \(String(failedFiles.count))개를 iPhone에 다시 보내지 못했습니다(다음 시작 때 다시 시도합니다): \(failedFiles.joined(separator: ", "))")
@@ -537,6 +548,7 @@ public final class HostModel {
     private func rollBackStart() async {
         await library.deactivate()
         await fileLibrary.deactivate()
+        reviewDesk.deactivate()
         await stopCoreIfStarted()
         isRunning = false
         setStatus(nil)
@@ -546,6 +558,7 @@ public final class HostModel {
     private func performStop() async {
         await library.deactivate()
         await fileLibrary.deactivate()
+        reviewDesk.deactivate()
         await stopCoreIfStarted()
         eventTask?.cancel()
         eventTask = nil
@@ -757,6 +770,8 @@ public final class HostModel {
             onAgentRequest?(e)
         case .agentCancel(let e):
             onAgentCancel?(e)
+        case .reviewDecided(let e):
+            reviewDesk.receive(e)
         case .networkSettings, .unknown:
             break
         }

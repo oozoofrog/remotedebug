@@ -85,6 +85,7 @@ public enum OTAManifest { public static func make(bundleId: String, version: Str
 - 설치 토큰은 1회용·노드 결속·만료형이다. 세션 없이는 IPA에 접근할 수 없다.
 - 디버그 한정은 Mac 앱(정책)과 호스트 로직(재검증)이 이중으로 막고, iOS 자체도 배포 서명 IPA의 OTA 설치를 받지 않는다.
 - 비밀(인증 키)은 Keychain에만 저장하고 로그에 남기지 않는다. 인증 키는 처음 로그인에만 쓰고 노드 상태는 `stateDir`에 남는다.
+- 검토 요청([protocol-addenda.md](protocol-addenda.md) U)의 답은 허용 목록의 iPhone만 보낸다. 에이전트 통로(`rd`, MCP)에는 답을 정하는 명령이 없다. 답을 넘기는 웹훅은 이 Mac의 루프백 주소로만 가고, 웹훅 토큰은 키체인에만 둔다.
 - 이 앱은 내부 배포(Xcode·TestFlight 내부 테스트)를 전제로 한다.
 
 ## 빌드와 검증 체계

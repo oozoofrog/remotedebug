@@ -140,4 +140,6 @@ public enum PushCategory: String, Sendable, Hashable, CaseIterable {
     case build = "rd.build"
     case link = "rd.link"
     case file = "rd.file"
+    /// 검토 요청(addenda U.7). 검토 열기, 승인, 보류 버튼을 단다.
+    case review = "rd.review"
 }

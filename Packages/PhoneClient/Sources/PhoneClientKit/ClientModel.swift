@@ -240,6 +240,18 @@ public final class ClientModel {
     public private(set) var agentBoard: AgentBoard?
     /// 에이전트 상태를 받지 못했거나 요청을 보내지 못한 이유.
     public private(set) var agentError: String?
+    /// 검토 요청(docs/protocol-addenda.md U). 열린 것(대기, 보류)부터.
+    public private(set) var reviews: [ReviewItem] = []
+    /// 페어링한 Mac이 `GET /v1/reviews`에 200으로 답한 적이 있다. 이때만 검토 탭을 보인다.
+    public private(set) var reviewsSupported = false
+    /// 검토 목록을 받지 못한 이유.
+    public private(set) var reviewError: String?
+    /// Mac에 닿지 못해 이 iPhone에 둔 답.
+    public private(set) var pendingReviewDecisions: [PendingReviewDecision] = []
+    /// 다시 보낸 답을 Mac이 받지 않은 이유(검토 id → 안내).
+    public private(set) var reviewOutboxFailures: [String: String] = [:]
+    /// 검토 미디어 받기(`ReviewMediaState.key`).
+    public private(set) var reviewMedia: [String: ReviewMediaState] = [:]
     /// 이 iPhone에 받아 둔 파일.
     public private(set) var receivedFiles: [ReceivedFile] = []
     /// 받는 중이거나 받지 못한 파일(`ResourceDescriptor.id` 기준).
@@ -296,6 +308,12 @@ public final class ClientModel {
     private let pairingService: any PairingService
     private let timing: Timing
     private let receivedStore: ReceivedFileStore
+    private let reviewOutbox: any ReviewOutboxStoring
+    /// 검토 미디어를 받아 두는 폴더(Caches/Reviews).
+    private let reviewCacheDirectory: URL
+    @ObservationIgnored private var isFlushingReviews = false
+    /// `loadSavedHost()`로 Mac만 불러 두었고 아직 목록을 받지 않았다.
+    @ObservationIgnored private var savedHostNeedsRefresh = false
     /// 같은 네트워크 직접 연결. 없으면 모든 요청이 VPN(tailnet) 경로로 간다.
     private let direct: DirectRoute?
     /// 새 빌드·파일 알림. 없으면 기기 토큰을 등록하지 않는다(업데이트 앱).
@@ -363,8 +381,15 @@ public final class ClientModel {
         crashBook: CrashBook? = nil,
         receivedFiles: ReceivedFileStore? = nil,
         direct: DirectRoute? = nil,
-        push: PushSetup? = nil
+        push: PushSetup? = nil,
+        reviewOutbox: (any ReviewOutboxStoring)? = nil,
+        reviewCacheDirectory: URL? = nil
     ) {
+        let outbox = reviewOutbox ?? MemoryReviewOutboxStore()
+        self.reviewOutbox = outbox
+        self.pendingReviewDecisions = outbox.load()
+        self.reviewCacheDirectory = reviewCacheDirectory
+            ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Reviews", isDirectory: true)
         self.push = push
         self.pushEnabled = push?.store.enabled ?? false
         self.pushRecord = push?.store.record
@@ -421,6 +446,12 @@ public final class ClientModel {
     /// VPN 구성은 건드리지 않는다(`prepare`는 사용자가 VPN을 켤 때만 부른다). VPN이 꺼져 있으면 켜질 때 받는다.
     public func restore() async {
         tunnel = tunnelController.currentState()
+        if host != nil && savedHostNeedsRefresh {
+            // 알림 동작 버튼이 백그라운드에서 Mac만 먼저 불러 두었다.
+            savedHostNeedsRefresh = false
+            await refresh()
+            return
+        }
         guard host == nil, let saved = store.load() else { return }
         guard let fqdn = policy.validatedHost(saved.fqdn), fqdn == saved.fqdn else {
             store.clear()
@@ -755,6 +786,8 @@ public final class ClientModel {
             return
         }
         await refreshResources(api: api, generation: generation)
+        await refreshReviews(api: api, generation: generation)
+        await flushReviewOutbox()
         // 목록을 받은 경로로 알림 등록을 맞춘다. 실패해도 화면 오류는 띄우지 않고 다음 새로고침 때 다시 한다.
         await syncPush(host: current, generation: generation)
         await sendLogs()
@@ -1335,6 +1368,11 @@ public final class ClientModel {
         fileDownloads = [:]
         fileProgress = [:]
         resources = []
+        reviews = []
+        reviewsSupported = false
+        reviewError = nil
+        reviewMedia = [:]
+        reviewOutboxFailures = [:]
         agentBoard = nil
         agentError = nil
         builds = []
@@ -1795,6 +1833,7 @@ public final class ClientModel {
         case .install: builds.first { $0.id == id }.map(PushFollowUp.install) ?? .none
         case .openLink: resources.first { $0.id == id }.flatMap(\.link).flatMap(URL.init(string:)).map(PushFollowUp.openLink) ?? .none
         case .download: resources.first { $0.id == id && !$0.isLink }.map(PushFollowUp.download) ?? .none
+        case .reviewOpen, .approve, .hold: reviews.contains { $0.id == id } ? .openReview(id) : .none
         }
         if followUp == .none { log(.warning, "push", "알림의 항목이 목록에 없음: \(id)") }
         return followUp
@@ -2049,6 +2088,301 @@ public final class ClientModel {
         case .needsLogin: tunnelNeedsLoginMessage
         case .failed: tunnelFailedMessage
         case .off, .disconnecting, .connected: tunnelOffMessage
+        }
+    }
+}
+
+
+// MARK: - 검토 요청 (docs/protocol-addenda.md U)
+
+extension ClientModel {
+    public static let reviewUnsupportedMessage = String(localized: "Mac의 RemoteDebug 앱이 검토 요청을 지원하지 않습니다. Mac 앱을 업데이트하세요.")
+    /// 백그라운드 동작 버튼이 Mac에 답을 보내는 데 쓰는 시간(초).
+    public static let backgroundDecisionBudget: TimeInterval = 20
+
+    /// 탭 배지에 쓸 수: 열린 검토와 보내지 못한 답(같은 검토는 한 번).
+    public var pendingReviewCount: Int {
+        Set(reviews.filter { $0.state.isOpen }.map(\.id) + pendingReviewDecisions.map(\.reviewId)).count
+    }
+
+    /// 이 검토에 보내지 못한 답이 있는가.
+    public func queuedDecision(for reviewID: String) -> PendingReviewDecision? {
+        pendingReviewDecisions.last { $0.reviewId == reviewID && $0.hostId == host?.hostId }
+    }
+
+    /// 저장된 Mac만 불러온다. 목록을 받지 않고 VPN도 켜지 않는다(화면 없이 깨어난 알림 동작 버튼이 쓴다).
+    /// 화면이 뜨면 `restore()`가 이어서 목록을 받는다. Mac이 있으면 `true`.
+    @discardableResult
+    public func loadSavedHost() -> Bool {
+        guard host == nil else { return true }
+        guard let saved = store.load(), let fqdn = policy.validatedHost(saved.fqdn), fqdn == saved.fqdn else { return false }
+        hostGeneration &+= 1
+        host = saved
+        savedHostNeedsRefresh = true
+        if phase == .unpaired { phase = .paired }
+        log(.info, "pairing", "저장된 Mac 불러옴(알림 동작): \(saved.hostName)")
+        return true
+    }
+
+    fileprivate func refreshReviews(api: HostAPI, generation: Int) async {
+        do {
+            let list = try await api.reviews()
+            guard generation == hostGeneration else { return }
+            applyReviews(list)
+        } catch let error as HostAPIError where error.code == "not_found" {
+            // 검토 요청을 모르는 이전 Mac 앱.
+            guard generation == hostGeneration else { return }
+            reviews = []
+            reviewsSupported = false
+            reviewError = nil
+        } catch {
+            guard !(error is CancellationError), generation == hostGeneration else { return }
+            reviewError = Self.message(for: error)
+            log(.warning, "review", "검토 목록 받기 실패: \(reviewError ?? "")")
+        }
+    }
+
+    private func applyReviews(_ list: [ReviewItem]) {
+        let sorted = list.sorted(by: ReviewItem.inboxOrder)
+        if reviews.map(\.id) != sorted.map(\.id) || reviews.map(\.revision) != sorted.map(\.revision) {
+            log(.info, "review", "검토 목록 \(sorted.count)개: " + sorted.map { "\($0.id) r\($0.revision) \($0.state.rawValue)" }.joined(separator: ", "))
+        }
+        reviews = sorted
+        if !reviewsSupported { log(.info, "review", "Mac이 검토 요청을 지원함") }
+        reviewsSupported = true
+        reviewError = nil
+        pruneReviewCache(keeping: Set(sorted.map(\.id)))
+    }
+
+    private func replaceReview(_ item: ReviewItem) {
+        if let index = reviews.firstIndex(where: { $0.id == item.id }) { reviews[index] = item } else { reviews.append(item) }
+        reviews.sort(by: ReviewItem.inboxOrder)
+    }
+
+    /// 검토 목록만 다시 받는다. 직접 경로가 있거나 VPN이 이미 연결돼 있을 때만 한다(검토 탭의 주기적 새로고침).
+    public func refreshReviews() async {
+        guard let current = host, makeAPI(current.fqdn) != nil else { return }
+        let generation = hostGeneration
+        do {
+            let list = try await viaHost(current, tunnel: { [self] in tunnelController.currentState() == .connected }) { try await $0.reviews() }
+            guard generation == hostGeneration else { return }
+            applyReviews(list)
+        } catch let error as HostAPIError where error.code == "not_found" {
+            guard generation == hostGeneration else { return }
+            reviews = []
+            reviewsSupported = false
+        } catch is VPNNotConnected {
+            return
+        } catch {
+            guard !(error is CancellationError), generation == hostGeneration else { return }
+            reviewError = Self.message(for: error)
+        }
+        await flushReviewOutbox()
+    }
+
+    /// 앱 화면에서 답을 보낸다. VPN이 꺼져 있으면 자동으로 켤 수 있을 때 켠다. 닿지 못하면 이 iPhone에 두고 `queued`다.
+    public func decide(_ item: ReviewItem, _ decision: ReviewDecisionKind, note: String = "") async -> ReviewSubmitOutcome {
+        await submitDecision(reviewID: item.id, title: item.title, revision: item.revision, decision: decision, note: note, via: .app,
+                             tunnel: { [self] in await connectedForTransfer() })
+    }
+
+    /// 알림의 동작 버튼(승인, 보류)이 백그라운드에서 보낸다. 직접 경로나 이미 연결된 VPN만 쓰고 VPN을 켜지 않는다.
+    public func decideFromNotification(reviewID: String, revision: Int?, decision: ReviewDecisionKind) async -> ReviewSubmitOutcome {
+        let known = reviews.first { $0.id == reviewID }
+        guard let revision = revision ?? known?.revision else { return .failed(String(localized: "검토 항목을 찾지 못했습니다.")) }
+        return await submitDecision(reviewID: reviewID, title: known?.title ?? "", revision: revision, decision: decision, note: "",
+                                    via: .notification, tunnel: { [self] in tunnelController.currentState() == .connected },
+                                    deadline: Self.backgroundDecisionBudget)
+    }
+
+    private func submitDecision(reviewID: String, title: String, revision: Int, decision: ReviewDecisionKind, note: String,
+                                via: ReviewDecisionVia, tunnel ensure: @escaping () async -> Bool, deadline: TimeInterval? = nil) async -> ReviewSubmitOutcome {
+        guard let current = host, makeAPI(current.fqdn) != nil else { return .failed(String(localized: "페어링한 Mac이 없습니다.")) }
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if decision == .revise && trimmed.isEmpty { return .failed(String(localized: "수정 요청에는 메모가 필요합니다.")) }
+        let entry = PendingReviewDecision(reviewId: reviewID, title: title, revision: revision, decision: decision, note: trimmed, via: via,
+                                          decisionId: UUID().uuidString, createdAt: clock.now, hostId: current.hostId)
+        let generation = hostGeneration
+        do {
+            let item: ReviewItem
+            if let deadline {
+                item = try await Self.withDeadline(deadline) { [self] in try await send(entry, current: current, ensure: ensure) }
+            } else {
+                item = try await send(entry, current: current, ensure: ensure)
+            }
+            guard generation == hostGeneration else { return .sent(item) }
+            replaceReview(item)
+            removeFromOutbox(reviewID: reviewID)
+            log(.info, "review", "검토 답 보냄: \(reviewID) r\(revision) \(decision.rawValue) (\(via.rawValue))")
+            return .sent(item)
+        } catch {
+            let outcome = outcome(for: error)
+            switch outcome {
+            case .queued:
+                enqueue(entry)
+                log(.info, "review", "검토 답을 Mac에 보내지 못해 둠: \(reviewID) \(decision.rawValue)")
+            case .changed:
+                log(.info, "review", "검토 항목이 바뀌어 답을 보내지 않음: \(reviewID)")
+                if deadline == nil { await refreshReviews() }
+            default:
+                log(.warning, "review", "검토 답 실패: \(reviewID) \(Self.message(for: error))")
+            }
+            return outcome
+        }
+    }
+
+    private func send(_ entry: PendingReviewDecision, current: PairedHost, ensure: @escaping () async -> Bool) async throws -> ReviewItem {
+        try await viaHost(current, tunnel: ensure) { try await $0.submitReviewDecision(reviewID: entry.reviewId, entry.request) }
+    }
+
+    private func outcome(for error: any Error) -> ReviewSubmitOutcome {
+        if error is VPNNotConnected || error is DeadlineExceeded { return .queued }
+        guard let error = error as? HostAPIError else { return error is CancellationError ? .queued : .failed(Self.message(for: error)) }
+        if error.isConnectionFailure { return .queued }
+        switch error.code {
+        case "review_changed": return .changed
+        case "review_closed": return .closed
+        case "not_paired": return .notPaired
+        case "not_found": return .failed(Self.reviewUnsupportedMessage)
+        default: return .failed(error.userMessage)
+        }
+    }
+
+    private func enqueue(_ entry: PendingReviewDecision) {
+        pendingReviewDecisions = ReviewOutbox.adding(entry, to: pendingReviewDecisions)
+        reviewOutbox.save(pendingReviewDecisions)
+    }
+
+    private func removeFromOutbox(reviewID: String) {
+        let before = pendingReviewDecisions.count
+        pendingReviewDecisions.removeAll { $0.reviewId == reviewID && $0.hostId == host?.hostId }
+        reviewOutboxFailures[reviewID] = nil
+        if before != pendingReviewDecisions.count { reviewOutbox.save(pendingReviewDecisions) }
+    }
+
+    /// 보내지 못한 답을 다시 보낸다. 직접 경로나 이미 연결된 VPN만 쓴다. 연결이 안 되면 멈추고 다음에 다시 한다.
+    public func flushReviewOutbox() async {
+        guard !isFlushingReviews, let current = host, makeAPI(current.fqdn) != nil else { return }
+        let parts = ReviewOutbox.partition(pendingReviewDecisions, hostId: current.hostId, now: clock.now)
+        if !parts.drop.isEmpty {
+            log(.info, "review", "오래된 검토 답 \(parts.drop.count)개를 버림")
+            pendingReviewDecisions.removeAll { entry in parts.drop.contains { $0.decisionId == entry.decisionId } }
+            reviewOutbox.save(pendingReviewDecisions)
+        }
+        guard !parts.send.isEmpty else { return }
+        isFlushingReviews = true
+        defer { isFlushingReviews = false }
+        let generation = hostGeneration
+        for entry in parts.send {
+            do {
+                let item = try await send(entry, current: current, ensure: { [self] in tunnelController.currentState() == .connected })
+                guard generation == hostGeneration else { return }
+                replaceReview(item)
+                removeFromOutbox(reviewID: entry.reviewId)
+                log(.info, "review", "보내지 못했던 검토 답을 보냄: \(entry.reviewId) \(entry.decision.rawValue)")
+            } catch {
+                guard generation == hostGeneration else { return }
+                let result = outcome(for: error)
+                if result == .queued { return }
+                pendingReviewDecisions.removeAll { $0.decisionId == entry.decisionId }
+                reviewOutbox.save(pendingReviewDecisions)
+                let message: String = switch result {
+                case .changed: String(localized: "검토 항목이 바뀌어 보내지 않았습니다. 새 수정본을 확인하세요.")
+                case .closed: String(localized: "이미 처리된 검토라 보내지 않았습니다.")
+                case .notPaired: String(localized: "이 iPhone은 Mac의 허용 목록에 없습니다.")
+                case .failed(let text): text
+                default: Self.message(for: error)
+                }
+                reviewOutboxFailures[entry.reviewId] = message
+                log(.warning, "review", "보내지 못했던 검토 답을 Mac이 받지 않음: \(entry.reviewId) \(message)")
+            }
+        }
+        await refreshReviewsQuietly(current: current, generation: generation)
+    }
+
+    private func refreshReviewsQuietly(current: PairedHost, generation: Int) async {
+        guard let list = try? await viaHost(current, tunnel: { [self] in tunnelController.currentState() == .connected }, { try await $0.reviews() }),
+              generation == hostGeneration else { return }
+        applyReviews(list)
+    }
+
+    /// 사용자가 보내지 못한 답을 지운다.
+    public func discardQueuedDecision(_ entry: PendingReviewDecision) {
+        pendingReviewDecisions.removeAll { $0.decisionId == entry.decisionId }
+        reviewOutbox.save(pendingReviewDecisions)
+    }
+
+    public func clearReviewOutboxFailure(_ reviewID: String) { reviewOutboxFailures[reviewID] = nil }
+
+    // MARK: 미디어
+
+    /// 받아 둔 미디어의 위치. 이름은 SHA-256이라 같은 내용이면 다시 받지 않는다.
+    public func cachedReviewMediaURL(reviewID: String, media: ReviewMedia) -> URL {
+        let ext = (media.name as NSString).pathExtension.lowercased()
+        return reviewCacheDirectory.appendingPathComponent(reviewID, isDirectory: true)
+            .appendingPathComponent(media.sha256.lowercased() + (ext.isEmpty ? "" : "." + ext))
+    }
+
+    /// 미디어를 받아 Caches/Reviews에 둔다. 이미 있으면 바로 `ready`다.
+    public func loadReviewMedia(_ item: ReviewItem, _ media: ReviewMedia) async {
+        let key = ReviewMediaState.key(reviewID: item.id, mediaID: media.id)
+        let target = cachedReviewMediaURL(reviewID: item.id, media: media)
+        if FileManager.default.fileExists(atPath: target.path) { reviewMedia[key] = .ready(target); return }
+        if case .downloading = reviewMedia[key] { return }
+        guard let current = host, makeAPI(current.fqdn) != nil else { return }
+        let generation = hostGeneration
+        reviewMedia[key] = .downloading(received: 0, total: media.size)
+        let throttle = ProgressThrottle()
+        let report: FileDownloader.Progress = { [weak self] received, expected in
+            guard throttle.shouldReport(received, expected) else { return }
+            Task { @MainActor in
+                guard let self, case .downloading = self.reviewMedia[key] else { return }
+                self.reviewMedia[key] = .downloading(received: received, total: media.size)
+            }
+        }
+        do {
+            let file = try await viaHost(current, tunnel: { [self] in await connectedForTransfer() }) {
+                try await $0.downloadReviewMedia(reviewID: item.id, media: media, progress: report)
+            }
+            guard generation == hostGeneration else { try? FileManager.default.removeItem(at: file); return }
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: target)
+            try FileManager.default.moveItem(at: file, to: target)
+            reviewMedia[key] = .ready(target)
+            log(.info, "review", "검토 미디어 받음: \(item.id) \(media.id) \(media.size)바이트")
+        } catch is VPNNotConnected {
+            reviewMedia[key] = .failed(String(localized: "Mac에 연결되지 않았습니다. VPN을 켜거나 같은 Wi-Fi에서 다시 시도하세요."))
+        } catch {
+            guard generation == hostGeneration else { return }
+            reviewMedia[key] = error is CancellationError ? nil : .failed(Self.message(for: error))
+        }
+    }
+
+    /// 목록에 없거나 7일 넘게 닫혀 있는 검토의 미디어를 지운다.
+    private func pruneReviewCache(keeping ids: Set<String>) {
+        let fm = FileManager.default
+        guard let folders = try? fm.contentsOfDirectory(at: reviewCacheDirectory, includingPropertiesForKeys: nil) else { return }
+        let now = clock.now
+        let closedLongAgo = Set(reviews.filter { !$0.state.isOpen && now.timeIntervalSince($0.updatedAtDate ?? now) > 7 * 24 * 3600 }.map(\.id))
+        for folder in folders where !ids.contains(folder.lastPathComponent) || closedLongAgo.contains(folder.lastPathComponent) {
+            try? fm.removeItem(at: folder)
+            reviewMedia = reviewMedia.filter { !$0.key.hasPrefix(folder.lastPathComponent + "/") }
+        }
+    }
+
+    struct DeadlineExceeded: Error {}
+
+    /// `seconds` 안에 끝나지 않으면 `DeadlineExceeded`를 던지고 작업을 취소한다.
+    static func withDeadline<T: Sendable>(_ seconds: TimeInterval, _ work: @escaping @MainActor () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await work() }
+            group.addTask {
+                try await Task.sleep(for: .seconds(seconds))
+                throw DeadlineExceeded()
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw DeadlineExceeded() }
+            return first
         }
     }
 }

@@ -449,7 +449,8 @@ struct Harness {
         timing: ClientModel.Timing = .standard,
         push: PushSetup? = nil,
         deviceName: String = "내 iPhone",
-        linkBase: PairingLinkBase? = nil
+        linkBase: PairingLinkBase? = nil,
+        reviewOutbox: (any ReviewOutboxStoring)? = nil
     ) {
         self.tunnel = FakeTunnel(tunnel)
         self.store = InMemoryPairedHostStore(host: storedHost)
@@ -466,7 +467,9 @@ struct Harness {
             pairingService: pairing,
             pairingLinkBase: linkBase,
             timing: timing,
-            push: push
+            push: push,
+            reviewOutbox: reviewOutbox,
+            reviewCacheDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("rd-review-cache-\(UUID().uuidString)")
         )
     }
 

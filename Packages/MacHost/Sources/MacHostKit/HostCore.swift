@@ -55,6 +55,10 @@ public protocol HostCore: Sendable {
     func unpublishResource(id: String) async throws
     /// `GET /v1/agent`가 내는 JSON을 바꾼다(addenda K).
     func setAgentBoard(_ board: Data) async throws
+    /// 검토 항목 하나를 게시하거나 바꾼다(addenda U.1). 미디어는 `publishDir` 안의 사본이어야 한다.
+    func publishReview(_ request: ReviewPublishRequest) async throws
+    /// 코어에 없는 id면 `APIErrorBody(code: "review_not_found")`를 던진다.
+    func unpublishReview(id: String) async throws
     /// 허용 목록 전체를 바꾼다. 모델은 이 호출을 한 번에 하나씩 순서대로 보낸다(앞 호출이 끝난 뒤 다음 호출).
     func setDevices(_ devices: [DeviceEntry]) async throws
     /// 같은 네트워크 직접 연결 리스너를 켜거나 끈다(addenda O). 결과는 다음 `status()`의 `direct`에 나온다.
@@ -85,6 +89,8 @@ extension HostCore {
         TailscaleAPI.isWellFormed(id: client.id, secret: client.secret) ? nil : .badClient
     }
     public func setAgentBoard(_ board: Data) async throws {}
+    public func publishReview(_ request: ReviewPublishRequest) async throws {}
+    public func unpublishReview(id: String) async throws {}
     public func setDirect(_ on: Bool) async throws {}
     public func logOut(_ config: CoreConfig) async {}
 }

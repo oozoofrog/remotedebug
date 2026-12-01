@@ -167,6 +167,9 @@ final class FakeHostCore: HostCore {
         var publishedIDs: Set<String> = []
         /// 코어가 들고 있는 공유 파일.
         var resources: [String: ResourcePublishRequest] = [:]
+        /// 코어가 들고 있는 검토 항목(addenda U).
+        var reviews: [String: ReviewPublishRequest] = [:]
+        var reviewPublishCount = 0
         /// 코어가 아는 페어링 요청(pending).
         var pendingRequests: Set<String> = []
         /// `stop` 때 스트림을 끝내기 전에 보낼 이벤트(`stop`이 내보내는 세션 failed 등).
@@ -260,6 +263,17 @@ final class FakeHostCore: HostCore {
     }
 
     var coreResources: [String: ResourcePublishRequest] { state.withLock { $0.resources } }
+
+    func publishReview(_ request: ReviewPublishRequest) async throws {
+        state.withLock { $0.reviews[request.item.id] = request; $0.reviewPublishCount += 1 }
+    }
+
+    func unpublishReview(id: String) async throws {
+        let held = state.withLock { $0.reviews.removeValue(forKey: id) != nil }
+        if !held { throw APIErrorBody(code: "review_not_found", message: "검토 항목이 없습니다.") }
+    }
+
+    var coreReviews: [String: ReviewPublishRequest] { state.withLock { $0.reviews } }
 
     func setDevices(_ devices: [DeviceEntry]) async throws {
         record(.setDevices(devices))

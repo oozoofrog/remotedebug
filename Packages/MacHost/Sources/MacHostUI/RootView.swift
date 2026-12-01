@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case apps, agent, files, devices, network, activity, logs, crashes
+    case apps, agent, files, reviews, devices, network, activity, logs, crashes
 
     public var id: String { rawValue }
 
@@ -14,6 +14,7 @@ public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable 
         case .apps: String(localized: "앱")
         case .agent: String(localized: "에이전트")
         case .files: String(localized: "보낸 파일")
+        case .reviews: String(localized: "검토")
         case .devices: String(localized: "기기")
         case .network: String(localized: "네트워크")
         case .crashes: String(localized: "크래시·피드백")
@@ -26,7 +27,7 @@ public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable 
     static let daily: [SidebarItem] = [.apps, .files, .devices]
     /// 가끔 보는 화면: 기록과 연결 상태. 에이전트 요청은 기능을 켰을 때만 보인다.
     static var occasional: [SidebarItem] {
-        [.crashes, .logs, .activity, .network] + (AgentFeature.isEnabled ? [.agent] : [])
+        (ReviewFeature.isEnabled ? [.reviews] : []) + [.crashes, .logs, .activity, .network] + (AgentFeature.isEnabled ? [.agent] : [])
     }
 
     var symbol: String {
@@ -34,6 +35,7 @@ public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable 
         case .apps: "square.grid.2x2"
         case .agent: "terminal"
         case .files: "doc.on.doc"
+        case .reviews: "checkmark.seal"
         case .devices: "iphone"
         case .network: "network"
         case .crashes: "exclamationmark.triangle"
@@ -214,6 +216,7 @@ public struct RootView: View {
         case .apps: AppsView(showImporter: { showingImporter = true })
         case .agent: AgentView()
         case .files: FilesView()
+        case .reviews: ReviewsView()
         case .devices: DevicesView()
         case .network: NetworkView()
         case .activity: ActivityView()
@@ -251,6 +254,7 @@ public struct RootView: View {
         case .devices: model.pendingPairRequests.count
         case .apps: importQueue.pending.count + (projects?.suggestions.count ?? 0)
         case .agent: agentDesk?.jobs.count { !$0.state.isFinished } ?? 0
+        case .reviews: model.reviewDesk.reviews.count { $0.item.state.isOpen }
         default: 0
         }
     }

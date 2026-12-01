@@ -244,6 +244,60 @@ public struct HostAPI: Sendable {
         _ = try await call("POST", ["v1", "crashes"], body: report, expect: Accepted.self)
     }
 
+    // MARK: 검토 요청(addenda U)
+
+    struct ReviewList: Decodable { var reviews: [ReviewItem] }
+    struct ReviewEnvelope: Decodable { var review: ReviewItem }
+
+    /// 검토 항목 목록. 이전 Mac은 404 `not_found`를 준다.
+    public func reviews() async throws -> [ReviewItem] {
+        try await call("GET", ["v1", "reviews"], expect: ReviewList.self).reviews
+    }
+
+    public func review(id: String) async throws -> ReviewItem {
+        try await call("GET", ["v1", "reviews", Self.checkedID(id)], expect: ReviewItem.self)
+    }
+
+    /// 답을 보낸다. 같은 `decisionId`로 다시 보내도 Mac은 한 번만 기록한다.
+    public func submitReviewDecision(reviewID: String, _ decision: ReviewDecisionRequest) async throws -> ReviewItem {
+        try await call("POST", ["v1", "reviews", Self.checkedID(reviewID), "decision"], body: decision, expect: ReviewEnvelope.self).review
+    }
+
+    /// 검토 미디어 하나를 임시 파일로 받고 크기와 SHA-256을 대조한다. 돌려준 파일은 부른 쪽이 옮기거나 지운다.
+    public func downloadReviewMedia(reviewID: String, media: ReviewMedia, progress: @escaping FileDownloader.Progress = { _, _ in }) async throws -> URL {
+        var url = baseURL
+        for component in ["v1", "reviews", try Self.checkedID(reviewID), "media", try Self.checkedID(media.id)] {
+            url.append(path: component, directoryHint: .notDirectory)
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue(client.headerValue, forHTTPHeaderField: "X-RD-Client")
+        if let authorization { request.setValue(authorization, forHTTPHeaderField: "Authorization") }
+        let file: URL
+        let response: HTTPURLResponse
+        let key = Self.reviewMediaKey(reviewID: reviewID, mediaID: media.id)
+        do {
+            (file, response) = try await transport.download(request, key: key, context: nil, progress: progress)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .timedOut {
+            throw HostAPIError.timedOut("URLError \(error.code.rawValue)")
+        } catch let error as URLError {
+            throw HostAPIError.connectionFailed("URLError \(error.code.rawValue)")
+        } catch {
+            throw HostAPIError.connectionFailed(String(describing: type(of: error)))
+        }
+        try Task.checkCancellation()
+        let check = ResourceDescriptor(id: key, name: media.name, size: media.size, sha256: media.sha256, publishedAt: Date())
+        try Self.checkDownloaded(file: file, response: response, resource: check)
+        return file
+    }
+
+    /// 검토 미디어 받기의 전송 키. 파일 받기(`r_…`)와 겹치지 않는다.
+    public static func reviewMediaKey(reviewID: String, mediaID: String) -> String { "review." + reviewID + "." + mediaID }
+
     // MARK: 에이전트 요청(addenda K)
 
     public func agentBoard() async throws -> AgentBoard {

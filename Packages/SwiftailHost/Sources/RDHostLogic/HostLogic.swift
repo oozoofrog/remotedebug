@@ -2,7 +2,7 @@ import Foundation
 import RDModels
 
 // 공개 접점: HostLogic(options:), handle(_:), publish(_:), unpublish(buildID:), publishResource(_:),
-// unpublishResource(id:), setAgentBoard(_:), setDevices(_:), openPairing(ttlSeconds:),
+// unpublishResource(id:), publishReview(_:), unpublishReview(id:), setAgentBoard(_:), setDevices(_:), openPairing(ttlSeconds:),
 // decidePairing(requestID:allow:), counts(), deviceStableIDs(), sweep(), close().
 // JSON 입력 접점: publish(json:), publishResource(json:), setDevices(json:).
 // 전송 중 취소·진행률·읽기 오류는 HostFileTransferMonitoring의 추가 접점으로 알린다.
@@ -104,6 +104,8 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
     var pairRequests: [String: PairRequest] = [:]
     var builds: [String: Build] = [:]
     var resources: [String: Resource] = [:]
+    /// 검토 요청(addenda U). 키는 검토 id다.
+    var reviews: [String: Review] = [:]
     var sessions: [String: Session] = [:]
     var tokens: [String: Session] = [:]
     var fileTransfers: [String: FileTransfer] = [:]
@@ -248,8 +250,10 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
             for session in sessions.values { failSession(session) }
             for build in builds.values { try? FileManager.default.removeItem(atPath: build.file.path) }
             for resource in resources.values { if let file = resource.file { try? FileManager.default.removeItem(atPath: file.path) } }
+            for review in reviews.values { for file in review.files.values { try? FileManager.default.removeItem(atPath: file.path) } }
             builds.removeAll()
             resources.removeAll()
+            reviews.removeAll()
         }
     }
 

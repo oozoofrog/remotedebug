@@ -6,6 +6,8 @@ extension HostLogic {
         let name: String
         let parameter: String
         let methods: [String]
+        /// 둘째 경로 값(검토 미디어의 미디어 id).
+        var extra = ""
         var isPairing: Bool { name == "pair" || name == "pairStatus" }
         /// 허용 목록에 없는 노드도 부를 수 있는 경로: 페어링과 노드 묶기(addenda S. 처리기가 토큰을 본다).
         var acceptsUnknownNode: Bool { isPairing || name == "linkNode" }
@@ -16,6 +18,7 @@ extension HostLogic {
             case "crashes": 4 << 20
             case "agentRequest": 32 << 10
             case "push": 4 << 10
+            case "reviewDecision": 16 << 10
             default: 0
             }
         }
@@ -36,12 +39,20 @@ extension HostLogic {
         case ["v1", "agent"]: name = "agent"
         case ["v1", "agent", "requests"]: name = "agentRequest"; methods = ["POST"]
         case ["v1", "resources"]: name = "resources"
+        case ["v1", "reviews"]: name = "reviews"
         case ["v1", "devices", "self", "push-token"]: name = "push"; methods = ["PUT", "DELETE"]
         case ["v1", "pair", "request"] where !direct: name = "pair"; methods = ["POST"]
         case ["v1", "direct", "enroll"] where !direct: name = "enroll"; methods = ["POST"]
         case ["v1", "devices", "self", "nodes"] where !direct: name = "linkNode"; methods = ["POST"]
         default:
             if path.count == 3 && path[0] == "v1" && path[1] == "resources" { name = "resource"; parameter = path[2] }
+            // 검토 요청(addenda U): 두 리스너 모두 받는다.
+            else if path.count == 3 && path[0] == "v1" && path[1] == "reviews" { name = "review"; parameter = path[2] }
+            else if path.count == 4 && path[0] == "v1" && path[1] == "reviews" && path[3] == "decision" {
+                name = "reviewDecision"; parameter = path[2]; methods = ["POST"]
+            } else if path.count == 5 && path[0] == "v1" && path[1] == "reviews" && path[3] == "media" {
+                return Route(name: "reviewMedia", parameter: path[2], methods: ["GET"], extra: path[4])
+            }
             // 진행 확인은 두 리스너 모두 받는다. 직접 연결에서는 케이블 설치(addenda R)의 세션을 본다.
             else if path.count == 3 && path[0] == "v1" && path[1] == "sessions" { name = "sessionStatus"; parameter = path[2] }
             else if direct && path.count == 4 && path[0] == "v1" && path[1] == "builds" && path[3] == "cable-install" {
@@ -131,6 +142,7 @@ extension HostLogic {
                 case "logs": message = "로그 본문을 읽을 수 없습니다."
                 case "crashes": message = "크래시 기록 본문을 읽을 수 없습니다."
                 case "agentRequest": message = "요청 본문을 읽을 수 없습니다."
+                case "reviewDecision": message = "검토 결정 본문을 읽을 수 없습니다."
                 default: message = "요청 본문이 올바른 JSON이 아닙니다."
                 }
                 return withProtocol(failure(HostErrors.make("bad_request", message)))

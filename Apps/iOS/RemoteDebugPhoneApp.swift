@@ -75,6 +75,12 @@ final class AppServices {
             guard let model, model.host != nil, model.canReachHost else { return }
             Task { await model.refresh() }
         }
+        // 잠금 화면의 승인·보류. 화면 없이 깨어났으면 저장된 Mac만 불러온다(VPN은 켜지 않는다).
+        push.onBackgroundDecision = { [weak model] open in
+            guard let model, let id = open.id else { return .failed(String(localized: "검토 항목을 찾지 못했습니다.")) }
+            guard model.loadSavedHost() else { return .failed(String(localized: "페어링한 Mac이 없습니다.")) }
+            return await model.decideFromNotification(reviewID: id, revision: open.revision, decision: open.action == .approve ? .approve : .hold)
+        }
         push.onToken = { [weak model] token in
             guard let model else { return }
             Task { await model.receivePushToken(token) }
@@ -106,7 +112,7 @@ final class AppServices {
 
 /// 아래 탭. 알림을 누르면 알림 종류에 맞는 탭으로 간다.
 enum PhoneTab: Hashable {
-    case builds, files, agent
+    case builds, files, reviews, agent
 }
 
 /// `ClientModel`·`TunnelController`를 화면 값과 동작으로 잇는다.
@@ -122,6 +128,8 @@ struct RootView: View {
     @State private var crashNotice: String?
     @State private var updateNotice: String?
     @State private var tab: PhoneTab = .builds
+    /// 알림으로 연 검토 id. 검토 탭이 상세를 띄우고 비운다.
+    @State private var openReview: String?
 
     private var model: ClientModel { services.model }
     private var tunnel: TunnelController { services.tunnel }
@@ -197,6 +205,13 @@ struct RootView: View {
                 FilesScreen(state: state, actions: actions)
             }
             .badge(state.fileDownloads.values.filter { $0 == .downloading }.count)
+            // Mac이 검토 요청을 지원할 때만(GET /v1/reviews가 200) 보인다.
+            if ReviewFeature.isEnabled && (model.reviewsSupported || !model.pendingReviewDecisions.isEmpty) {
+                Tab("검토", systemImage: "checkmark.seal", value: PhoneTab.reviews) {
+                    ReviewInboxScreen(model: model, openReview: $openReview)
+                }
+                .badge(model.pendingReviewCount)
+            }
             if AgentFeature.isEnabled {
                 Tab("에이전트", systemImage: "terminal", value: PhoneTab.agent) {
                     AgentScreen(state: state, actions: actions)
@@ -221,6 +236,7 @@ struct RootView: View {
             switch open.target {
             case .builds: tab = .builds
             case .files: tab = .files
+            case .reviews: tab = .reviews
             case .unchanged: break
             }
             Task {
@@ -228,6 +244,7 @@ struct RootView: View {
                 case .install(let build): services.installer.install(build, with: model)
                 case .openLink(let url): _ = await services.opener.open(url)
                 case .download(let resource): model.download(resource)
+                case .openReview(let id): tab = .reviews; openReview = id
                 case .none: break
                 }
             }

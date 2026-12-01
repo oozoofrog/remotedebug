@@ -153,6 +153,13 @@ public final class PushModel {
         enqueue { [weak self] in await self?.deliver(notifications) }
     }
 
+    /// 검토 요청 알림을 바로 보낸다(묶지 않는다).
+    public func sendReview(_ item: ReviewItem) {
+        guard isConfigured, host.isRunning else { return }
+        let notification = PushPlanner.reviewNotification(item, hideNames: hideNames)
+        enqueue { [weak self] in await self?.deliver([notification]) }
+    }
+
     /// 시험 알림을 보낸다. 결과는 `lastDelivery`에 남는다.
     public func sendTest() async {
         guard testUnavailableReason == nil else {

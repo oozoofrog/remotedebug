@@ -67,6 +67,23 @@ public enum PushPlanner {
         static let test = "시험 알림입니다"
         static let fileCount = "파일 %@개"
         static let linkCount = "링크 %@개"
+        static let reviewTitle = "검토 요청"
+        static let reviewRevisionTitle = "검토 요청 (수정본)"
+        static let reviewHidden = "새 검토 요청이 있습니다"
+    }
+
+    /// 검토 요청 알림(docs/protocol-addenda.md U.7). 묶지 않고 바로 보낸다.
+    /// 이름을 숨겨도 검토 id와 수정본 번호는 싣는다(동작 버튼이 쓴다. id는 내용을 드러내지 않는다).
+    public static func reviewNotification(_ item: ReviewItem, hideNames: Bool) -> APNsNotification {
+        if hideNames {
+            return APNsNotification(title: "RemoteDebug", body: String(localized: "새 검토 요청이 있습니다"), kind: .review, id: item.id,
+                                    category: .review, bodyLocKey: Key.reviewHidden, revision: item.revision, threadID: "rd.review")
+        }
+        let revised = item.revision > 1
+        let title = revised ? String(localized: "검토 요청 (수정본)") : String(localized: "검토 요청")
+        let body = item.sourceBot.map { $0 + " · " + item.title } ?? item.title
+        return APNsNotification(title: title, body: body, kind: .review, id: item.id, category: .review,
+                                titleLocKey: revised ? Key.reviewRevisionTitle : Key.reviewTitle, revision: item.revision, threadID: "rd.review")
     }
 
     public static let test = APNsNotification(title: "RemoteDebug", body: String(localized: "시험 알림입니다"), kind: .test,

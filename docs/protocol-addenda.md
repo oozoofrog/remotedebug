@@ -92,6 +92,9 @@
 | --- | --- | --- |
 | 404 | `not_found` | 알 수 없는 경로 |
 | 405 | `method_not_allowed` | 경로는 있지만 메서드가 다름 |
+| 404 | `review_not_found` | 검토 항목이나 그 미디어가 없음(U) |
+| 409 | `review_changed` | 답의 수정본이 지금 수정본과 다름(U.5) |
+| 409 | `review_closed` | 이미 승인했거나 수정을 요청한 수정본(U.5) |
 
 두 응답도 `X-RD-Protocol: 1`과 §8 오류 형식을 쓴다.
 
@@ -897,8 +900,8 @@ Mac 앱이 `https://api.sandbox.push.apple.com/3/device/<token>`으로 HTTP/2 PO
 {"aps": {"alert": {"title": "새 파일", "body": "파일 3개", "title-loc-key": "새 파일", "loc-key": "파일 %@개", "loc-args": ["3"]}, "sound": "default"}, "rd": {"kind": "resource"}}
 ```
 
-- `rd.kind`: `build`, `resource`, `test`. `rd.id`는 선택이다(빌드 id 또는 리소스 id). 여러 항목을 묶었거나 "알림에 이름을 넣지 않기"가 켜져 있으면 `id`를 넣지 않는다.
-- `aps.category`는 `rd.id`가 있을 때만 넣는다: 빌드 `rd.build`, 링크 `rd.link`, 파일 `rd.file`. iPhone 앱은 분류마다 동작 버튼을 단다. `rd.build`는 **설치**(`rd.install`), `rd.link`는 **링크 열기**(`rd.open`), `rd.file`은 **받기**(`rd.download`)이고, 모두 목록으로만 가는 버튼(`rd.show`)이 함께 있다. 버튼은 앱을 앞으로 가져온 뒤 목록을 새로 받아 `rd.id`의 항목에 그 일을 한다. 항목이 그 사이 빠졌으면 목록만 보인다. 분류를 모르는 이전 앱은 버튼 없이 알림만 보인다.
+- `rd.kind`: `build`, `resource`, `test`, `review`(검토 요청, U.7. `rd.rev`와 `aps.thread-id`가 더 있다). `rd.id`는 선택이다(빌드 id 또는 리소스 id). 여러 항목을 묶었거나 "알림에 이름을 넣지 않기"가 켜져 있으면 `id`를 넣지 않는다.
+- `aps.category`는 `rd.id`가 있을 때만 넣는다: 빌드 `rd.build`, 링크 `rd.link`, 파일 `rd.file`. iPhone 앱은 분류마다 동작 버튼을 단다. `rd.build`는 **설치**(`rd.install`), `rd.link`는 **링크 열기**(`rd.open`), `rd.file`은 **받기**(`rd.download`)이고, 모두 목록으로만 가는 버튼(`rd.show`)이 함께 있다. 버튼은 앱을 앞으로 가져온 뒤 목록을 새로 받아 `rd.id`의 항목에 그 일을 한다. 항목이 그 사이 빠졌으면 목록만 보인다. 분류를 모르는 이전 앱은 버튼 없이 알림만 보인다. 검토 요청은 `rd.review`(**검토 열기**, **승인**, **보류**)이고 U.7에 있다.
 - 빌드: 제목 `새 빌드`, 본문 `<앱 이름> <버전> (<빌드 번호>)`. 빌드에 업데이트 내역(T절)이 있으면 본문에 줄바꿈과 내역의 첫 줄을 잇는다(120자를 넘으면 119자와 `…`). 파일·링크 1개: 제목 `새 파일`·`새 링크`, 본문은 이름. 여러 개: `파일 N개`(모두 링크면 제목 `새 링크`, 본문 `링크 N개`). 시험: 제목 `RemoteDebug`, 본문 `시험 알림입니다`, kind `test`.
 - "알림에 이름을 넣지 않기"가 켜져 있으면 제목 `RemoteDebug`, 본문 `새 빌드가 있습니다` 또는 `새 파일이 있습니다`. 이때 `id`, 이름, 버전, 개수, 업데이트 내역을 넣지 않고 `loc-args`도 보내지 않는다.
 - 알림은 iPhone의 언어로 보인다. `aps.alert`에 `title`·`body`와 함께 iPhone 앱의 문자열 카탈로그(`Localizable`) 키를 넣는다. iOS는 키를 iPhone 앱 번들에서 찾아 그 언어의 문장을 보인다. 키가 있는데 번역을 찾지 못하면 키 자체(한국어 원문)를 문장으로 써서 `loc-args`를 채워 보인다(예: `파일 3개`). `title`·`body`는 Mac의 언어로 만든 문장이고, 키가 없는 알림(이름이 본문인 경우 등)에서만 그대로 보인다.
@@ -1129,3 +1132,153 @@ Authorization: RD-Device <deviceId>.<token>
 
 - 실제 iPhone에서 빌드 줄에 보이는 모양(긴 글, 큰 글자 크기).
 - 실제 iPhone 알림에서 내역 첫 줄이 보이는 모양.
+
+## U. 검토 요청(Review Inbox)
+
+봇(예: 스위프티)이 만든 초안 묶음(동영상, 썸네일, VTT 자막, 요약, 메타데이터, 선택한 웹 주소)을 Mac에 등록하면 페어링한 iPhone이 **검토** 탭과 잠금 화면 알림으로 받는다. 사용자는 승인(`approve`), 수정 요청(`revise`, 메모 필수), 보류(`hold`)로 답한다. Mac 앱은 답을 결정 파일과 이 Mac의 웹훅으로 봇에 넘긴다. 미디어는 iPhone 앱이 Mac의 이 경로에서 직접 받는다. 다른 포트나 브라우저가 필요 없다.
+
+호스트 로직은 항목을 메모리에 두고 답을 받아 이벤트로 넘긴다. 저장, 결정 파일, 웹훅, 알림은 Mac 앱이 한다.
+
+### U.1 Swift 경계
+
+| 메서드 | 입력 | 결과 |
+| --- | --- | --- |
+| `HostCore.publishReview(_:)` | `ReviewPublishRequest`: `{"item": ReviewItem, "mediaPaths": {"<미디어 id>": "<publishDir 안의 경로>"}}` | 같은 id면 바꾼다 |
+| `HostCore.unpublishReview(id:)` | | 없는 id는 `review_not_found` |
+
+- 미디어 경로는 `publishDir` 안의 일반 파일이어야 한다(`path_outside_publish_dir`). 호스트 로직은 `.rd-snapshots`에 사본을 만들고 크기·SHA-256을 확인한다(`hash_mismatch`). 같은 미디어 id·같은 SHA-256의 사본이 이미 있으면 다시 복사하지 않는다(답을 받은 뒤 전달 상태만 바꿔 다시 게시할 때).
+- 항목은 200개까지다. `HostCore.stop`은 사본을 모두 지운다. Mac 앱은 공유를 시작할 때 저장한 목록을 다시 게시한다.
+
+### U.2 `ReviewItem`
+
+```json
+{"id": "rv_3f9a1c2e7b10", "itemId": "SE-0010", "sourceBot": "스위프티", "title": "SE-0010 초안", "summary": "후렴 2절 색감 조정",
+ "metadata": [{"key": "회차", "value": "10"}], "revision": 2, "state": "pending",
+ "createdAt": "2026-12-01T01:00:00Z", "updatedAt": "2026-12-01T02:00:00Z",
+ "media": [
+  {"id": "main", "kind": "video", "role": "primary", "name": "main.mp4", "contentType": "video/mp4", "size": 48213312, "sha256": "…", "label": "본편 16:9"},
+  {"id": "shorts", "kind": "video", "role": "primary", "name": "shorts.mp4", "contentType": "video/mp4", "size": 9123456, "sha256": "…", "label": "쇼츠 9:16"},
+  {"id": "m3", "kind": "image", "role": "thumbnail", "name": "thumb-a.jpg", "contentType": "image/jpeg", "size": 81234, "sha256": "…", "label": "썸네일 A"},
+  {"id": "m5", "kind": "subtitle", "role": "primary", "name": "main.vtt", "contentType": "text/vtt; charset=utf-8", "size": 2048, "sha256": "…", "label": "본편 자막", "forMedia": "main"}],
+ "history": [], "delivery": {"state": "pending", "attempts": 0}}
+```
+
+| 필드 | 규칙 |
+| --- | --- |
+| `id` | `"rv_"` + `sha256("rd-review\n" + sourceBot + "\n" + itemId)`의 앞 12자리 16진수. `itemId`가 없으면 무작위 `rv_` id. 같은 봇의 같은 `itemId`는 같은 id다 |
+| `itemId` | 선택. 1~128바이트의 `A-Z a-z 0-9 . _ : -` |
+| `sourceBot` | 선택. 64바이트 이하, 제어 문자 없음. 표시용이고 권한이 아니다 |
+| `title` | 1~200바이트, 제어 문자 없음 |
+| `summary` | 선택. 8KiB 이하(줄바꿈 가능) |
+| `reviewUrl` | 선택. 8KiB 이하의 `https://` 주소 |
+| `metadata` | 선택. 32개까지. `key` 1~64바이트, `value` 1KiB 이하. 입력은 `{"key","value"}`와 `["키","값"]`을 모두 받는다 |
+| `media` | 0~16개. `reviewUrl`이나 동영상·이미지가 하나 이상 있어야 한다 |
+| `media[].kind` | 확장자로 정한다: `video`(mp4, mov, m4v), `image`(png, jpg, jpeg, heic, gif, webp), `subtitle`(vtt, `text/vtt; charset=utf-8`) |
+| `media[].role` | `primary`(상세 화면) 또는 `thumbnail`(목록 줄, 이미지만, 5MiB 이하, 여러 개 가능) |
+| `media[].label` | 선택. 64바이트 이하. 화면 이름(예: `본편 16:9`, `쇼츠 9:16`, `썸네일 A`) |
+| `media[].forMedia` | 선택. 자막에만. 그 자막이 붙는 동영상의 미디어 id. 없으면 모든 동영상에 쓴다 |
+| 크기 | 하나 2GiB, 자막 2MiB, 모두 합쳐 6GiB 이하 |
+| `revision` | 1 이상. 같은 id로 다시 등록할 때마다 1씩 는다 |
+| `state` | `pending`, `held`, `approved`, `revisionRequested`, `withdrawn` |
+| `decision` | 마지막 답: `decision`, `note`, `revision`, `decidedAt`, `deviceId`, `deviceName`, `via`(`app`/`notification`), `decisionId` |
+| `history` | 앞선 답(새 것부터 20개) |
+| `delivery` | 봇에 전달한 상태: `state`(`none`, `pending`, `delivered`, `failed`), `attempts`, `at`, `lastError`. 받을 곳이 없으면 키가 없다 |
+
+iPhone에는 받을 곳(`callbackUrl`, 토큰, `decisionFile`)과 원본 경로를 보내지 않는다. 모르는 `state`는 대기로, 모르는 종류의 미디어는 빼고 읽는다.
+
+상태 전이: 등록·다시 등록 → `pending`. `pending`·`held`에서 `approve` → `approved`, `revise` → `revisionRequested`(둘 다 그 수정본을 닫는다), `hold` → `held`(다시 답할 수 있다). Mac·봇의 철회 → `withdrawn`.
+
+### U.3 `GET /v1/reviews`, `GET /v1/reviews/{id}`
+
+허용 목록의 기기만. 두 리스너(tailnet, 직접 연결 O절) 모두 받는다. 목록은 `{"reviews":[ReviewItem…]}`이고 열린 것(`pending`, `held`)을 먼저, 그 안에서 최근에 바뀐 것부터 놓는다. `withdrawn`은 빠진다. 항목 하나는 `ReviewItem` 그대로다. 없거나 철회한 id는 404 `review_not_found`. `Cache-Control: no-store`. 이 경로를 모르는 이전 Mac은 404 `not_found`를 준다.
+
+### U.4 `GET /v1/reviews/{id}/media/{mediaId}`
+
+미디어 파일. `Content-Type`은 항목의 `contentType`, `Content-Disposition: attachment; filename*=…`, `ETag: "<sha256>"`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`. `Range`와 `HEAD`를 받는다. 없으면 404 `review_not_found`.
+
+### U.5 `POST /v1/reviews/{id}/decision`
+
+```json
+{"decision": "approve", "note": "", "revision": 2, "decisionId": "4E1C2A9B-6F1D-4C55-9F0A-1B2C3D4E5F60", "via": "notification"}
+```
+
+본문 16KiB까지. §3의 상태 변경 규칙(JSON, 같은 출처)을 따른다. 아래 순서로 확인한다.
+
+1. 허용 목록의 기기가 아니면 403 `not_paired`. 답의 `deviceId`·`deviceName`은 본문이 아니라 허용 목록 항목에서 정한다.
+2. `decision`이 `approve`·`revise`·`hold`가 아니면 400. `note`는 앞뒤 공백을 떼고 4000바이트 이하. `revise`에 메모가 없으면 400 `bad_request`("수정 요청에는 메모가 필요합니다."). `decisionId`는 1~64바이트의 `A-Z a-z 0-9 -`. `via`는 `app`(기본)이나 `notification`.
+3. 없거나 철회한 항목은 404 `review_not_found`.
+4. 같은 `decisionId`를 이미 받았으면 200과 지금 항목을 돌려주고 이벤트를 내지 않는다(다시 보내도 한 번만 기록된다).
+5. `revision`이 지금 수정본과 다르면 409 `review_changed`(그사이 봇이 새 수정본을 보냈다).
+6. 이미 `approved`·`revisionRequested`면 409 `review_closed`.
+7. 기록하고 200 `{"review": ReviewItem}`. 앞 답은 `history`로 간다. 받을 곳이 있으면 `delivery`를 `pending`으로 되돌린다.
+
+### U.6 `review-decided` 이벤트
+
+```json
+{"type": "review-decided", "reviewId": "rv_3f9a1c2e7b10", "revision": 2, "decision": "approve", "note": "", "decisionId": "4E1C…", "via": "notification", "decidedAt": "2026-12-01T02:05:00Z", "deviceId": "d_9c2e41b7", "deviceName": "시험용 iPhone", "nodeName": "rd-phone-1"}
+```
+
+이 type을 모르는 이전 소비자는 `unknown`으로 읽는다.
+
+### U.7 알림(APNs)과 잠금 화면 버튼
+
+P절의 알림에 종류 `review`를 더한다. 묶지 않고 등록·새 수정본마다 바로 보낸다.
+
+```json
+{"aps": {"alert": {"title": "검토 요청", "body": "스위프티 · SE-0010 초안", "title-loc-key": "검토 요청"}, "category": "rd.review", "sound": "default", "thread-id": "rd.review"}, "rd": {"kind": "review", "id": "rv_3f9a1c2e7b10", "rev": 2}}
+```
+
+- 수정본이 2 이상이면 제목 `검토 요청 (수정본)`(`title-loc-key`도 같다).
+- "알림에 이름을 넣지 않기"가 켜져 있으면 제목 `RemoteDebug`, 본문 `새 검토 요청이 있습니다`(`loc-key`)이고 제목·봇 이름을 싣지 않는다. P.5와 달리 `rd.id`와 `rd.rev`, `category`는 싣는다(버튼이 쓰고, id는 내용을 드러내지 않는다).
+- `rd.review`의 버튼: **검토 열기**(`rd.review.open`, 앱을 연다), **승인**(`rd.review.approve`), **보류**(`rd.review.hold`). 승인·보류는 `authenticationRequired`라 잠긴 iPhone에서는 Face ID나 암호를 먼저 묻고, 앱을 앞으로 가져오지 않는다. 수정 요청은 메모가 필요해 앱에서 한다. 알림 본문을 누르면 그 항목을 연다.
+- 승인·보류 버튼: 앱이 백그라운드에서 깨어나 저장된 Mac만 불러오고(목록을 받지 않는다), 같은 네트워크 직접 연결(O절)이나 이미 연결된 VPN으로 답을 보낸다(20초 한도). 패킷 터널을 켜지 않는다. 결과는 알림으로 보인다: 보냈으면 원래 알림을 지우고 `승인했습니다`·`보류했습니다`, 닿지 못했으면 `Mac에 보내지 못했습니다`(U.10의 보낼 답에 둔다), 409면 `검토 항목이 바뀌었습니다`나 `이미 처리된 검토입니다`.
+
+### U.8 Mac 앱과 에이전트
+
+- 저장: `reviews.json`(목록, 받을 곳 포함), 미디어 사본 `Published/Reviews/<id>/<미디어 id>.<확장자>`. `callbackToken`은 키체인(서비스 `RemoteDebug.reviewCallback`, 계정 = 검토 id)에만 두고 파일·로그·에이전트 응답에 넣지 않는다.
+- 정리: 닫힌 항목(`approved`, `revisionRequested`, `withdrawn`)은 마지막으로 바뀐 지 14일이 지나거나 100개를 넘으면 오래된 것부터 사본·토큰과 함께 지운다. `pending`·`held`는 저절로 지우지 않는다.
+- 화면: 사이드바 **검토**. **검수 대기** 칸과 접어 둔 **완료된 항목** 칸, 항목마다 첨부·답·이전 답·봇에 전달한 상태, **다시 전달**, **철회**. 답은 iPhone에서만 정한다.
+- 에이전트 명령: `rd review <검토 JSON 파일>`, `rd reviews [pending|held|done|all] [봇]`, `rd review-show <검토 id|itemId>`, `rd review-withdraw <검토 id>`, `rd review-redeliver <검토 id>`. MCP: `remotedebug_review_request`, `remotedebug_reviews`, `remotedebug_review_withdraw`, `remotedebug_review_redeliver`. 답을 정하는 명령과 도구는 없다.
+- 등록 JSON(camelCase와 snake_case를 모두 받는다):
+
+```json
+{"title": "SE-0010 초안", "summary": "요약", "metadata": [["회차", "10"]],
+ "media": [{"path": "/Users/me/out/main.mp4", "role": "primary", "label": "본편 16:9", "id": "main"},
+           {"path": "/Users/me/out/main.vtt", "label": "본편 자막", "forMedia": "main"}],
+ "itemId": "SE-0010", "sourceBot": "스위프티", "project": "SampleApp",
+ "callbackUrl": "http://127.0.0.1:47123/hooks/review", "callbackToken": "선택", "decisionFile": "/Users/me/out/SE-0010.decision.json"}
+```
+
+  `media[].path`는 절대 경로다. `id`가 없으면 `m1`, `m2` … 순서다. `project`는 H.6의 구역 규칙을 따른다. 64KiB까지.
+
+### U.9 결정 파일과 웹훅
+
+봇에 보내는 문서다(코어 이벤트가 아니다).
+
+```
+{"type": "rd.review.decision", "version": 1, "reviewId": "rv_3f9a1c2e7b10", "itemId": "SE-0010", "sourceBot": "스위프티", "title": "SE-0010 초안", "revision": 2, "decision": "revise", "note": "1:05 자막 위치를 위로", "decidedAt": "2026-12-01T02:05:00Z", "via": "app", "decisionId": "4E1C…", "device": {"id": "d_9c2e41b7", "name": "시험용 iPhone"}}
+```
+
+- `decisionFile`: 답마다 위 JSON으로 바꿔 쓴다(임시 파일 → 이름 바꾸기, 권한 0600). 폴더는 등록할 때 있어야 한다. 쓰지 못하면 Mac 화면과 `fileError`에 남긴다.
+- `callbackUrl`: `http`·`https`이고 호스트가 `127.0.0.1`, `::1`, `localhost`인 주소만 받는다. 위 JSON을 `POST`한다. 머리말 `Content-Type: application/json`, `X-RD-Event: review.decision`, `X-RD-Delivery: <decisionId>`(받는 쪽이 중복을 거른다), 토큰이 있으면 `Authorization: Bearer <토큰>`. 10초 제한, 리다이렉트를 따르지 않는다. 2xx면 `delivered`.
+- 실패하면 5초, 30초, 2분, 10분, 30분 뒤 다시 보낸다(모두 6번). 그래도 실패하면 `failed`와 `lastError`(`HTTP 500`, `연결 거부`, `시간 초과` 등)다. 앱을 다시 열면 `pending`인 전달을 이어 간다. **다시 전달**·`rd review-redeliver`는 횟수를 처음부터 세고 같은 `X-RD-Delivery`로 보낸다.
+
+### U.10 iPhone 앱
+
+- **검토** 탭: Mac이 `GET /v1/reviews`에 200으로 답한 적이 있을 때만 보인다. 배지는 열린 검토와 보내지 못한 답의 수다. 검토 요청 하나가 한 줄(썸네일, 제목, 봇·프로젝트·첨부 수·시각, 상태)이다. **검수 대기** 칸을 위에 펼쳐 두고 **완료된 항목** 칸은 접어 둔다. 탭이 보이는 동안 대기 항목이 있으면 10초마다 새로 받는다(직접 연결이나 이미 연결된 VPN으로만).
+- 상세: 동영상이 여럿이면 이름표로 고른다(예: 본편 16:9 / 쇼츠 9:16). 동영상은 U.4로 받아 `Caches/Reviews/<id>/<sha256>.<확장자>`에 두고(`Range`로 이어 받기, 진행 표시, SHA-256 확인) AVPlayer로 재생한다. 그 동영상의 자막(`forMedia`)을 읽어 재생 위치에 맞춰 겹쳐 보이고(켜고 끌 수 있다), 자막 전체를 시각과 함께 펼쳐 보며 줄을 누르면 그 위치로 간다. 이미지·썸네일은 가로 목록으로 보이고 누르면 넘겨 보며 확대한다. `reviewUrl`은 쿠키·캐시를 남기지 않는 웹 보기로 열고 Safari로도 연다. 요약, 메타데이터, 답과 이전 답, 봇에 전달한 상태가 있다. 아래에 **보류**, **수정 요청**(메모 시트), **승인**.
+- 보낼 답: Mac에 닿지 못한 답은 이 iPhone(앱 전용 설정)에 둔다. 검토마다 마지막 답 하나, 7일이 지나면 버린다. 앱이 목록을 새로 받을 때 같은 `decisionId`로 다시 보낸다. 409·403이면 버리고 그 까닭을 항목에 보인다. 목록과 상세에 **전송 대기**로 보인다.
+- 받은 미디어는 목록에서 빠졌거나 7일 넘게 닫혀 있는 검토의 것을 지운다.
+
+### U.11 보안 속성
+
+- 답은 허용 목록의 iPhone만 보낸다. 신원은 tailnet 노드(StableID)나 직접 연결의 기기 토큰이다. 알림 내용은 참고일 뿐이고 호스트가 기기와 수정본을 다시 확인한다.
+- 에이전트 통로에는 답을 정하는 명령이 없어 봇이 자기 초안을 승인할 수 없다.
+- 잠금 화면의 승인·보류는 기기 잠금 해제(Face ID·암호)가 있어야 실행된다.
+- 웹훅은 이 Mac의 주소로만 간다. 토큰은 키체인에만 있다.
+
+### U.12 확인하지 못한 것
+
+- 실제 iPhone에서: 잠금 화면 승인·보류(`authenticationRequired`, 20초 한도), 앱이 꺼진 상태에서 버튼으로 깨어나는 경우, 큰 동영상 받기와 자막 겹쳐 보기, 세로 동영상 표시.
+- Orca 웹훅이 받는 본문 모양(이 저장소에는 정의가 없다. U.9의 JSON을 그대로 보낸다).
+- 시험: `ReviewTests`·`ReviewTransportTests`(SwiftailHost), `ReviewModelTests`·`ReviewBundleTests`(RemoteDebugKit), `ReviewDeskTests`·`ReviewPushTests`·`ReviewAgentTests`(MacHost), `ReviewInboxTests`·`ReviewPushOpenTests`(PhoneClient).

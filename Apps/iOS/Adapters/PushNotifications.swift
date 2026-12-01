@@ -25,6 +25,12 @@ final class PushNotifications: NSObject {
     @ObservationIgnored var onForeground: (@MainActor () -> Void)?
     /// 진단 로그에 남길 줄.
     @ObservationIgnored var onLog: (@MainActor (String) -> Void)?
+    /// 잠금 화면의 승인·보류 버튼(docs/protocol-addenda.md U.7). 앱을 열지 않고 Mac에 답을 보낸다.
+    @ObservationIgnored var onBackgroundDecision: (@MainActor (PushOpen) async -> ReviewSubmitOutcome)? {
+        didSet { deliverBackgroundDecisions() }
+    }
+    /// 받는 쪽이 정해지기 전에 온 버튼(앱이 꺼져 있다 깨어난 경우).
+    @ObservationIgnored private var pendingDecisions: [(PushOpen, String, () -> Void)] = []
 
     /// 알림 권한을 묻는다. 이미 정해졌으면 묻지 않고 그 값을 돌려준다. 허용(임시 허용 포함)이면 `true`.
     func requestAuthorization() async -> Bool {
@@ -92,11 +98,73 @@ final class PushNotifications: NSObject {
             category(.build, [action(.install, String(localized: "설치")), action(.show, String(localized: "빌드 목록 보기"))]),
             category(.link, [action(.openLink, String(localized: "링크 열기")), action(.show, String(localized: "파일 목록 보기"))]),
             category(.file, [action(.download, String(localized: "받기")), action(.show, String(localized: "파일 목록 보기"))]),
+            // 승인·보류는 잠금을 푼 뒤(Face ID·암호) 앱을 열지 않고 보낸다. 수정 요청은 메모가 필요해 앱에서 한다.
+            category(.review, [
+                action(.reviewOpen, String(localized: "검토 열기")),
+                UNNotificationAction(identifier: PushActionID.reviewApprove.rawValue, title: String(localized: "승인"), options: [.authenticationRequired]),
+                UNNotificationAction(identifier: PushActionID.reviewHold.rawValue, title: String(localized: "보류"), options: [.authenticationRequired]),
+            ]),
         ])
     }
 
     fileprivate func arrivedInForeground() {
         onForeground?()
+    }
+
+    /// 백그라운드 답을 보낸다. iOS가 앱을 멈추기 전에 끝내도록 백그라운드 작업으로 감싸고, 끝나면 결과를 알림으로 보인다.
+    fileprivate func decideInBackground(_ open: PushOpen, notificationID: String, done: @escaping () -> Void) {
+        guard let handler = onBackgroundDecision else {
+            pendingDecisions.append((open, notificationID, done))
+            return
+        }
+        var task = UIBackgroundTaskIdentifier.invalid
+        task = UIApplication.shared.beginBackgroundTask(withName: "rd.review.decision") {
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+        Task { @MainActor in
+            let outcome = await handler(open)
+            await Self.report(outcome, open: open, notificationID: notificationID)
+            done()
+            if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+        }
+    }
+
+    private func deliverBackgroundDecisions() {
+        guard onBackgroundDecision != nil else { return }
+        let waiting = pendingDecisions
+        pendingDecisions = []
+        for (open, id, done) in waiting { decideInBackground(open, notificationID: id, done: done) }
+    }
+
+    /// 결과 알림. 보냈으면 원래 알림을 지운다.
+    private static func report(_ outcome: ReviewSubmitOutcome, open: PushOpen, notificationID: String) async {
+        let center = UNUserNotificationCenter.current()
+        let content = UNMutableNotificationContent()
+        content.threadIdentifier = "rd.review"
+        content.userInfo = ["rd": ["kind": "review", "id": open.id ?? ""]]
+        switch outcome {
+        case .sent(let item):
+            center.removeDeliveredNotifications(withIdentifiers: [notificationID])
+            content.title = open.action == .approve ? String(localized: "승인했습니다") : String(localized: "보류했습니다")
+            content.body = item.title
+        case .queued:
+            content.title = String(localized: "Mac에 보내지 못했습니다")
+            content.body = String(localized: "앱을 열면 다시 보냅니다.")
+        case .changed:
+            content.title = String(localized: "검토 항목이 바뀌었습니다")
+            content.body = String(localized: "앱에서 새 수정본을 확인하세요.")
+            content.categoryIdentifier = PushCategory.review.rawValue
+        case .closed:
+            content.title = String(localized: "이미 처리된 검토입니다")
+        case .notPaired:
+            content.title = String(localized: "이 iPhone은 Mac의 허용 목록에 없습니다")
+        case .failed(let message):
+            content.title = String(localized: "답을 보내지 못했습니다")
+            content.body = message
+        }
+        let request = UNNotificationRequest(identifier: "rd.review.result." + (open.id ?? UUID().uuidString), content: content, trigger: nil)
+        try? await center.add(request)
     }
 }
 
@@ -121,8 +189,14 @@ extension PushNotifications: UNUserNotificationCenterDelegate {
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         let open = PushOpen(userInfo: response.notification.request.content.userInfo, actionIdentifier: response.actionIdentifier)
+        let notificationID = response.notification.request.identifier
         nonisolated(unsafe) let done = completionHandler
         DispatchQueue.main.async {
+            // 승인·보류: 앱을 앞으로 가져오지 않는다. 일이 끝난 뒤에 완료 처리기를 부른다.
+            if open.action.isBackgroundDecision {
+                self.decideInBackground(open, notificationID: notificationID, done: done)
+                return
+            }
             self.open(open)
             done()
         }

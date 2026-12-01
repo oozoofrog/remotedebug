@@ -143,6 +143,8 @@ public enum CoreEvent: Codable, Sendable, Hashable {
     /// 허용 목록의 기기가 에이전트에 보낸 요청(addenda K).
     case agentRequest(AgentRequestEvent)
     case agentCancel(AgentCancelEvent)
+    /// 허용 목록의 기기가 검토 요청에 답했다(addenda U.6).
+    case reviewDecided(ReviewDecidedEvent)
     case unknown(type: String)
 
     enum CodingKeys: String, CodingKey {
@@ -164,6 +166,7 @@ public enum CoreEvent: Codable, Sendable, Hashable {
         case .deviceCrash: "device-crash"
         case .agentRequest: "agent-request"
         case .agentCancel: "agent-cancel"
+        case .reviewDecided: "review-decided"
         case .unknown(let type): type
         }
     }
@@ -185,6 +188,7 @@ public enum CoreEvent: Codable, Sendable, Hashable {
         case "device-crash": self = .deviceCrash(try DeviceCrashEvent(from: decoder))
         case "agent-request": self = .agentRequest(try AgentRequestEvent(from: decoder))
         case "agent-cancel": self = .agentCancel(try AgentCancelEvent(from: decoder))
+        case "review-decided": self = .reviewDecided(try ReviewDecidedEvent(from: decoder))
         default: self = .unknown(type: type)
         }
     }
@@ -206,6 +210,7 @@ public enum CoreEvent: Codable, Sendable, Hashable {
         case .deviceCrash(let e): try e.encode(to: encoder)
         case .agentRequest(let e): try e.encode(to: encoder)
         case .agentCancel(let e): try e.encode(to: encoder)
+        case .reviewDecided(let e): try e.encode(to: encoder)
         case .unknown: break
         }
     }

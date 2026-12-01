@@ -53,6 +53,10 @@ extension HostLogic {
                 ("Content-Disposition", Self.contentDisposition(resource.descriptor.name)),
                 ("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store"), ("ETag", "\"" + resource.descriptor.sha256 + "\"")
             ])
+        case "reviews": return listReviews()
+        case "review": return try showReview(route.parameter)
+        case "reviewMedia": return try serveReviewMedia(route.parameter, mediaID: route.extra, request: request)
+        case "reviewDecision": return try decideReview(route.parameter, input: input, peer: peer, path: path)
         case "agent":
             return HostResponse(status: 200, headers: [("Content-Type", "application/json"), ("Cache-Control", "no-store")], body: .bytes(Array(agentBoard)))
         case "agentRequest": return try submitAgent(input, peer: peer, device: agentDevice, path: path)
