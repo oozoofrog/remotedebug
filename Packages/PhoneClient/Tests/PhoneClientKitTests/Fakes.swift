@@ -75,11 +75,16 @@ enum Examples {
 struct Reply: Sendable {
     var status: Int
     var body: String
+    var rawData: Data? = nil
     var headers: [String: String]
     var failure: URLError?
 
     static func json(_ body: String, status: Int = 200) -> Reply {
         Reply(status: status, body: body, headers: ["X-RD-Protocol": "1", "Content-Type": "application/json"])
+    }
+
+    static func binary(_ data: Data, contentType: String, status: Int = 200) -> Reply {
+        Reply(status: status, body: "", rawData: data, headers: ["X-RD-Protocol": "1", "Content-Type": contentType])
     }
 
     static func error(_ code: String, status: Int) -> Reply {
@@ -159,7 +164,7 @@ final class FakeTransport: HTTPTransport {
         }
         if let failure = reply.failure { throw failure }
         let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers)!
-        return (Data(reply.body.utf8), response)
+        return (reply.rawData ?? Data(reply.body.utf8), response)
     }
 }
 
@@ -450,11 +455,14 @@ struct Harness {
         push: PushSetup? = nil,
         deviceName: String = "내 iPhone",
         linkBase: PairingLinkBase? = nil,
-        reviewOutbox: (any ReviewOutboxStoring)? = nil
+        reviewOutbox: (any ReviewOutboxStoring)? = nil,
+        reviewDrafts: (any ReviewDraftStoring)? = nil
     ) {
         self.tunnel = FakeTunnel(tunnel)
         self.store = InMemoryPairedHostStore(host: storedHost)
         self.clock = clock
+        let cacheBase = ProcessInfo.processInfo.environment["RD_TEST_TMPDIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.temporaryDirectory
         self.model = ClientModel(
             deviceName: deviceName,
             client: ClientInfo(osVersion: "26.1", appVersion: "0.1.0"),
@@ -469,7 +477,8 @@ struct Harness {
             timing: timing,
             push: push,
             reviewOutbox: reviewOutbox,
-            reviewCacheDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("rd-review-cache-\(UUID().uuidString)")
+            reviewDrafts: reviewDrafts,
+            reviewCacheDirectory: cacheBase.appendingPathComponent("rd-review-cache-\(UUID().uuidString)")
         )
     }
 

@@ -439,7 +439,7 @@ struct ScreenTests {
 
     /// 사이드바: 매일 쓰는 화면과 가끔 보는 화면을 나눈다. 숨긴 에이전트 화면은 넣지 않는다.
     @Test func sidebarGroupsDailyAndOccasionalScreens() {
-        #expect(SidebarItem.daily == [.apps, .files, .devices])
+        #expect(SidebarItem.daily == [.apps, .files, .reviews, .devices])
         #expect(SidebarItem.occasional.contains(.agent) == AgentFeature.isEnabled)
         let shown = SidebarItem.daily + SidebarItem.occasional
         #expect(Set(shown).count == shown.count, "한 화면은 한 번만")

@@ -61,7 +61,7 @@ JSON 키는 camelCase, 시각은 UTC ISO-8601(`Z`), 문자열은 UTF-8이다.
 
 모든 응답에 `X-RD-Protocol: 1`을 붙인다. 오류는 §8 형식이다.
 
-보충 규칙의 경로(파일, 에이전트, 크래시, 알림 등록, 검토 요청 `GET /v1/reviews`·`POST /v1/reviews/{id}/decision` 등)는 [protocol-addenda.md](protocol-addenda.md)에 있다. 검토 요청은 [U절](protocol-addenda.md#u-검토-요청review-inbox)이다.
+보충 규칙의 경로(파일, 에이전트, 크래시, 알림 등록, 검토 요청 `GET /v1/reviews`·`PUT /v1/reviews/{id}/draft`·`POST /v1/reviews/{id}/decision` 등)는 [protocol-addenda.md](protocol-addenda.md)에 있다. 검토 요청은 [U절](protocol-addenda.md#u-검토-요청review-inbox)이다.
 
 ### 4.1 `BuildDescriptor`
 
@@ -388,7 +388,7 @@ Mac 앱의 모델(`HostModel`, `MacHostKit`)은 호스트 노드를 `HostCore` �
 | `session` | `sessionId`, `buildId`, `nodeName`, `state`, `userAgent`, `bytesServed` |
 | `log` | `level`, `message` |
 
-보충 규칙의 이벤트(`device-log`, `device-crash`, `agent-request`, `review-decided` 등)는 [protocol-addenda.md](protocol-addenda.md)에 있다.
+보충 규칙의 이벤트(`device-log`, `device-crash`, `agent-request`, `review-decided`, `review-draft-updated` 등)는 [protocol-addenda.md](protocol-addenda.md)에 있다.
 
 ## 11. 가짜 tailnet 테스트
 

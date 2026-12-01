@@ -6,8 +6,10 @@ extension HostLogic {
         let name: String
         let parameter: String
         let methods: [String]
-        /// 둘째 경로 값(검토 미디어의 미디어 id).
+        /// 둘째 경로 값(검토 미디어의 미디어 id 또는 이전 수정본 번호).
         var extra = ""
+        /// 셋째 경로 값(이전 수정본 미디어의 미디어 id).
+        var third = ""
         var isPairing: Bool { name == "pair" || name == "pairStatus" }
         /// 허용 목록에 없는 노드도 부를 수 있는 경로: 페어링과 노드 묶기(addenda S. 처리기가 토큰을 본다).
         var acceptsUnknownNode: Bool { isPairing || name == "linkNode" }
@@ -18,7 +20,8 @@ extension HostLogic {
             case "crashes": 4 << 20
             case "agentRequest": 32 << 10
             case "push": 4 << 10
-            case "reviewDecision": 16 << 10
+            case "reviewDecision": 128 << 10
+            case "reviewDraft": 128 << 10
             default: 0
             }
         }
@@ -50,8 +53,12 @@ extension HostLogic {
             else if path.count == 3 && path[0] == "v1" && path[1] == "reviews" { name = "review"; parameter = path[2] }
             else if path.count == 4 && path[0] == "v1" && path[1] == "reviews" && path[3] == "decision" {
                 name = "reviewDecision"; parameter = path[2]; methods = ["POST"]
+            } else if path.count == 4 && path[0] == "v1" && path[1] == "reviews" && path[3] == "draft" {
+                name = "reviewDraft"; parameter = path[2]; methods = ["PUT"]
             } else if path.count == 5 && path[0] == "v1" && path[1] == "reviews" && path[3] == "media" {
                 return Route(name: "reviewMedia", parameter: path[2], methods: ["GET"], extra: path[4])
+            } else if path.count == 7 && path[0] == "v1" && path[1] == "reviews" && path[3] == "revisions" && path[5] == "media" {
+                return Route(name: "reviewRevisionMedia", parameter: path[2], methods: ["GET"], extra: path[4], third: path[6])
             }
             // 진행 확인은 두 리스너 모두 받는다. 직접 연결에서는 케이블 설치(addenda R)의 세션을 본다.
             else if path.count == 3 && path[0] == "v1" && path[1] == "sessions" { name = "sessionStatus"; parameter = path[2] }
@@ -134,15 +141,20 @@ extension HostLogic {
         if let early { return withProtocol(early) }
         guard let route, let peer else { return withProtocol(failure(HostErrors.make("internal"))) }
         var body: HostJSON?
+        var rawBody = Data()
         if route.bodyLimit > 0 && !(route.name == "push" && request.method == "DELETE") {
-            do { body = try await readJSON(request, limit: route.bodyLimit, singleValue: route.name == "push") }
-            catch {
+            do {
+                let parsed = try await readJSONWithRaw(request, limit: route.bodyLimit, singleValue: route.name == "push")
+                body = parsed.json
+                rawBody = parsed.raw
+            } catch {
                 let message: String
                 switch route.name {
                 case "logs": message = "로그 본문을 읽을 수 없습니다."
                 case "crashes": message = "크래시 기록 본문을 읽을 수 없습니다."
                 case "agentRequest": message = "요청 본문을 읽을 수 없습니다."
                 case "reviewDecision": message = "검토 결정 본문을 읽을 수 없습니다."
+                case "reviewDraft": message = "검토 초안 본문을 읽을 수 없습니다."
                 default: message = "요청 본문이 올바른 JSON이 아닙니다."
                 }
                 return withProtocol(failure(HostErrors.make("bad_request", message)))
@@ -164,7 +176,7 @@ extension HostLogic {
             if let verifiedBuild {
                 guard builds[route.parameter]?.identity == verifiedBuild else { return withProtocol(failure(HostErrors.make("build_not_found"))) }
             }
-            do { return withProtocol(try dispatch(route, request: request, peer: peer, body: body, agentDevice: agentDevice, path: hostPercentDecode(rawPath) ?? rawPath)) }
+            do { return withProtocol(try dispatch(route, request: request, peer: peer, body: body, rawBody: rawBody, agentDevice: agentDevice, path: hostPercentDecode(rawPath) ?? rawPath)) }
             catch { return withProtocol(failure(HostErrors.from(error))) }
         }
     }
@@ -202,6 +214,10 @@ extension HostLogic {
     }
 
     func readJSON(_ request: HostRequest, limit: Int, singleValue: Bool) async throws -> HostJSON {
+        try await readJSONWithRaw(request, limit: limit, singleValue: singleValue).json
+    }
+
+    func readJSONWithRaw(_ request: HostRequest, limit: Int, singleValue: Bool) async throws -> (json: HostJSON, raw: Data) {
         var bytes: [UInt8] = []
         guard let reader = request.body else { throw HostErrors.make("bad_request") }
         var remaining = request.contentLength
@@ -211,10 +227,14 @@ extension HostLogic {
             guard chunk.count <= count else { throw HostErrors.make("bad_request") }
             bytes.append(contentsOf: chunk)
             remaining -= UInt64(chunk.count)
-            if !singleValue, let end = HostJSON.valueEnd(bytes), end <= limit { return try HostJSON(data: Data(bytes[..<end])) }
+            if !singleValue, let end = HostJSON.valueEnd(bytes), end <= limit {
+                let slice = Data(bytes[..<end])
+                return (try HostJSON(data: slice), slice)
+            }
         }
         guard bytes.count <= limit else { throw HostErrors.make("bad_request") }
-        return try HostJSON(data: Data(bytes), singleValue: singleValue)
+        let raw = Data(bytes)
+        return (try HostJSON(data: raw, singleValue: singleValue), raw)
     }
 
     func withProtocol(_ response: HostResponse) -> HostResponse {

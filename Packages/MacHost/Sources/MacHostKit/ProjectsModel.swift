@@ -767,7 +767,7 @@ public final class ProjectsModel {
                     return try? Data(contentsOf: source)
                 }.value
                 guard let read else {
-                    return AgentResponse(ok: false, error: "검토 JSON 파일을 읽을 수 없습니다(64KB 이하): \(key)")
+                    return AgentResponse(ok: false, error: "검토 JSON 파일을 읽을 수 없습니다(256KB 이하): \(key)")
                 }
                 data = read
             } else {
@@ -778,7 +778,7 @@ public final class ProjectsModel {
             }
             let spec: ReviewSpec
             do { spec = try JSONDecoder().decode(ReviewSpec.self, from: data) }
-            catch { return AgentResponse(ok: false, error: "검토 JSON을 읽지 못했습니다. title과 media(path, role, label) 모양을 확인하세요.") }
+            catch { return AgentResponse(ok: false, error: "검토 JSON을 읽지 못했습니다. title, media, checklist, optionGroups 모양을 확인하세요.") }
             let project: ResourceProject?
             switch resourceArea(named: spec.project ?? "") {
             case .success(let found): project = found
@@ -1278,7 +1278,7 @@ enum AgentScript {
         \(rd) push <파일> \(project)     # 파일을 iPhone RemoteDebug 앱의 이 프로젝트 구역으로 보낸다(프로젝트를 빼면 공통 구역)
         \(rd) link <주소> <이름> \(project)  # 링크(https://…, 앱스킴://…)를 이 프로젝트 구역으로 보낸다(이름은 ''로 비울 수 있다)
         \(rd) files \(project)           # 이 프로젝트 구역에 보낸 파일·링크(프로젝트를 빼면 전체)
-        \(rd) review <검토 JSON 파일>      # 초안(동영상·썸네일·VTT 자막·요약)을 iPhone 검토 탭에 올린다. 답은 사용자가 iPhone에서 정하고 callbackUrl·decisionFile로 온다
+        \(rd) review <검토 JSON 파일>      # 초안(동영상·오디오·이미지·문서·HTML 웹번들·체크리스트·후보)을 Mac·iPhone 검토함에 올린다. 답은 사용자가 정하고 callbackUrl·decisionFile로 온다
         \(rd) reviews [pending|done|all]  # 검토 목록과 답(review-show <id>, review-withdraw <id>, review-redeliver <id>)
         \(rd) feedback \(project) [메일]  # 이 앱에 크래시·피드백 보내기를 붙이는 안내와 넣을 코드
         \(rd) update-setup \(project)     # 이 앱의 Debug 빌드에서 업데이트 정보를 확인하고 RemoteDebug 앱으로 설치하는 안내와 코드

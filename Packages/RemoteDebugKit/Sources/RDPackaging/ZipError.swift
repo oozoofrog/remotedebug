@@ -1,4 +1,3 @@
-#if os(macOS)
 import Foundation
 
 public enum ZipError: Error, Equatable, CustomStringConvertible {
@@ -33,4 +32,3 @@ public enum ZipError: Error, Equatable, CustomStringConvertible {
         }
     }
 }
-#endif

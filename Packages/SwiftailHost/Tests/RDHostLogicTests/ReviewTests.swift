@@ -283,4 +283,143 @@ struct ReviewTests {
         subtitleOnly.media[0].forMedia = nil
         expectError("bad_request") { try fixture.host.publishReview(.init(item: subtitleOnly, mediaPaths: ["sub": subPath])) }
     }
+
+    @Test("확장 미디어, 다중 리비전 보관, 초안 동기화, 검증 승인 차단 및 로컬 원자적 결정")
+    func 검증확장() async throws {
+        let fixture = try HostFixture()
+        let (doc1, doc1Path) = try fixture.writeMedia("script.md", "v1\nline2\n", id: "doc")
+        let (audio1, audio1Path) = try fixture.writeMedia("voice.m4a", "m4a-bytes", id: "aud")
+        let (bundle1, bundle1Path) = try fixture.writeMedia("site.zip", "zip-bytes", id: "web")
+        var web1 = bundle1
+        web1.kind = .webBundle
+        web1.entryPoint = "index.html"
+        let (generic1, generic1Path) = try fixture.writeMedia("raw.bin", "bin-bytes", id: "bin")
+        let now = hostTimestamp(fixture.clock.now())
+        let id = ReviewRules.makeID(sourceBot: "스위프티", itemId: "EXT-1")
+
+        let item1 = ReviewItem(
+            id: id,
+            itemId: "EXT-1",
+            sourceBot: "스위프티",
+            title: "확장 컨텐츠 v1",
+            createdAt: now,
+            updatedAt: now,
+            media: [doc1, audio1, web1, generic1],
+            checklist: [
+                ReviewChecklistItem(id: "c1", title: "대본 확인", required: true, source: .bot),
+                ReviewChecklistItem(id: "c2", title: "JSON", required: false, source: .system, autoStatus: .pass)
+            ],
+            optionGroups: [
+                ReviewOptionGroup(id: "g1", title: "썸네일 선택", required: true, options: [
+                    ReviewOption(id: "o1", label: "안 1"),
+                    ReviewOption(id: "o2", label: "안 2")
+                ])
+            ]
+        )
+        try fixture.host.publishReview(ReviewPublishRequest(
+            item: item1,
+            mediaPaths: ["doc": doc1Path, "aud": audio1Path, "web": bundle1Path, "bin": generic1Path]
+        ))
+        _ = fixture.drain()
+
+        // 초안 저장(PUT /v1/reviews/{id}/draft) + 버전 충돌(409 draft_conflict)
+        let draftBody: [String: Any] = [
+            "revision": 1,
+            "baseVersion": 0,
+            "note": "초안 메모",
+            "checklist": [["id": "c1", "state": "passed"]],
+            "annotations": [[
+                "id": "ann1",
+                "mediaId": "aud",
+                "anchor": ["kind": "timecode", "seconds": 3.5],
+                "body": "호흡 정리",
+                "createdAt": now,
+                "authorDevice": "시험 iPhone",
+                "revision": 1
+            ]],
+            "selections": ["g1": ["o1"]]
+        ]
+        let draftResp = await fixture.request("PUT", "/v1/reviews/" + id + "/draft", body: try jsonText(draftBody))
+        #expect(draftResp.status == 200)
+        struct Envelope: Decodable { var review: ReviewItem }
+        let drafted = try decode(draftResp, as: Envelope.self).review
+        #expect(drafted.draft?.version == 1)
+        #expect(drafted.draft?.annotations.count == 1)
+
+        let draftEvents = fixture.drain().compactMap { if case .reviewDraftUpdated(let e) = $0 { e } else { nil } }
+        #expect(draftEvents.count == 1 && draftEvents[0].draft.version == 1)
+
+        let staleDraft = await fixture.request("PUT", "/v1/reviews/" + id + "/draft", body: try jsonText(draftBody))
+        #expect(try staleDraft.status == 409 && errorCode(staleDraft) == "draft_conflict")
+
+        // 잠금 화면 등 구조화 필드 없이 필수 항목을 어기는 승인(테스트용: 새 초안이 없는 v2로 검증)
+        let (doc2, doc2Path) = try fixture.writeMedia("script.md", "v2\nline2\n", id: "doc")
+        let rev1Snap = ReviewRevisionSnapshot(
+            revision: 1,
+            updatedAt: now,
+            title: "확장 컨텐츠 v1",
+            media: [doc1, audio1, web1, generic1],
+            availableMediaIds: ["doc", "aud"]
+        )
+        let item2 = ReviewItem(
+            id: id,
+            itemId: "EXT-1",
+            sourceBot: "스위프티",
+            title: "확장 컨텐츠 v2",
+            revision: 2,
+            createdAt: now,
+            updatedAt: now,
+            media: [doc2, audio1],
+            checklist: item1.checklist,
+            optionGroups: item1.optionGroups,
+            revisions: [rev1Snap]
+        )
+        try fixture.host.publishReview(ReviewPublishRequest(
+            item: item2,
+            mediaPaths: ["doc": doc2Path, "aud": audio1Path],
+            revisionMediaPaths: ["1/doc": doc1Path, "1/aud": audio1Path]
+        ))
+
+        // 이전 리비전 미디어 서빙 확인
+        let oldDocResp = await fixture.request("/v1/reviews/" + id + "/revisions/1/media/doc")
+        #expect(oldDocResp.status == 200)
+        #expect(try responseData(oldDocResp) == Data("v1\nline2\n".utf8))
+
+        // 필수 체크·후보 미완료 상태에서 승인 시 409 verification_incomplete
+        let blockedApprove = try await fixture.decide(id, body("approve", revision: 2, id: "DEC-BLK"))
+        #expect(try blockedApprove.status == 409 && errorCode(blockedApprove) == "verification_incomplete")
+
+        // Mac 로컬에서 원자적 결정(코멘트만으로 revise, 일반 note 비움)
+        let localRevise = ReviewDecisionRequest(
+            decision: .revise,
+            note: "",
+            revision: 2,
+            decisionId: "DEC-MAC",
+            via: .mac,
+            annotations: [
+                ReviewAnnotation(
+                    id: "ann2",
+                    mediaId: "doc",
+                    anchor: .line(1),
+                    body: "첫 줄 다듬기",
+                    createdAt: now,
+                    authorDevice: "Mac",
+                    revision: 2
+                )
+            ]
+        )
+        let decidedByMac = try fixture.host.decideReviewLocally(id: id, request: localRevise, deviceName: "My Mac")
+        #expect(decidedByMac.state == .revisionRequested)
+        #expect(decidedByMac.decision?.via == .mac)
+        #expect(decidedByMac.decision?.annotations?.count == 1)
+
+        // Mac이 이미 닫은 수정본에 뒤늦게 온 iPhone 결정은 409 review_closed
+        let latePhone = try await fixture.decide(id, body("hold", revision: 2, id: "DEC-PHONE"))
+        #expect(try latePhone.status == 409 && errorCode(latePhone) == "review_closed")
+
+        // delivery 상태만 갱신해도 decision·state 유지
+        try fixture.host.updateReviewDelivery(id: id, delivery: ReviewDelivery(state: .delivered, attempts: 1))
+        let afterDelivery = try decode(await fixture.request("/v1/reviews/" + id), as: ReviewItem.self)
+        #expect(afterDelivery.state == .revisionRequested && afterDelivery.delivery?.state == .delivered)
+    }
 }

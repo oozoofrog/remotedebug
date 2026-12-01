@@ -109,7 +109,7 @@ struct ReviewDeskStagingTests {
         let stored = try #require(w.desk.find("SE-0010"))
         #expect(stored.item.revision == 2)
         let main = try #require(stored.item.media.first { $0.id == "main" })
-        let path = w.paths.reviewsDir.appendingPathComponent(stored.id).appendingPathComponent("main.mp4")
+        let path = w.desk.mediaURL(for: stored, media: main)
         let digest = SHA256.hash(data: try Data(contentsOf: path)).map { String(format: "%02x", $0) }.joined()
         #expect(digest == main.sha256)
         #expect(try String(contentsOf: path, encoding: .utf8) == "second")

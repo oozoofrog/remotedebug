@@ -3,16 +3,50 @@ import MacHostKit
 import RDModels
 import SwiftUI
 
-/// 봇이 올린 검토 요청과 iPhone에서 받은 답(docs/protocol-addenda.md U). 답은 iPhone에서만 정한다.
+/// 봇이나 Mac·iPhone에서 올린 검토 요청을 미리보고 검증 체크리스트·코멘트·최종 결정을 처리한다.
 struct ReviewsView: View {
+    enum Filter: String, CaseIterable, Identifiable {
+        case open, done, all
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .open: "대기·보류"
+            case .done: "완료"
+            case .all: "전체"
+            }
+        }
+    }
+
     @Environment(HostModel.self) private var model
     @State private var selection: String?
-    @State private var showsClosed = false
+    @State private var filter: Filter = .open
+    @State private var showsInspector = true
+    @State private var showsComposeSheet = false
+    @State private var droppedComposeURLs: [URL] = []
+    @State private var isDropTargeted = false
     @State private var actionError: String?
+    @State private var editor = ReviewDraftEditor()
 
     private var desk: ReviewDesk { model.reviewDesk }
-    private var open: [StoredReview] { desk.reviews.filter { $0.item.state.isOpen }.sorted { ReviewItem.inboxOrder($0.item, $1.item) } }
-    private var closed: [StoredReview] { desk.reviews.filter { !$0.item.state.isOpen }.sorted { ReviewItem.inboxOrder($0.item, $1.item) } }
+
+    private var filteredReviews: [StoredReview] {
+        desk.reviews.filter { stored in
+            switch filter {
+            case .open: stored.item.state.isOpen
+            case .done: stored.item.state == .approved || stored.item.state == .revisionRequested
+            case .all: true
+            }
+        }.sorted { ReviewItem.inboxOrder($0.item, $1.item) }
+    }
+
+    private var selectedStored: StoredReview? {
+        guard let selection else { return filteredReviews.first }
+        return desk.reviews.first(where: { $0.id == selection })
+    }
+
+    private var extraBlockedHosts: [String] {
+        [model.nodeName, model.status?.fqdn].compactMap { $0 }.filter { !$0.isEmpty }
+    }
 
     var body: some View {
         Group {
@@ -20,43 +54,117 @@ struct ReviewsView: View {
                 ContentUnavailableView {
                     Label("검토 요청 없음", systemImage: "checkmark.seal")
                 } description: {
-                    Text("에이전트가 rd review나 MCP remotedebug_review_request로 초안을 올리면 여기와 iPhone의 검토 탭에 보입니다. 답은 iPhone에서 정합니다.")
+                    Text("파일·폴더를 끌어 놓거나 상단의 + 버튼을 눌러 검토를 만들거나, 에이전트가 rd review / MCP로 초안을 올리면 여기와 iPhone에 함께 보입니다.")
+                } actions: {
+                    Button("새 검토 요청 만들기…") {
+                        droppedComposeURLs = []
+                        showsComposeSheet = true
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 HSplitView {
-                    list.frame(minWidth: 260, idealWidth: 320)
-                    detail.frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+                    listColumn
+                        .frame(minWidth: 220, idealWidth: 250, maxWidth: 320)
+                    detailColumn
+                        .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
+        .overlay {
+            if isDropTargeted {
+                RDTheme.cardShape
+                    .strokeBorder(RDTheme.tint, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
+                    .padding(12)
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            let files = urls.filter(\.isFileURL)
+            guard !files.isEmpty else { return false }
+            droppedComposeURLs = files
+            showsComposeSheet = true
+            return true
+        } isTargeted: { isDropTargeted = $0 }
         .navigationTitle("검토")
+        .toolbar {
+            ToolbarItemGroup {
+                Picker("보기", selection: $filter) {
+                    ForEach(Filter.allCases) { f in Text(f.title).tag(f) }
+                }
+                .pickerStyle(.segmented)
+                Button {
+                    droppedComposeURLs = []
+                    showsComposeSheet = true
+                } label: {
+                    Label("새 검토", systemImage: "plus")
+                }
+                .help("새 검토 요청 만들기")
+                if selectedStored != nil {
+                    Button {
+                        showsInspector.toggle()
+                    } label: {
+                        Label("검증 패널", systemImage: "sidebar.right")
+                    }
+                    .help("검증·결정 패널 열기/닫기")
+                }
+            }
+        }
+        .inspector(isPresented: Binding(
+            get: { showsInspector && selectedStored != nil },
+            set: { showsInspector = $0 }
+        )) {
+            if let stored = selectedStored {
+                ReviewInspectorView(stored: stored, editor: editor) { message in
+                    actionError = message
+                }
+                .inspectorColumnWidth(min: 260, ideal: 300, max: 360)
+            }
+        }
+        .sheet(isPresented: $showsComposeSheet) {
+            let drafts = droppedComposeURLs.map { url in
+                ReviewComposeSheet.MediaDraft(path: url.path, label: url.lastPathComponent)
+            }
+            let firstTitle = drafts.first?.shownFileName ?? ""
+            ReviewComposeSheet(initialTitle: firstTitle, initialMedia: drafts) { created in
+                selection = created.id
+                editor.sync(with: created, force: true)
+            }
+        }
         .alert("검토 요청을 처리하지 못했습니다", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button("확인", role: .cancel) {}
         } message: {
             Text(actionError ?? "")
         }
+        .onChange(of: selectedStored) { _, next in
+            if let next {
+                editor.sync(with: next)
+            }
+        }
+        .task(id: desk.reviews.count) {
+            if selection == nil, let first = filteredReviews.first {
+                selection = first.id
+                editor.sync(with: first)
+            }
+        }
     }
 
-    private var list: some View {
+    private var listColumn: some View {
         List(selection: $selection) {
-            Section("검수 대기") {
-                if open.isEmpty { Text("대기 중인 검토가 없습니다.").foregroundStyle(.secondary) }
-                ForEach(open) { row($0).tag($0.id) }
+            if filteredReviews.isEmpty {
+                Text("표시할 검토 항목이 없습니다.")
+                    .foregroundStyle(.secondary)
             }
-            if !closed.isEmpty {
-                Section(isExpanded: $showsClosed) {
-                    ForEach(closed) { row($0).tag($0.id) }
-                } header: {
-                    Text("완료된 항목 \(closed.count)개")
-                }
+            ForEach(filteredReviews) { stored in
+                row(stored).tag(stored.id)
             }
         }
         .listStyle(.sidebar)
     }
 
     private func row(_ stored: StoredReview) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(stored.item.title).lineLimit(1)
                 Spacer()
@@ -76,8 +184,9 @@ struct ReviewsView: View {
         return parts.joined(separator: " · ")
     }
 
-    @ViewBuilder private var detail: some View {
-        if let id = selection, let stored = desk.reviews.first(where: { $0.id == id }) {
+    @ViewBuilder
+    private var detailColumn: some View {
+        if let stored = selectedStored {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header(stored)
@@ -94,7 +203,14 @@ struct ReviewsView: View {
                             }
                         }
                     }
-                    media(stored)
+
+                    ReviewContentCanvas(
+                        stored: stored,
+                        editor: editor,
+                        extraBlockedHosts: extraBlockedHosts,
+                        onRequestInspector: { showsInspector = true }
+                    )
+
                     answer(stored)
                     delivery(stored)
                     actions(stored)
@@ -117,47 +233,38 @@ struct ReviewsView: View {
             if let url = stored.item.reviewUrl.flatMap(URL.init(string:)) {
                 Link(destination: url) { Label(url.absoluteString, systemImage: "safari") }
             }
-            Text(verbatim: stored.id + (stored.item.itemId.map { " · " + $0 } ?? "")).font(.caption.monospaced()).foregroundStyle(.secondary)
+            Text(verbatim: stored.id + (stored.item.itemId.map { " · " + $0 } ?? ""))
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
                 .textSelection(.enabled)
-        }
-    }
-
-    private func media(_ stored: StoredReview) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("첨부").font(.headline)
-            if stored.item.media.isEmpty { Text("첨부 없음").foregroundStyle(.secondary) }
-            ForEach(stored.item.media) { media in
-                HStack {
-                    Image(systemName: Self.symbol(media.kind))
-                    Text(media.displayName)
-                    if media.role == .thumbnail { Text("썸네일").font(.caption).foregroundStyle(.secondary) }
-                    Spacer()
-                    Text(ByteCountFormatter.string(fromByteCount: media.size, countStyle: .file)).foregroundStyle(.secondary).monospacedDigit()
-                }
-                .help(stored.mediaSources[media.id] ?? media.name)
-            }
         }
     }
 
     static func symbol(_ kind: ReviewMediaKind) -> String {
         switch kind {
         case .video: "film"
+        case .audio: "waveform"
         case .image: "photo"
         case .subtitle: "captions.bubble"
+        case .document: "doc.text"
+        case .webBundle: "globe"
+        case .file: "doc"
         }
     }
 
     @ViewBuilder private func answer(_ stored: StoredReview) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("답").font(.headline)
+            Text("기록된 답").font(.headline)
             if let decision = stored.item.decision {
                 decisionRow(decision)
             } else {
-                Text("iPhone의 답을 기다립니다.").foregroundStyle(.secondary)
+                Text("Mac 또는 iPhone의 결정을 기다립니다.").foregroundStyle(.secondary)
             }
             if !stored.item.history.isEmpty {
                 DisclosureGroup("이전 답 \(stored.item.history.count)개") {
-                    ForEach(Array(stored.item.history.enumerated()), id: \.offset) { _, decision in decisionRow(decision) }
+                    ForEach(Array(stored.item.history.enumerated()), id: \.offset) { _, decision in
+                        decisionRow(decision)
+                    }
                 }
             }
         }

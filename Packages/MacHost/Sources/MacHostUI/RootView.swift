@@ -23,11 +23,13 @@ public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable 
         }
     }
 
-    /// 매일 쓰는 화면: 앱을 게시하고, 파일을 보내고, iPhone을 연결한다.
-    static let daily: [SidebarItem] = [.apps, .files, .devices]
+    /// 매일 쓰는 화면: 앱, 보낸 파일, 검토, 기기.
+    static var daily: [SidebarItem] {
+        [.apps, .files] + (ReviewFeature.isEnabled ? [.reviews] : []) + [.devices]
+    }
     /// 가끔 보는 화면: 기록과 연결 상태. 에이전트 요청은 기능을 켰을 때만 보인다.
     static var occasional: [SidebarItem] {
-        (ReviewFeature.isEnabled ? [.reviews] : []) + [.crashes, .logs, .activity, .network] + (AgentFeature.isEnabled ? [.agent] : [])
+        [.crashes, .logs, .activity, .network] + (AgentFeature.isEnabled ? [.agent] : [])
     }
 
     var symbol: String {
@@ -186,6 +188,7 @@ public struct RootView: View {
         .environment(\.showPairing, PairingPresenter { showingPairing = true })
         .environment(\.showPhoneInstall, phoneInstaller != nil ? PhoneAppInstallPresenter { showingPhoneInstall = true } : nil)
         .environment(\.showNetwork, NetworkPresenter { selection = .network })
+        .environment(\.showReviews, ReviewPresenter { selection = .reviews })
         .environment(\.connectProjects, ProjectConnector { urls in
             guard let projects else { return }
             selection = .apps
@@ -254,7 +257,7 @@ public struct RootView: View {
         case .devices: model.pendingPairRequests.count
         case .apps: importQueue.pending.count + (projects?.suggestions.count ?? 0)
         case .agent: agentDesk?.jobs.count { !$0.state.isFinished } ?? 0
-        case .reviews: model.reviewDesk.reviews.count { $0.item.state.isOpen }
+        case .reviews: model.reviewDesk.openCount
         default: 0
         }
     }
@@ -268,6 +271,12 @@ struct PairingPresenter {
 
 /// 네트워크 화면으로 가는 동작(창에 하나).
 struct NetworkPresenter {
+    let open: () -> Void
+    func callAsFunction() { open() }
+}
+
+/// 검토 화면으로 가는 동작(창에 하나).
+struct ReviewPresenter {
     let open: () -> Void
     func callAsFunction() { open() }
 }
@@ -289,6 +298,7 @@ extension EnvironmentValues {
     /// iPhone 앱 설치 창. 설치기가 없으면(테스트 호스트·미리보기) nil.
     @Entry var showPhoneInstall: PhoneAppInstallPresenter? = nil
     @Entry var showNetwork = NetworkPresenter {}
+    @Entry var showReviews = ReviewPresenter {}
 }
 
 /// 페어링 요청의 도착과 만료를 VoiceOver로 알린다.

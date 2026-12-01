@@ -61,7 +61,9 @@ final class AppServices {
             crashBook: CrashBook(directory: CrashBook.defaultDirectory()),
             direct: directConnection.route,
             // 알림 스위치와 등록 기록은 이 앱 전용 설정에 둔다(업데이트 앱은 알림을 쓰지 않는다).
-            push: bundleID.isEmpty ? nil : PushSetup(store: UserDefaultsPushSettingsStore(), bundleId: bundleID)
+            push: bundleID.isEmpty ? nil : PushSetup(store: UserDefaultsPushSettingsStore(), bundleId: bundleID),
+            reviewOutbox: FileReviewOutboxStore.standard(),
+            reviewDrafts: FileReviewDraftStore.standard()
         )
         directConnection.onNetworkChange = { [weak model] in model?.noteNetworkChange() }
         tunnel.onMemoryLog = { [weak model] line in model?.log(.info, "vpn", line) }
@@ -75,9 +77,10 @@ final class AppServices {
             guard let model, model.host != nil, model.canReachHost else { return }
             Task { await model.refresh() }
         }
-        // 잠금 화면의 승인·보류. 화면 없이 깨어났으면 저장된 Mac만 불러온다(VPN은 켜지 않는다).
-        push.onBackgroundDecision = { [weak model] open in
+        // 잠금 화면의 승인·보류. 화면 없이 깨어났으면 터널 상태를 먼저 불러와 실제 VPN 상태를 반영한다(VPN은 켜지 않는다).
+        push.onBackgroundDecision = { [weak model, weak tunnel] open in
             guard let model, let id = open.id else { return .failed(String(localized: "검토 항목을 찾지 못했습니다.")) }
+            if let tunnel { await tunnel.reload() }
             guard model.loadSavedHost() else { return .failed(String(localized: "페어링한 Mac이 없습니다.")) }
             return await model.decideFromNotification(reviewID: id, revision: open.revision, decision: open.action == .approve ? .approve : .hold)
         }
@@ -205,8 +208,8 @@ struct RootView: View {
                 FilesScreen(state: state, actions: actions)
             }
             .badge(state.fileDownloads.values.filter { $0 == .downloading }.count)
-            // Mac이 검토 요청을 지원할 때만(GET /v1/reviews가 200) 보인다.
-            if ReviewFeature.isEnabled && (model.reviewsSupported || !model.pendingReviewDecisions.isEmpty) {
+            // Mac이 검토 요청을 지원할 때만(GET /v1/reviews가 200) 또는 현재 Mac에 전송 대기 답/초안이 있을 때 보인다.
+            if ReviewFeature.isEnabled && (model.reviewsSupported || model.hasActiveHostPendingReviews) {
                 Tab("검토", systemImage: "checkmark.seal", value: PhoneTab.reviews) {
                     ReviewInboxScreen(model: model, openReview: $openReview)
                 }

@@ -24,6 +24,10 @@ public struct ReviewDecisionDocument: Codable, Sendable, Hashable {
     public var via: ReviewDecisionVia
     public var decisionId: String
     public var device: Device
+    public var checklist: [ReviewChecklistResult]?
+    public var annotations: [ReviewAnnotation]?
+    public var mediaDecisions: [ReviewMediaDecision]?
+    public var selections: [String: [String]]?
 
     public init(item: ReviewItem, decision: ReviewDecision) {
         reviewId = item.id
@@ -37,6 +41,10 @@ public struct ReviewDecisionDocument: Codable, Sendable, Hashable {
         via = decision.via
         decisionId = decision.decisionId
         device = Device(id: decision.deviceId, name: decision.deviceName)
+        checklist = decision.checklist
+        annotations = decision.annotations
+        mediaDecisions = decision.mediaDecisions
+        selections = decision.selections
     }
 
     public func encoded() -> Data { (try? RDJSON.encoder(pretty: true).encode(self)) ?? Data() }

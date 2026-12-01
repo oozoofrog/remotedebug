@@ -1,4 +1,3 @@
-#if os(macOS)
 import Darwin
 import Foundation
 
@@ -51,7 +50,7 @@ public struct ZipLimits: Sendable, Hashable {
 /// ZIP 중앙 디렉터리 읽기. stored(0)와 deflate(8)만 지원하고 ZIP64·암호화는 `ZipError.unsupported`.
 /// 열 때 모든 로컬 헤더를 확인한다: 서명, 이름이 중앙 디렉터리와 같은지, 데이터 범위가 파일·중앙 디렉터리 안에 있는지,
 /// 항목끼리 범위가 겹치지 않는지(같은 압축 데이터를 여러 이름으로 가리키는 압축 폭탄 방지).
-public final class ZipReader {
+public final class ZipReader: Sendable {
     public let entries: [ZipEntry]
     private let url: URL
     private let fileSize: UInt64
@@ -519,4 +518,3 @@ extension Data {
         return UInt32(self[i]) | (UInt32(self[i + 1]) << 8) | (UInt32(self[i + 2]) << 16) | (UInt32(self[i + 3]) << 24)
     }
 }
-#endif

@@ -390,6 +390,21 @@ public final class SwiftailHostCore: HostCore, Sendable {
         try await Self.detached { try session.logic.unpublishReview(id: id) }
     }
 
+    public func decideReviewLocally(id: String, request: ReviewDecisionRequest, deviceName: String) async throws -> ReviewItem {
+        let session = try current()
+        return try await Self.detached { try session.logic.decideReviewLocally(id: id, request: request, deviceName: deviceName) }
+    }
+
+    public func saveReviewDraftLocally(id: String, request: ReviewDraftRequest, deviceName: String) async throws -> ReviewItem {
+        let session = try current()
+        return try await Self.detached { try session.logic.saveReviewDraftLocally(id: id, request: request, deviceName: deviceName) }
+    }
+
+    public func updateReviewDelivery(id: String, delivery: ReviewDelivery) async throws {
+        let session = try current()
+        try await Self.detached { try session.logic.updateReviewDelivery(id: id, delivery: delivery) }
+    }
+
     public func setAgentBoard(_ board: Data) async throws {
         try current().logic.setAgentBoard(board)
     }

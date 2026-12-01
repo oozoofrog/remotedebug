@@ -263,10 +263,28 @@ public struct HostAPI: Sendable {
         try await call("POST", ["v1", "reviews", Self.checkedID(reviewID), "decision"], body: decision, expect: ReviewEnvelope.self).review
     }
 
+    /// 작성 중 초안을 Mac에 저장한다(`PUT /v1/reviews/{id}/draft`).
+    public func saveReviewDraft(reviewID: String, _ draft: ReviewDraftRequest) async throws -> ReviewItem {
+        try await call("PUT", ["v1", "reviews", Self.checkedID(reviewID), "draft"], body: draft, expect: ReviewEnvelope.self).review
+    }
+
     /// 검토 미디어 하나를 임시 파일로 받고 크기와 SHA-256을 대조한다. 돌려준 파일은 부른 쪽이 옮기거나 지운다.
-    public func downloadReviewMedia(reviewID: String, media: ReviewMedia, progress: @escaping FileDownloader.Progress = { _, _ in }) async throws -> URL {
+    public func downloadReviewMedia(
+        reviewID: String,
+        revision: Int? = nil,
+        media: ReviewMedia,
+        progress: @escaping FileDownloader.Progress = { _, _ in }
+    ) async throws -> URL {
         var url = baseURL
-        for component in ["v1", "reviews", try Self.checkedID(reviewID), "media", try Self.checkedID(media.id)] {
+        let checkedReview = try Self.checkedID(reviewID)
+        let checkedMedia = try Self.checkedID(media.id)
+        let components: [String]
+        if let revision {
+            components = ["v1", "reviews", checkedReview, "revisions", String(revision), "media", checkedMedia]
+        } else {
+            components = ["v1", "reviews", checkedReview, "media", checkedMedia]
+        }
+        for component in components {
             url.append(path: component, directoryHint: .notDirectory)
         }
         var request = URLRequest(url: url)
@@ -275,7 +293,7 @@ public struct HostAPI: Sendable {
         if let authorization { request.setValue(authorization, forHTTPHeaderField: "Authorization") }
         let file: URL
         let response: HTTPURLResponse
-        let key = Self.reviewMediaKey(reviewID: reviewID, mediaID: media.id)
+        let key = Self.reviewMediaKey(reviewID: reviewID, mediaID: media.id, sha256: media.sha256)
         do {
             (file, response) = try await transport.download(request, key: key, context: nil, progress: progress)
         } catch is CancellationError {
@@ -295,8 +313,11 @@ public struct HostAPI: Sendable {
         return file
     }
 
-    /// 검토 미디어 받기의 전송 키. 파일 받기(`r_…`)와 겹치지 않는다.
-    public static func reviewMediaKey(reviewID: String, mediaID: String) -> String { "review." + reviewID + "." + mediaID }
+    /// 검토 미디어 받기의 전송 키. 파일 받기(`r_…`) 및 다른 수정본과 겹치지 않는다.
+    public static func reviewMediaKey(reviewID: String, mediaID: String, sha256: String = "") -> String {
+        let suffix = sha256.isEmpty ? "" : "." + String(sha256.prefix(16))
+        return "review." + reviewID + "." + mediaID + suffix
+    }
 
     // MARK: 에이전트 요청(addenda K)
 

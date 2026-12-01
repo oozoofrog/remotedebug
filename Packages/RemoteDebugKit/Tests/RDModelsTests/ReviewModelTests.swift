@@ -32,7 +32,7 @@ import Testing
 
     @Test func minimalShapeAndUnknownValuesAreTolerated() throws {
         let json = #"{"id":"rv_1","title":"t","createdAt":"2026-12-01T01:00:00Z","state":"someday","extra":1,"#
-            + #""media":[{"id":"m1","kind":"audio","role":"primary","name":"a","contentType":"x","size":1,"sha256":"c"}],"project":{"id":"bad id","name":"x"}}"#
+            + #""media":[{"id":"m1","kind":"future_kind","role":"primary","name":"a","contentType":"x","size":1,"sha256":"c"}],"project":{"id":"bad id","name":"x"}}"#
         let item = try RDJSON.decoder().decode(ReviewItem.self, from: Data(json.utf8))
         #expect(item.state == .pending)
         #expect(item.revision == 1)
@@ -64,7 +64,7 @@ import Testing
     }
 
     @Test func pushCategoryIncludesReview() {
-        #expect(PushCategory.allCases.map(\.rawValue) == ["rd.build", "rd.link", "rd.file", "rd.review"])
+        #expect(PushCategory.allCases.map(\.rawValue) == ["rd.build", "rd.link", "rd.file", "rd.review", "rd.review.inspect"])
     }
 
     @Test func specAcceptsCamelAndSnakeCase() throws {
@@ -97,7 +97,12 @@ import Testing
         #expect(!ReviewRules.isValidNote(String(repeating: "a", count: 4001)))
         #expect(ReviewRules.mediaType(forName: "a.MP4")?.kind == .video)
         #expect(ReviewRules.mediaType(forName: "a.jpeg")?.contentType == "image/jpeg")
-        #expect(ReviewRules.mediaType(forName: "a.txt") == nil)
+        #expect(ReviewRules.mediaType(forName: "a.txt")?.kind == .document)
+        #expect(ReviewRules.mediaType(forName: "a.mp3")?.kind == .audio)
+        #expect(ReviewRules.mediaType(forName: "a.html")?.kind == .webBundle)
+        #expect(ReviewRules.mediaType(forName: "a.zip")?.kind == .file)
+        #expect(ReviewRules.mediaType(forName: "a.bin", allowGeneric: false) == nil)
+        #expect(ReviewRules.mediaType(forName: "a.bin")?.kind == .file)
         #expect(!ReviewRules.isValidTitle(" "))
         #expect(!ReviewRules.isValidTitle("a\u{7}b"))
     }

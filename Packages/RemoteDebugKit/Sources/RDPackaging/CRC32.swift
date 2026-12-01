@@ -1,4 +1,3 @@
-#if os(macOS)
 import Foundation
 
 /// ZIP이 쓰는 CRC-32 (IEEE 802.3, 반사형 다항식 0xEDB88320).
@@ -35,4 +34,3 @@ public struct CRC32: Sendable {
         return crc.value
     }
 }
-#endif

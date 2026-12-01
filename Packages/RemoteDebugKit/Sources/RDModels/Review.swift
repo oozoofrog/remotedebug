@@ -37,10 +37,16 @@ public enum ReviewDecisionKind: String, Codable, Sendable, Hashable, CaseIterabl
     }
 }
 
-/// 답을 보낸 곳: 앱 화면 또는 알림의 동작 버튼.
+/// 답을 보낸 곳: 앱 화면, 알림의 동작 버튼, 또는 Mac 앱.
 public enum ReviewDecisionVia: String, Codable, Sendable, Hashable {
     case app
     case notification
+    case mac
+
+    public init(from decoder: any Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? ""
+        self = ReviewDecisionVia(rawValue: raw) ?? .app
+    }
 }
 
 public enum ReviewMediaKind: String, Codable, Sendable, Hashable {
@@ -48,6 +54,23 @@ public enum ReviewMediaKind: String, Codable, Sendable, Hashable {
     case image
     /// WebVTT 자막(`.vtt`).
     case subtitle
+    case audio
+    case document
+    /// 단일 `.html`/`.htm` 또는 정적 웹 번들(`.zip` + `entryPoint`).
+    case webBundle
+    /// 그 밖의 일반 첨부 파일.
+    case file
+}
+
+/// 동영상·이미지의 가로×세로 픽셀 크기.
+public struct ReviewMediaDimensions: Codable, Sendable, Hashable {
+    public var width: Int
+    public var height: Int
+
+    public init(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+    }
 }
 
 public enum ReviewMediaRole: String, Codable, Sendable, Hashable {
@@ -57,7 +80,7 @@ public enum ReviewMediaRole: String, Codable, Sendable, Hashable {
     case thumbnail
 }
 
-/// 검토 항목에 붙은 동영상·이미지·자막 하나.
+/// 검토 항목에 붙은 동영상·이미지·자막·오디오·문서·웹 번들·첨부 하나.
 public struct ReviewMedia: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var kind: ReviewMediaKind
@@ -68,11 +91,35 @@ public struct ReviewMedia: Codable, Sendable, Hashable, Identifiable {
     public var sha256: String
     /// 화면에 보일 이름(예: "본편 16:9", "썸네일 A"). 없으면 파일 이름을 쓴다.
     public var label: String?
-    /// 자막이 붙는 동영상의 미디어 id. 없으면 모든 동영상에 쓴다.
+    /// 자막이 붙는 동영상·오디오의 미디어 id. 없으면 모든 재생 미디어에 쓴다.
     public var forMedia: String?
+    /// 폴더에서 묶은 웹 번들(`.zip`)의 시작 HTML 경로(예: `index.html`). 단일 HTML 파일이면 nil.
+    public var entryPoint: String?
+    /// 동영상·오디오 길이(초).
+    public var durationSeconds: Double?
+    /// 동영상·이미지 픽셀 크기.
+    public var dimensions: ReviewMediaDimensions?
+    /// PDF 쪽 수.
+    public var pageCount: Int?
+    /// 텍스트·문서 줄 수.
+    public var lineCount: Int?
 
-    public init(id: String, kind: ReviewMediaKind, role: ReviewMediaRole, name: String, contentType: String, size: Int64, sha256: String,
-                label: String? = nil, forMedia: String? = nil) {
+    public init(
+        id: String,
+        kind: ReviewMediaKind,
+        role: ReviewMediaRole,
+        name: String,
+        contentType: String,
+        size: Int64,
+        sha256: String,
+        label: String? = nil,
+        forMedia: String? = nil,
+        entryPoint: String? = nil,
+        durationSeconds: Double? = nil,
+        dimensions: ReviewMediaDimensions? = nil,
+        pageCount: Int? = nil,
+        lineCount: Int? = nil
+    ) {
         self.id = id
         self.kind = kind
         self.role = role
@@ -82,10 +129,66 @@ public struct ReviewMedia: Codable, Sendable, Hashable, Identifiable {
         self.sha256 = sha256
         self.label = label
         self.forMedia = forMedia
+        self.entryPoint = entryPoint
+        self.durationSeconds = durationSeconds
+        self.dimensions = dimensions
+        self.pageCount = pageCount
+        self.lineCount = lineCount
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, role, name, contentType, size, sha256, label, forMedia
+        case entryPoint, durationSeconds, dimensions, pageCount, lineCount
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decode(ReviewMediaKind.self, forKey: .kind)
+        role = try c.decode(ReviewMediaRole.self, forKey: .role)
+        name = try c.decode(String.self, forKey: .name)
+        contentType = try c.decode(String.self, forKey: .contentType)
+        size = try c.decode(Int64.self, forKey: .size)
+        sha256 = try c.decode(String.self, forKey: .sha256)
+        label = try c.decodeIfPresent(String.self, forKey: .label).flatMap { $0.isEmpty ? nil : $0 }
+        forMedia = try c.decodeIfPresent(String.self, forKey: .forMedia).flatMap { $0.isEmpty ? nil : $0 }
+        entryPoint = try c.decodeIfPresent(String.self, forKey: .entryPoint).flatMap { $0.isEmpty ? nil : $0 }
+        durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds)
+        dimensions = try c.decodeIfPresent(ReviewMediaDimensions.self, forKey: .dimensions)
+        pageCount = try c.decodeIfPresent(Int.self, forKey: .pageCount)
+        lineCount = try c.decodeIfPresent(Int.self, forKey: .lineCount)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(role, forKey: .role)
+        try c.encode(name, forKey: .name)
+        try c.encode(contentType, forKey: .contentType)
+        try c.encode(size, forKey: .size)
+        try c.encode(sha256, forKey: .sha256)
+        try c.encodeIfPresent(label, forKey: .label)
+        try c.encodeIfPresent(forMedia, forKey: .forMedia)
+        try c.encodeIfPresent(entryPoint, forKey: .entryPoint)
+        try c.encodeIfPresent(durationSeconds, forKey: .durationSeconds)
+        try c.encodeIfPresent(dimensions, forKey: .dimensions)
+        try c.encodeIfPresent(pageCount, forKey: .pageCount)
+        try c.encodeIfPresent(lineCount, forKey: .lineCount)
     }
 
     /// 화면에 보일 이름.
     public var displayName: String { label ?? name }
+    public var fileExtension: String { (name as NSString).pathExtension.lowercased() }
+    public var isPDF: Bool { kind == .document && fileExtension == "pdf" }
+    public var isMarkdown: Bool { kind == .document && (fileExtension == "md" || fileExtension == "markdown") }
+    public var isJSON: Bool { kind == .document && fileExtension == "json" }
+    public var isHTMLSingleFile: Bool { kind == .webBundle && entryPoint == nil }
+    /// 이전 리비전과 줄 단위 diff 비교를 지원하는 작은 텍스트/자막/단일 HTML 문서인가(2MiB 이하).
+    public var isTextDiffable: Bool {
+        guard size <= ReviewRules.maxSubtitleBytes else { return false }
+        return kind == .subtitle || (kind == .document && !isPDF) || isHTMLSingleFile
+    }
 }
 
 /// 검토 항목의 메타데이터 한 줄(예: 회차, 길이, 발행 예정일).
@@ -129,9 +232,25 @@ public struct ReviewDecision: Codable, Sendable, Hashable {
     public var deviceName: String
     public var via: ReviewDecisionVia
     public var decisionId: String
+    public var checklist: [ReviewChecklistResult]?
+    public var annotations: [ReviewAnnotation]?
+    public var mediaDecisions: [ReviewMediaDecision]?
+    public var selections: [String: [String]]?
 
-    public init(decision: ReviewDecisionKind, note: String, revision: Int, decidedAt: String, deviceId: String, deviceName: String,
-                via: ReviewDecisionVia, decisionId: String) {
+    public init(
+        decision: ReviewDecisionKind,
+        note: String,
+        revision: Int,
+        decidedAt: String,
+        deviceId: String,
+        deviceName: String,
+        via: ReviewDecisionVia,
+        decisionId: String,
+        checklist: [ReviewChecklistResult]? = nil,
+        annotations: [ReviewAnnotation]? = nil,
+        mediaDecisions: [ReviewMediaDecision]? = nil,
+        selections: [String: [String]]? = nil
+    ) {
         self.decision = decision
         self.note = note
         self.revision = revision
@@ -140,6 +259,47 @@ public struct ReviewDecision: Codable, Sendable, Hashable {
         self.deviceName = deviceName
         self.via = via
         self.decisionId = decisionId
+        self.checklist = checklist
+        self.annotations = annotations
+        self.mediaDecisions = mediaDecisions
+        self.selections = selections
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case decision, note, revision, decidedAt, deviceId, deviceName, via, decisionId
+        case checklist, annotations, mediaDecisions, selections
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        decision = try c.decode(ReviewDecisionKind.self, forKey: .decision)
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        revision = try c.decode(Int.self, forKey: .revision)
+        decidedAt = try c.decode(String.self, forKey: .decidedAt)
+        deviceId = try c.decode(String.self, forKey: .deviceId)
+        deviceName = try c.decode(String.self, forKey: .deviceName)
+        via = try c.decodeIfPresent(ReviewDecisionVia.self, forKey: .via) ?? .app
+        decisionId = try c.decode(String.self, forKey: .decisionId)
+        checklist = try c.decodeIfPresent([ReviewChecklistResult].self, forKey: .checklist)
+        annotations = try c.decodeIfPresent([ReviewAnnotation].self, forKey: .annotations)
+        mediaDecisions = try c.decodeIfPresent([ReviewMediaDecision].self, forKey: .mediaDecisions)
+        selections = try c.decodeIfPresent([String: [String]].self, forKey: .selections)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(decision, forKey: .decision)
+        try c.encode(note, forKey: .note)
+        try c.encode(revision, forKey: .revision)
+        try c.encode(decidedAt, forKey: .decidedAt)
+        try c.encode(deviceId, forKey: .deviceId)
+        try c.encode(deviceName, forKey: .deviceName)
+        try c.encode(via, forKey: .via)
+        try c.encode(decisionId, forKey: .decisionId)
+        try c.encodeIfPresent(checklist, forKey: .checklist)
+        try c.encodeIfPresent(annotations, forKey: .annotations)
+        try c.encodeIfPresent(mediaDecisions, forKey: .mediaDecisions)
+        try c.encodeIfPresent(selections, forKey: .selections)
     }
 
     public var decidedAtDate: Date? { RDTimestamp.parse(decidedAt) }
@@ -187,10 +347,33 @@ public struct ReviewItem: Codable, Sendable, Hashable, Identifiable {
     public var decision: ReviewDecision?
     public var history: [ReviewDecision]
     public var delivery: ReviewDelivery?
+    public var checklist: [ReviewChecklistItem]
+    public var optionGroups: [ReviewOptionGroup]
+    public var draft: ReviewDraft?
+    public var revisions: [ReviewRevisionSnapshot]
 
-    public init(id: String, itemId: String? = nil, sourceBot: String? = nil, title: String, summary: String? = nil, reviewUrl: String? = nil,
-                metadata: [ReviewMetadataEntry] = [], project: ResourceProject? = nil, revision: Int = 1, state: ReviewState = .pending, createdAt: String, updatedAt: String,
-                media: [ReviewMedia] = [], decision: ReviewDecision? = nil, history: [ReviewDecision] = [], delivery: ReviewDelivery? = nil) {
+    public init(
+        id: String,
+        itemId: String? = nil,
+        sourceBot: String? = nil,
+        title: String,
+        summary: String? = nil,
+        reviewUrl: String? = nil,
+        metadata: [ReviewMetadataEntry] = [],
+        project: ResourceProject? = nil,
+        revision: Int = 1,
+        state: ReviewState = .pending,
+        createdAt: String,
+        updatedAt: String,
+        media: [ReviewMedia] = [],
+        decision: ReviewDecision? = nil,
+        history: [ReviewDecision] = [],
+        delivery: ReviewDelivery? = nil,
+        checklist: [ReviewChecklistItem] = [],
+        optionGroups: [ReviewOptionGroup] = [],
+        draft: ReviewDraft? = nil,
+        revisions: [ReviewRevisionSnapshot] = []
+    ) {
         self.id = id
         self.itemId = itemId
         self.sourceBot = sourceBot
@@ -207,10 +390,15 @@ public struct ReviewItem: Codable, Sendable, Hashable, Identifiable {
         self.decision = decision
         self.history = history
         self.delivery = delivery
+        self.checklist = checklist
+        self.optionGroups = optionGroups
+        self.draft = draft
+        self.revisions = revisions
     }
 
     enum CodingKeys: String, CodingKey {
         case id, itemId, sourceBot, title, summary, reviewUrl, metadata, project, revision, state, createdAt, updatedAt, media, decision, history, delivery
+        case checklist, optionGroups, draft, revisions
     }
 
     /// 새 Mac이 더한 값이 있어도 목록 전체를 버리지 않는다: 모르는 상태는 대기로, 모르는 종류의 미디어는 빼고 읽는다.
@@ -232,6 +420,10 @@ public struct ReviewItem: Codable, Sendable, Hashable, Identifiable {
         decision = (try? c.decodeIfPresent(ReviewDecision.self, forKey: .decision)) ?? nil
         history = ((try? c.decodeIfPresent([Lenient<ReviewDecision>].self, forKey: .history)) ?? nil)?.compactMap(\.value) ?? []
         delivery = (try? c.decodeIfPresent(ReviewDelivery.self, forKey: .delivery)) ?? nil
+        checklist = ((try? c.decodeIfPresent([Lenient<ReviewChecklistItem>].self, forKey: .checklist)) ?? nil)?.compactMap(\.value) ?? []
+        optionGroups = ((try? c.decodeIfPresent([Lenient<ReviewOptionGroup>].self, forKey: .optionGroups)) ?? nil)?.compactMap(\.value) ?? []
+        draft = (try? c.decodeIfPresent(ReviewDraft.self, forKey: .draft)) ?? nil
+        revisions = ((try? c.decodeIfPresent([Lenient<ReviewRevisionSnapshot>].self, forKey: .revisions)) ?? nil)?.compactMap(\.value) ?? []
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -252,6 +444,10 @@ public struct ReviewItem: Codable, Sendable, Hashable, Identifiable {
         try c.encodeIfPresent(decision, forKey: .decision)
         try c.encode(history, forKey: .history)
         try c.encodeIfPresent(delivery, forKey: .delivery)
+        if !checklist.isEmpty { try c.encode(checklist, forKey: .checklist) }
+        if !optionGroups.isEmpty { try c.encode(optionGroups, forKey: .optionGroups) }
+        try c.encodeIfPresent(draft, forKey: .draft)
+        if !revisions.isEmpty { try c.encode(revisions, forKey: .revisions) }
     }
 
     public var createdAtDate: Date? { RDTimestamp.parse(createdAt) }
@@ -260,14 +456,27 @@ public struct ReviewItem: Codable, Sendable, Hashable, Identifiable {
     /// 첫 썸네일(목록 줄에 쓴다).
     public var thumbnail: ReviewMedia? { media.first { $0.role == .thumbnail } }
     public var videos: [ReviewMedia] { media.filter { $0.kind == .video } }
+    public var audios: [ReviewMedia] { media.filter { $0.kind == .audio } }
     /// 썸네일과 본문 이미지.
     public var images: [ReviewMedia] { media.filter { $0.kind == .image } }
     public var subtitles: [ReviewMedia] { media.filter { $0.kind == .subtitle } }
+    public var documents: [ReviewMedia] { media.filter { $0.kind == .document } }
+    public var webBundles: [ReviewMedia] { media.filter { $0.kind == .webBundle } }
+    public var genericFiles: [ReviewMedia] { media.filter { $0.kind == .file } }
 
-    /// 이 동영상에 쓸 자막: 그 동영상을 가리키는 것, 없으면 어느 동영상도 가리키지 않는 것.
-    public func subtitles(for video: ReviewMedia) -> [ReviewMedia] {
-        let exact = subtitles.filter { $0.forMedia == video.id }
+    /// 필수 검증 또는 필수 후보 선택이 있어 잠금 화면 원탭 승인을 빼고 앱에서 확인하도록 안내해야 하는지.
+    public var requiresInAppReview: Bool {
+        checklist.contains(where: \.required) || optionGroups.contains(where: \.required)
+    }
+
+    /// 이 동영상·오디오에 쓸 자막: 그 미디어를 가리키는 것, 없으면 어느 미디어도 가리키지 않는 것.
+    public func subtitles(for playable: ReviewMedia) -> [ReviewMedia] {
+        let exact = subtitles.filter { $0.forMedia == playable.id }
         return exact.isEmpty ? subtitles.filter { $0.forMedia == nil } : exact
+    }
+
+    public func revisionSnapshot(_ rev: Int) -> ReviewRevisionSnapshot? {
+        revisions.first { $0.revision == rev }
     }
 
     /// 이 결정 id를 이미 받았는지(지금 답이나 앞선 답).
@@ -301,9 +510,27 @@ public struct ReviewDecidedEvent: Codable, Sendable, Hashable {
     public var deviceId: String
     public var deviceName: String
     public var nodeName: String
+    public var checklist: [ReviewChecklistResult]?
+    public var annotations: [ReviewAnnotation]?
+    public var mediaDecisions: [ReviewMediaDecision]?
+    public var selections: [String: [String]]?
 
-    public init(reviewId: String, revision: Int, decision: ReviewDecisionKind, note: String, decisionId: String, via: ReviewDecisionVia,
-                decidedAt: String, deviceId: String, deviceName: String, nodeName: String) {
+    public init(
+        reviewId: String,
+        revision: Int,
+        decision: ReviewDecisionKind,
+        note: String,
+        decisionId: String,
+        via: ReviewDecisionVia,
+        decidedAt: String,
+        deviceId: String,
+        deviceName: String,
+        nodeName: String,
+        checklist: [ReviewChecklistResult]? = nil,
+        annotations: [ReviewAnnotation]? = nil,
+        mediaDecisions: [ReviewMediaDecision]? = nil,
+        selections: [String: [String]]? = nil
+    ) {
         self.reviewId = reviewId
         self.revision = revision
         self.decision = decision
@@ -314,22 +541,119 @@ public struct ReviewDecidedEvent: Codable, Sendable, Hashable {
         self.deviceId = deviceId
         self.deviceName = deviceName
         self.nodeName = nodeName
+        self.checklist = checklist
+        self.annotations = annotations
+        self.mediaDecisions = mediaDecisions
+        self.selections = selections
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case reviewId, revision, decision, note, decisionId, via, decidedAt, deviceId, deviceName, nodeName
+        case checklist, annotations, mediaDecisions, selections
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        reviewId = try c.decode(String.self, forKey: .reviewId)
+        revision = try c.decode(Int.self, forKey: .revision)
+        decision = try c.decode(ReviewDecisionKind.self, forKey: .decision)
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        decisionId = try c.decode(String.self, forKey: .decisionId)
+        via = try c.decodeIfPresent(ReviewDecisionVia.self, forKey: .via) ?? .app
+        decidedAt = try c.decode(String.self, forKey: .decidedAt)
+        deviceId = try c.decode(String.self, forKey: .deviceId)
+        deviceName = try c.decode(String.self, forKey: .deviceName)
+        nodeName = try c.decode(String.self, forKey: .nodeName)
+        checklist = try c.decodeIfPresent([ReviewChecklistResult].self, forKey: .checklist)
+        annotations = try c.decodeIfPresent([ReviewAnnotation].self, forKey: .annotations)
+        mediaDecisions = try c.decodeIfPresent([ReviewMediaDecision].self, forKey: .mediaDecisions)
+        selections = try c.decodeIfPresent([String: [String]].self, forKey: .selections)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(reviewId, forKey: .reviewId)
+        try c.encode(revision, forKey: .revision)
+        try c.encode(decision, forKey: .decision)
+        try c.encode(note, forKey: .note)
+        try c.encode(decisionId, forKey: .decisionId)
+        try c.encode(via, forKey: .via)
+        try c.encode(decidedAt, forKey: .decidedAt)
+        try c.encode(deviceId, forKey: .deviceId)
+        try c.encode(deviceName, forKey: .deviceName)
+        try c.encode(nodeName, forKey: .nodeName)
+        try c.encodeIfPresent(checklist, forKey: .checklist)
+        try c.encodeIfPresent(annotations, forKey: .annotations)
+        try c.encodeIfPresent(mediaDecisions, forKey: .mediaDecisions)
+        try c.encodeIfPresent(selections, forKey: .selections)
     }
 
     public var record: ReviewDecision {
-        ReviewDecision(decision: decision, note: note, revision: revision, decidedAt: decidedAt, deviceId: deviceId, deviceName: deviceName,
-                       via: via, decisionId: decisionId)
+        ReviewDecision(
+            decision: decision,
+            note: note,
+            revision: revision,
+            decidedAt: decidedAt,
+            deviceId: deviceId,
+            deviceName: deviceName,
+            via: via,
+            decisionId: decisionId,
+            checklist: checklist,
+            annotations: annotations,
+            mediaDecisions: mediaDecisions,
+            selections: selections
+        )
+    }
+}
+
+/// 호스트가 낸 `review-draft-updated` 이벤트(addenda U.6).
+public struct ReviewDraftUpdatedEvent: Codable, Sendable, Hashable {
+    public var reviewId: String
+    public var draft: ReviewDraft
+    public var deviceId: String
+    public var deviceName: String
+    public var nodeName: String
+
+    public init(reviewId: String, draft: ReviewDraft, deviceId: String, deviceName: String, nodeName: String) {
+        self.reviewId = reviewId
+        self.draft = draft
+        self.deviceId = deviceId
+        self.deviceName = deviceName
+        self.nodeName = nodeName
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case reviewId, draft, deviceId, deviceName, nodeName
     }
 }
 
 /// Mac 앱이 호스트 로직에 넘기는 게시 요청. `mediaPaths`는 미디어 id → `publishDir` 안의 사본 경로다.
+/// `revisionMediaPaths`는 `"<revision>/<mediaId>"` → 이전 수정본 사본 경로다.
 public struct ReviewPublishRequest: Codable, Sendable, Hashable {
     public var item: ReviewItem
     public var mediaPaths: [String: String]
+    public var revisionMediaPaths: [String: String]
 
-    public init(item: ReviewItem, mediaPaths: [String: String] = [:]) {
+    public init(item: ReviewItem, mediaPaths: [String: String] = [:], revisionMediaPaths: [String: String] = [:]) {
         self.item = item
         self.mediaPaths = mediaPaths
+        self.revisionMediaPaths = revisionMediaPaths
+    }
+
+    enum CodingKeys: String, CodingKey { case item, mediaPaths, revisionMediaPaths }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        item = try c.decode(ReviewItem.self, forKey: .item)
+        mediaPaths = try c.decodeIfPresent([String: String].self, forKey: .mediaPaths) ?? [:]
+        revisionMediaPaths = try c.decodeIfPresent([String: String].self, forKey: .revisionMediaPaths) ?? [:]
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(item, forKey: .item)
+        try c.encode(mediaPaths, forKey: .mediaPaths)
+        if !revisionMediaPaths.isEmpty { try c.encode(revisionMediaPaths, forKey: .revisionMediaPaths) }
     }
 }
 
@@ -340,13 +664,69 @@ public struct ReviewDecisionRequest: Codable, Sendable, Hashable {
     public var revision: Int
     public var decisionId: String
     public var via: ReviewDecisionVia
+    public var checklist: [ReviewChecklistResult]?
+    public var annotations: [ReviewAnnotation]?
+    public var mediaDecisions: [ReviewMediaDecision]?
+    public var selections: [String: [String]]?
 
-    public init(decision: ReviewDecisionKind, note: String = "", revision: Int, decisionId: String, via: ReviewDecisionVia) {
+    public init(
+        decision: ReviewDecisionKind,
+        note: String = "",
+        revision: Int,
+        decisionId: String,
+        via: ReviewDecisionVia,
+        checklist: [ReviewChecklistResult]? = nil,
+        annotations: [ReviewAnnotation]? = nil,
+        mediaDecisions: [ReviewMediaDecision]? = nil,
+        selections: [String: [String]]? = nil
+    ) {
         self.decision = decision
         self.note = note
         self.revision = revision
         self.decisionId = decisionId
         self.via = via
+        self.checklist = checklist
+        self.annotations = annotations
+        self.mediaDecisions = mediaDecisions
+        self.selections = selections
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case decision, note, revision, decisionId, via
+        case checklist, annotations, mediaDecisions, selections
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        decision = try c.decode(ReviewDecisionKind.self, forKey: .decision)
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        revision = try c.decode(Int.self, forKey: .revision)
+        decisionId = try c.decode(String.self, forKey: .decisionId)
+        if let rawVia = try c.decodeIfPresent(String.self, forKey: .via), !rawVia.isEmpty {
+            guard let parsed = ReviewDecisionVia(rawValue: rawVia) else {
+                throw DecodingError.dataCorruptedError(forKey: .via, in: c, debugDescription: "Invalid via")
+            }
+            via = parsed
+        } else {
+            via = .app
+        }
+        checklist = try c.decodeIfPresent([ReviewChecklistResult].self, forKey: .checklist)
+        annotations = try c.decodeIfPresent([ReviewAnnotation].self, forKey: .annotations)
+        mediaDecisions = try c.decodeIfPresent([ReviewMediaDecision].self, forKey: .mediaDecisions)
+        selections = try c.decodeIfPresent([String: [String]].self, forKey: .selections)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(decision, forKey: .decision)
+        try c.encode(note, forKey: .note)
+        try c.encode(revision, forKey: .revision)
+        try c.encode(decisionId, forKey: .decisionId)
+        try c.encode(via, forKey: .via)
+        try c.encodeIfPresent(checklist, forKey: .checklist)
+        try c.encodeIfPresent(annotations, forKey: .annotations)
+        try c.encodeIfPresent(mediaDecisions, forKey: .mediaDecisions)
+        try c.encodeIfPresent(selections, forKey: .selections)
     }
 }
 
@@ -359,18 +739,37 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
         public var label: String?
         /// 미디어 id(선택). 비우면 Mac이 m1, m2 … 순서로 정한다. 자막의 `forMedia`가 이 값을 가리킨다.
         public var id: String?
-        /// 자막이 붙는 동영상의 `id`(선택).
+        /// 자막이 붙는 동영상·오디오의 `id`(선택).
         public var forMedia: String?
+        /// 원본 파일 경로에 확장자가 없을 때(예: 보낸 파일 승격) 실제 파일 이름으로 쓸 값(선택).
+        public var displayName: String?
+        /// 폴더 웹 번들의 시작 HTML 경로(선택).
+        public var entryPoint: String?
 
-        public init(path: String, role: ReviewMediaRole = .primary, label: String? = nil, id: String? = nil, forMedia: String? = nil) {
+        public init(
+            path: String,
+            role: ReviewMediaRole = .primary,
+            label: String? = nil,
+            id: String? = nil,
+            forMedia: String? = nil,
+            displayName: String? = nil,
+            entryPoint: String? = nil
+        ) {
             self.path = path
             self.role = role
             self.label = label
             self.id = id
             self.forMedia = forMedia
+            self.displayName = displayName
+            self.entryPoint = entryPoint
         }
 
-        enum CodingKeys: String, CodingKey { case path, filePath = "file_path", role, label, id, forMedia, forMediaSnake = "for_media" }
+        enum CodingKeys: String, CodingKey {
+            case path, filePath = "file_path", role, label, id
+            case forMedia, forMediaSnake = "for_media"
+            case displayName, displayNameSnake = "display_name"
+            case entryPoint, entryPointSnake = "entry_point"
+        }
 
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -379,6 +778,10 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
             label = try c.decodeIfPresent(String.self, forKey: .label).flatMap { $0.isEmpty ? nil : $0 }
             id = try c.decodeIfPresent(String.self, forKey: .id).flatMap { $0.isEmpty ? nil : $0 }
             forMedia = try (c.decodeIfPresent(String.self, forKey: .forMedia) ?? c.decodeIfPresent(String.self, forKey: .forMediaSnake))
+                .flatMap { $0.isEmpty ? nil : $0 }
+            displayName = try (c.decodeIfPresent(String.self, forKey: .displayName) ?? c.decodeIfPresent(String.self, forKey: .displayNameSnake))
+                .flatMap { $0.isEmpty ? nil : $0 }
+            entryPoint = try (c.decodeIfPresent(String.self, forKey: .entryPoint) ?? c.decodeIfPresent(String.self, forKey: .entryPointSnake))
                 .flatMap { $0.isEmpty ? nil : $0 }
         }
 
@@ -389,6 +792,8 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
             try c.encodeIfPresent(label, forKey: .label)
             try c.encodeIfPresent(id, forKey: .id)
             try c.encodeIfPresent(forMedia, forKey: .forMedia)
+            try c.encodeIfPresent(displayName, forKey: .displayName)
+            try c.encodeIfPresent(entryPoint, forKey: .entryPoint)
         }
     }
 
@@ -403,10 +808,24 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
     public var callbackUrl: String?
     public var callbackToken: String?
     public var decisionFile: String?
+    public var checklist: [ReviewChecklistItem]
+    public var optionGroups: [ReviewOptionGroup]
 
-    public init(title: String, summary: String? = nil, reviewUrl: String? = nil, metadata: [ReviewMetadataEntry] = [], media: [Media] = [], itemId: String? = nil,
-                sourceBot: String? = nil, project: String? = nil, callbackUrl: String? = nil, callbackToken: String? = nil,
-                decisionFile: String? = nil) {
+    public init(
+        title: String,
+        summary: String? = nil,
+        reviewUrl: String? = nil,
+        metadata: [ReviewMetadataEntry] = [],
+        media: [Media] = [],
+        itemId: String? = nil,
+        sourceBot: String? = nil,
+        project: String? = nil,
+        callbackUrl: String? = nil,
+        callbackToken: String? = nil,
+        decisionFile: String? = nil,
+        checklist: [ReviewChecklistItem] = [],
+        optionGroups: [ReviewOptionGroup] = []
+    ) {
         self.title = title
         self.summary = summary
         self.reviewUrl = reviewUrl
@@ -418,11 +837,14 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
         self.callbackUrl = callbackUrl
         self.callbackToken = callbackToken
         self.decisionFile = decisionFile
+        self.checklist = checklist
+        self.optionGroups = optionGroups
     }
 
     /// camelCase와 MCP의 snake_case를 모두 받는다.
     enum CodingKeys: String, CodingKey {
         case title, summary, reviewUrl, metadata, media, itemId, sourceBot, project, callbackUrl, callbackToken, decisionFile
+        case checklist, optionGroups, optionGroupsSnake = "option_groups"
         case reviewUrlSnake = "review_url", itemIdSnake = "item_id", sourceBotSnake = "source_bot"
         case callbackUrlSnake = "callback_url", callbackTokenSnake = "callback_token", decisionFileSnake = "decision_file"
     }
@@ -444,6 +866,10 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
         callbackUrl = try text(.callbackUrl, .callbackUrlSnake)
         callbackToken = try text(.callbackToken, .callbackTokenSnake)
         decisionFile = try text(.decisionFile, .decisionFileSnake)
+        checklist = try c.decodeIfPresent([ReviewChecklistItem].self, forKey: .checklist) ?? []
+        optionGroups = try c.decodeIfPresent([ReviewOptionGroup].self, forKey: .optionGroups)
+            ?? c.decodeIfPresent([ReviewOptionGroup].self, forKey: .optionGroupsSnake)
+            ?? []
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -459,6 +885,8 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
         try c.encodeIfPresent(callbackUrl, forKey: .callbackUrl)
         try c.encodeIfPresent(callbackToken, forKey: .callbackToken)
         try c.encodeIfPresent(decisionFile, forKey: .decisionFile)
+        if !checklist.isEmpty { try c.encode(checklist, forKey: .checklist) }
+        if !optionGroups.isEmpty { try c.encode(optionGroups, forKey: .optionGroups) }
     }
 }
 
@@ -481,6 +909,14 @@ public enum ReviewRules {
     public static let maxMetadataValueBytes = 1024
     public static let maxReviews = 200
     public static let maxDecisionIDBytes = 64
+    public static let maxChecklistItems = 64
+    public static let maxOptionGroups = 16
+    public static let maxOptionsPerGroup = 16
+    public static let maxAnnotations = 200
+    public static let maxAnnotationBodyBytes = 2000
+    public static let maxRevisions = 5
+    public static let maxChecklistNoteBytes = 1000
+    public static let maxMediaNoteBytes = 1000
 
     static func hasControl(_ text: String, allowNewlines: Bool = false) -> Bool {
         text.unicodeScalars.contains {
@@ -550,19 +986,35 @@ public enum ReviewRules {
         text.hasPrefix("rv_") && text.utf8.count > 3 && text.utf8.count <= 32 && text.dropFirst(3).allSatisfy { $0.isASCII && $0.isHexDigit }
     }
 
-    /// 확장자로 정한 미디어 종류와 Content-Type. 받지 않는 확장자면 nil.
-    public static func mediaType(forName name: String) -> (kind: ReviewMediaKind, contentType: String)? {
-        switch (name as NSString).pathExtension.lowercased() {
-        case "mp4": (.video, "video/mp4")
-        case "m4v": (.video, "video/x-m4v")
-        case "mov": (.video, "video/quicktime")
-        case "png": (.image, "image/png")
-        case "jpg", "jpeg": (.image, "image/jpeg")
-        case "heic": (.image, "image/heic")
-        case "gif": (.image, "image/gif")
-        case "webp": (.image, "image/webp")
-        case "vtt": (.subtitle, "text/vtt; charset=utf-8")
-        default: nil
+    /// 확장자로 정한 미디어 종류와 Content-Type. `allowGeneric`이 true면 모르는 확장자나 일반 `.zip`은 `.file`로 돌려준다.
+    public static func mediaType(forName name: String, allowGeneric: Bool = true) -> (kind: ReviewMediaKind, contentType: String)? {
+        let ext = (name as NSString).pathExtension.lowercased()
+        switch ext {
+        case "mp4": return (.video, "video/mp4")
+        case "m4v": return (.video, "video/x-m4v")
+        case "mov": return (.video, "video/quicktime")
+        case "png": return (.image, "image/png")
+        case "jpg", "jpeg": return (.image, "image/jpeg")
+        case "heic": return (.image, "image/heic")
+        case "gif": return (.image, "image/gif")
+        case "webp": return (.image, "image/webp")
+        case "vtt": return (.subtitle, "text/vtt; charset=utf-8")
+        case "mp3": return (.audio, "audio/mpeg")
+        case "m4a": return (.audio, "audio/mp4")
+        case "wav": return (.audio, "audio/wav")
+        case "aac": return (.audio, "audio/aac")
+        case "aiff", "aif": return (.audio, "audio/aiff")
+        case "caf": return (.audio, "audio/x-caf")
+        case "flac": return (.audio, "audio/flac")
+        case "pdf": return (.document, "application/pdf")
+        case "md", "markdown": return (.document, "text/markdown; charset=utf-8")
+        case "json": return (.document, "application/json; charset=utf-8")
+        case "txt", "log", "csv", "tsv", "yaml", "yml", "xml", "toml", "ini", "plist",
+             "swift", "ts", "tsx", "js", "jsx", "py", "rb", "go", "rs", "c", "h", "cpp", "java", "kt", "sh", "css", "sql":
+            return (.document, "text/plain; charset=utf-8")
+        case "html", "htm": return (.webBundle, "text/html; charset=utf-8")
+        case "zip": return allowGeneric ? (.file, "application/zip") : nil
+        default: return allowGeneric ? (.file, ReviewWebIsolation.mimeType(forPathExtension: ext)) : nil
         }
     }
 

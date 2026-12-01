@@ -82,5 +82,33 @@ struct ReviewTransportTests {
         let decided = harness.events.all.compactMap { if case .reviewDecided(let e) = $0.event { e } else { nil } }
         #expect(decided.map(\.decision) == [.hold, .approve])
         #expect(decided.allSatisfy { $0.deviceId == "d_1" })
+
+        // 다중 리비전 및 초안 PUT 경로 전송 확인
+        let doc1 = Data("rev1".utf8)
+        let doc2 = Data("rev2".utf8)
+        let doc1URL = harness.directory.appending(path: "doc1.md")
+        let doc2URL = harness.directory.appending(path: "doc2.md")
+        try doc1.write(to: doc1URL)
+        try doc2.write(to: doc2URL)
+        let mDoc1 = ReviewMedia(id: "doc", kind: .document, role: .primary, name: "doc.md",
+                                contentType: "text/markdown; charset=utf-8", size: Int64(doc1.count), sha256: Self.sha(doc1))
+        let mDoc2 = ReviewMedia(id: "doc", kind: .document, role: .primary, name: "doc.md",
+                                contentType: "text/markdown; charset=utf-8", size: Int64(doc2.count), sha256: Self.sha(doc2))
+        let snap1 = ReviewRevisionSnapshot(revision: 1, updatedAt: RDTimestamp.string(Date()), title: "문서 v1",
+                                           media: [mDoc1], availableMediaIds: ["doc"])
+        let extID = ReviewRules.makeID(sourceBot: "스위프티", itemId: "TR-EXT")
+        let extItem = ReviewItem(id: extID, itemId: "TR-EXT", sourceBot: "스위프티", title: "문서 v2",
+                                 revision: 2, createdAt: RDTimestamp.string(Date()), updatedAt: RDTimestamp.string(Date()),
+                                 media: [mDoc2], revisions: [snap1])
+        try logic.publishReview(ReviewPublishRequest(
+            item: extItem,
+            mediaPaths: ["doc": doc2URL.path],
+            revisionMediaPaths: ["1/doc": doc1URL.path]
+        ))
+        let savedDraft = try await phone.saveReviewDraft(reviewID: extID, ReviewDraftRequest(revision: 2, baseVersion: 0, note: "실시간 초안"))
+        #expect(savedDraft.draft?.version == 1 && savedDraft.draft?.note == "실시간 초안")
+        let downloadedOld = try await viaDirect.downloadReviewMedia(reviewID: extID, revision: 1, media: mDoc1)
+        defer { try? FileManager.default.removeItem(at: downloadedOld) }
+        #expect(try Data(contentsOf: downloadedOld) == doc1)
     }
 }

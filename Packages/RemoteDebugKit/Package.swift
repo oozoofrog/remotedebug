@@ -13,7 +13,7 @@ let package = Package(
     targets: [
         // iOS + macOS
         .target(name: "RDModels"),
-        // macOS 전용(소스 전체가 #if os(macOS)). App Sandbox 호환: 프로세스 실행 없음.
+        // iOS + macOS ZIP 도구(IPABuilder·OTAManifest만 macOS 전용). App Sandbox 호환: 프로세스 실행 없음.
         .target(name: "RDPackaging"),
         .target(name: "RDBuildInspection", dependencies: ["RDModels", "RDPackaging"]),
         .executableTarget(

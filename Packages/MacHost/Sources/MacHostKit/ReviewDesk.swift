@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import RDModels
+import RDPackaging
 
 /// Mac에 저장한 검토 항목. iPhone에 가는 `item`과 Mac에만 남는 받을 곳·원본 경로.
 public struct StoredReview: Codable, Sendable, Hashable, Identifiable {
@@ -54,25 +55,30 @@ public struct AgentReview: Codable, Sendable {
 }
 
 public struct ReviewDeskFailure: Error, Equatable, Sendable {
+    public var code: String?
     public var message: String
-    public init(_ message: String) { self.message = message }
+    public init(_ message: String, code: String? = nil) {
+        self.code = code
+        self.message = message
+    }
 }
 
-/// 검토 요청(docs/protocol-addenda.md U.8). 봇의 등록을 받아 저장·게시하고, iPhone의 답을 결정 파일과 웹훅으로 봇에 넘긴다.
+/// 검토 요청(docs/protocol-addenda.md U.8). 봇·사용자의 등록을 받아 저장·게시하고, Mac·iPhone의 답을 결정 파일과 웹훅으로 봇에 넘긴다.
 ///
-/// 미디어는 `Published/Reviews/<id>/`에 사본으로 두고 목록은 `reviews.json`에 저장한다. 공유 중(`activate` 뒤)이면 바로 코어에 반영하고,
-/// 공유를 시작할 때 저장된 항목을 모두 다시 게시한다. 닫힌 항목은 14일 뒤, 또는 100개를 넘으면 오래된 것부터 지운다.
-/// 대기·보류 항목은 저절로 지우지 않는다.
+/// 미디어는 `Published/Reviews/<id>/rev-<N>/`에 사본으로 두고 목록은 `reviews.json`에 저장한다. 공유 중(`activate` 뒤)이면 바로 코어에 반영하고,
+/// 공유를 시작할 때 저장된 항목을 다시 게시한다. 이전 1개 리비전은 전체 미디어를, 2~5개 이전 리비전은 텍스트 비교 가능한 첨부를 보관한다.
 @MainActor
 @Observable
 public final class ReviewDesk {
     public static let closedRetention: TimeInterval = 14 * 24 * 3600
     public static let maxClosed = 100
-    public static let maxSpecBytes = 64 << 10
+    public static let maxSpecBytes = 256 << 10
 
     public private(set) var reviews: [StoredReview] = []
     /// 마지막 실패 안내(Mac 화면).
     public private(set) var lastError: String?
+    /// 열린(대기·보류) 검토 수.
+    public var openCount: Int { reviews.count { $0.item.state.isOpen } }
     /// 등록되거나 새 수정본이 왔다. Mac 앱이 iPhone에 알림을 보낸다.
     @ObservationIgnored public var onNotify: (@MainActor (ReviewItem) -> Void)?
 
@@ -80,6 +86,7 @@ public final class ReviewDesk {
     @ObservationIgnored private let core: any HostCore
     @ObservationIgnored private let tokens: any ReviewTokenStoring
     @ObservationIgnored private let transport: any ReviewWebhookTransport
+    @ObservationIgnored private let localDeviceName: String
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let sleep: @Sendable (TimeInterval) async throws -> Void
     @ObservationIgnored private let file: JSONFile<[StoredReview]>
@@ -92,15 +99,22 @@ public final class ReviewDesk {
     @ObservationIgnored var stager: @Sendable ([ReviewSpec.Media], URL) throws(ReviewDeskFailure) -> StagedMedia = { entries, work throws(ReviewDeskFailure) in
         try ReviewDesk.stage(entries, into: work)
     }
+    /// 미디어 자동 점검. 메인 액터 밖에서 부른다. 테스트가 바꿔 끼운다.
+    @ObservationIgnored var inspector: @Sendable ([ReviewMedia], URL, Int, Set<String>) async -> ReviewInspectionResult = { media, work, reservedSlots, reservedIDs in
+        await ReviewAutoVerifier.inspect(media: media, stagingFolder: work, reservedSlots: reservedSlots, reservedIDs: reservedIDs)
+    }
 
     public init(paths: HostPaths, core: any HostCore, tokens: any ReviewTokenStoring = KeychainReviewTokenStore(),
                 transport: any ReviewWebhookTransport = URLSessionReviewWebhookTransport(),
+                localDeviceName: String = "Mac",
                 now: @escaping @Sendable () -> Date = { Date() },
                 sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
         self.paths = paths
         self.core = core
         self.tokens = tokens
         self.transport = transport
+        let trimmed = localDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.localDeviceName = trimmed.isEmpty ? "Mac" : trimmed
         self.now = now
         self.sleep = sleep
         self.file = JSONFile(url: paths.reviewsFile)
@@ -120,12 +134,12 @@ public final class ReviewDesk {
         for stored in reviews where stored.item.decision != nil && stored.item.delivery?.state == .pending { startDelivery(stored.id) }
     }
 
-    /// 공유를 시작했다. 저장된 항목을 모두 코어에 게시하고 실패한 항목 id를 돌려준다.
+    /// 공유를 시작했다. 저장된 비철회 항목을 코어에 게시하고 실패한 항목 id를 돌려준다.
     @discardableResult
     public func activate() async -> [String] {
         isActive = true
         var failed: [String] = []
-        for stored in reviews {
+        for stored in reviews where stored.item.state != .withdrawn {
             do { try await core.publishReview(request(stored)) } catch { failed.append(stored.id) }
         }
         return failed
@@ -135,11 +149,11 @@ public final class ReviewDesk {
 
     // MARK: 등록
 
-    /// 봇의 등록 내용을 받는다. 같은 봇의 같은 `itemId`면 새 수정본으로 바꾸고 대기로 되돌린다.
+    /// 봇·사용자의 등록 내용을 받는다. 같은 봇의 같은 `itemId`면 새 수정본으로 바꾸고 대기로 되돌린다.
     @discardableResult
     public func register(_ spec: ReviewSpec, project: ResourceProject?) async throws(ReviewDeskFailure) -> StoredReview {
         try Self.validate(spec)
-        // 등록은 한 번에 하나씩 한다. 미디어를 복사하는 동안 메인 액터를 놓으므로, 같은 항목의 두 등록이 사본 폴더와 수정본 번호를 엇갈려 쓰지 않게 한다.
+        // 등록은 한 번에 하나씩 한다. 미디어를 복사·검사하는 동안 메인 액터를 놓으므로, 같은 항목의 두 등록이 사본 폴더와 수정본 번호를 엇갈려 쓰지 않게 한다.
         await acquireRegistration()
         defer { releaseRegistration() }
         let fm = FileManager.default
@@ -148,50 +162,104 @@ public final class ReviewDesk {
         if !reviews.contains(where: { $0.id == id }) && reviews.count >= ReviewRules.maxReviews {
             throw ReviewDeskFailure("검토 항목이 \(ReviewRules.maxReviews)개라 더 넣을 수 없습니다. 끝난 항목을 철회하세요.")
         }
-        // 미디어를 작업 폴더에 복사하고 해시를 잰다. 외부 볼륨의 권한 창이나 큰 동영상 복사를 메인 액터 밖에서 기다린다.
-        // 실패하면 작업 폴더째 지운다(부분 사본을 남기지 않는다).
+
+        // 미디어를 작업 폴더에 복사하고 해시를 잰 뒤 자동 검증까지 메인 액터 밖에서 마친다.
         let work = paths.workDir.appendingPathComponent("review-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: work) }
         let entries = spec.media
         let stager = stager
-        let staged = await Task.detached(priority: .userInitiated) { () -> Result<StagedMedia, ReviewDeskFailure> in
-            do throws(ReviewDeskFailure) { return .success(try stager(entries, work)) } catch { return .failure(error) }
+        let inspector = inspector
+        let reservedSlots = spec.checklist.count
+        let reservedIDs = Set(spec.checklist.map(\.id))
+
+        let prepared = await Task.detached(priority: .userInitiated) { () -> Result<(StagedMedia, ReviewInspectionResult), ReviewDeskFailure> in
+            do throws(ReviewDeskFailure) {
+                let staged = try stager(entries, work)
+                let inspection = await inspector(staged.media, work, reservedSlots, reservedIDs)
+                return .success((staged, inspection))
+            } catch {
+                return .failure(error)
+            }
         }.value
-        let media: [ReviewMedia]
-        let sources: [String: String]
-        switch staged {
-        case .success(let result): (media, sources) = (result.media, result.sources)
+
+        let staged: StagedMedia
+        let inspection: ReviewInspectionResult
+        switch prepared {
+        case .success(let pair): (staged, inspection) = pair
         case .failure(let failure): throw failure
         }
-        // 복사하는 동안 답이나 철회가 들어왔을 수 있으니 지금 목록에서 앞선 수정본을 읽는다.
+
+        // 복사·검사하는 동안 답이나 철회가 들어왔을 수 있으니 지금 목록에서 앞선 수정본을 읽는다.
         let existing = reviews.first { $0.id == id }
+        let nextRevision = (existing?.item.revision ?? 0) + 1
         let stamp = RDTimestamp.string(now())
-        var item = ReviewItem(id: id, itemId: spec.itemId, sourceBot: spec.sourceBot, title: spec.title.trimmingCharacters(in: .whitespacesAndNewlines),
-                              summary: spec.summary, reviewUrl: spec.reviewUrl, metadata: spec.metadata, project: project,
-                              revision: (existing?.item.revision ?? 0) + 1, state: .pending, createdAt: existing?.item.createdAt ?? stamp,
-                              updatedAt: stamp, media: media, decision: nil, history: [],
-                              delivery: spec.callbackUrl == nil ? nil : ReviewDelivery(state: .pending))
+        let itemFolder = paths.reviewsDir.appendingPathComponent(id, isDirectory: true)
+        let nextRevFolder = Self.revisionFolder(in: paths.reviewsDir, id: id, revision: nextRevision)
+
+        // 예전 단일 폴더 구조(`Published/Reviews/<id>/m1...`)로 남아 있던 직전 수정본 파일도 `rev-<prev>`로 확보해 둔다.
+        if let old = existing?.item {
+            Self.ensureLegacyFilesInRevisionFolder(itemFolder: itemFolder, oldItem: old)
+        }
+
+        let snapshots = Self.buildRevisionSnapshots(existing: existing?.item, itemFolder: itemFolder)
+        let combinedChecklist = spec.checklist + inspection.systemChecklist
+        var item = ReviewItem(
+            id: id,
+            itemId: spec.itemId,
+            sourceBot: spec.sourceBot,
+            title: spec.title.trimmingCharacters(in: .whitespacesAndNewlines),
+            summary: spec.summary,
+            reviewUrl: spec.reviewUrl,
+            metadata: spec.metadata,
+            project: project,
+            revision: nextRevision,
+            state: .pending,
+            createdAt: existing?.item.createdAt ?? stamp,
+            updatedAt: stamp,
+            media: inspection.media,
+            decision: nil,
+            history: [],
+            delivery: spec.callbackUrl == nil ? nil : ReviewDelivery(state: .pending),
+            checklist: combinedChecklist,
+            optionGroups: spec.optionGroups,
+            draft: nil,
+            revisions: snapshots
+        )
         if let old = existing?.item {
             item.history = (old.decision.map { [$0] } ?? []) + old.history
             if item.history.count > ReviewItem.maxHistory { item.history.removeLast(item.history.count - ReviewItem.maxHistory) }
         }
         // 코어가 받는 모양인지 먼저 본다(같은 규칙).
-        if let problem = Self.problem(item) { throw ReviewDeskFailure(problem) }
-        // 사본을 제자리로 옮긴다. 이전 수정본의 사본은 지운다.
-        let folder = paths.reviewsDir.appendingPathComponent(id, isDirectory: true)
+        if let problem = Self.problem(item) { throw ReviewDeskFailure(problem, code: "bad_request") }
+
+        // 새 수정본 사본을 `rev-<nextRevision>`에 놓고, 코어 게시가 성공한 뒤에 이전 수정본 정리를 확정한다.
         do {
-            try fm.createDirectory(at: paths.reviewsDir, withIntermediateDirectories: true)
-            try? fm.removeItem(at: folder)
-            try fm.moveItem(at: work, to: folder)
+            try fm.createDirectory(at: itemFolder, withIntermediateDirectories: true)
+            try? fm.removeItem(at: nextRevFolder)
+            try fm.moveItem(at: work, to: nextRevFolder)
         } catch {
             throw ReviewDeskFailure("미디어 사본을 저장하지 못했습니다: \(HostErrorText.message(for: error))")
         }
-        let stored = StoredReview(item: item, callbackUrl: spec.callbackUrl, decisionFile: spec.decisionFile,
-                                  hasCallbackToken: spec.callbackToken?.isEmpty == false, mediaSources: sources)
+
+        let stored = StoredReview(
+            item: item,
+            callbackUrl: spec.callbackUrl,
+            decisionFile: spec.decisionFile,
+            hasCallbackToken: spec.callbackToken?.isEmpty == false,
+            mediaSources: staged.sources
+        )
         if isActive {
-            do { try await core.publishReview(request(stored)) }
-            catch { throw ReviewDeskFailure("iPhone에 게시하지 못했습니다: \(HostErrorText.message(for: error))") }
+            do {
+                try await core.publishReview(request(stored))
+            } catch {
+                try? fm.removeItem(at: nextRevFolder)
+                throw ReviewDeskFailure("iPhone에 게시하지 못했습니다: \(HostErrorText.message(for: error))")
+            }
         }
+
+        // 게시까지 끝났으므로 보관 창 밖의 이전 리비전·예전 평면 파일을 정리한다.
+        Self.pruneRevisionStorage(itemFolder: itemFolder, currentRevision: nextRevision, snapshots: snapshots)
+
         deliveries[id]?.cancel()
         deliveries[id] = nil
         tokens.setToken(spec.callbackToken, for: id)
@@ -208,6 +276,7 @@ public final class ReviewDesk {
         deliveries[id]?.cancel()
         deliveries[id] = nil
         reviews[index].item.state = .withdrawn
+        reviews[index].item.draft = nil
         reviews[index].item.updatedAt = RDTimestamp.string(now())
         save()
         await republish(reviews[index])
@@ -243,7 +312,212 @@ public final class ReviewDesk {
         }.sorted { ReviewItem.inboxOrder($0.item, $1.item) }
     }
 
-    // MARK: 답
+    /// Mac 앱·상세 화면에서 첨부 파일 실제 경로를 얻는다(`revision`이 nil이면 현재 수정본).
+    public func mediaURL(for stored: StoredReview, media: ReviewMedia, revision: Int? = nil) -> URL {
+        let rev = revision ?? stored.item.revision
+        let fileName = Self.mediaFileName(media.id, name: media.name)
+        let revURL = Self.revisionFolder(in: paths.reviewsDir, id: stored.id, revision: rev).appendingPathComponent(fileName)
+        if FileManager.default.fileExists(atPath: revURL.path) || rev != stored.item.revision {
+            return revURL
+        }
+        return paths.reviewsDir.appendingPathComponent(stored.id, isDirectory: true).appendingPathComponent(fileName)
+    }
+
+    /// Mac 앱에서 웹 번들을 안전하게 풀어 시작 HTML 경로를 준비한다(`RDPackaging`은 `MacHostKit` 안에서만 쓴다).
+    public func webBundleRoot(for media: ReviewMedia) -> URL {
+        paths.workDir.appendingPathComponent("web-bundles", isDirectory: true)
+            .appendingPathComponent(media.sha256.lowercased(), isDirectory: true)
+    }
+
+    public func prepareWebBundle(for stored: StoredReview, media: ReviewMedia, revision: Int? = nil) async throws -> URL {
+        let source = mediaURL(for: stored, media: media, revision: revision)
+        guard let entryPoint = media.entryPoint else {
+            return source
+        }
+        let destination = webBundleRoot(for: media)
+        return try await Task.detached(priority: .userInitiated) {
+            try ReviewWebBundleArchive.extractArchive(at: source, to: destination, expectedEntryPoint: entryPoint)
+        }.value
+    }
+
+    // MARK: Mac 로컬 초안·결정 & 이벤트 수신
+
+    /// Mac 앱에서 작성 중 초안을 저장한다. 공유 중이면 코어 락 아래에서 iPhone과 버전 충돌을 검사한다.
+    @discardableResult
+    public func saveDraftLocally(id: String, request: ReviewDraftRequest) async throws(ReviewDeskFailure) -> StoredReview {
+        guard let initialIndex = reviews.firstIndex(where: { $0.id == id }) else {
+            throw ReviewDeskFailure("검토 항목이 없습니다: \(id)", code: "review_not_found")
+        }
+        let updatedItem: ReviewItem
+        if isActive {
+            do {
+                updatedItem = try await core.saveReviewDraftLocally(id: id, request: request, deviceName: localDeviceName)
+            } catch let apiError as APIErrorBody {
+                throw ReviewDeskFailure(apiError.error.message, code: apiError.error.code)
+            } catch {
+                throw ReviewDeskFailure(HostErrorText.message(for: error))
+            }
+        } else {
+            let item = reviews[initialIndex].item
+            guard item.state != .withdrawn else { throw ReviewDeskFailure("검토 항목이 없습니다: \(id)", code: "review_not_found") }
+            guard request.revision == item.revision else { throw ReviewDeskFailure("새 수정본이 도착했습니다. 목록을 확인하세요.", code: "review_changed") }
+            guard item.state.isOpen else { throw ReviewDeskFailure("이미 결정이 끝난 검토 항목입니다.", code: "review_closed") }
+            if let problem = ReviewRules.validateDraft(request, for: item) {
+                throw ReviewDeskFailure(problem, code: "bad_request")
+            }
+            let currentVersion = (item.draft?.revision == item.revision) ? (item.draft?.version ?? 0) : 0
+            guard request.baseVersion == currentVersion else {
+                throw ReviewDeskFailure("다른 기기에서 초안이 먼저 바뀌었습니다. 최신 내용을 불러옵니다.", code: "draft_conflict")
+            }
+            var next = item
+            next.draft = ReviewDraft(
+                revision: item.revision,
+                version: currentVersion + 1,
+                updatedAt: RDTimestamp.string(now()),
+                updatedBy: localDeviceName,
+                note: request.note.trimmingCharacters(in: .whitespacesAndNewlines),
+                checklist: request.checklist,
+                annotations: request.annotations,
+                mediaDecisions: request.mediaDecisions,
+                selections: request.selections
+            )
+            updatedItem = next
+        }
+        guard let index = reviews.firstIndex(where: { $0.id == id }) else {
+            throw ReviewDeskFailure("검토 항목이 없습니다: \(id)", code: "review_not_found")
+        }
+        reviews[index].item = updatedItem
+        save()
+        return reviews[index]
+    }
+
+    /// Mac 앱에서 최종 결정을 내린다. 공유 중이면 코어 락 아래에서 iPhone 결정과 원자적으로 경쟁한다.
+    @discardableResult
+    public func decideLocally(id: String, request: ReviewDecisionRequest) async throws(ReviewDeskFailure) -> StoredReview {
+        guard let initialIndex = reviews.firstIndex(where: { $0.id == id }) else {
+            throw ReviewDeskFailure("검토 항목이 없습니다: \(id)", code: "review_not_found")
+        }
+        var macRequest = request
+        if macRequest.via != .mac {
+            macRequest.via = .mac
+        }
+        let alreadyRecorded = reviews[initialIndex].item.hasDecision(macRequest.decisionId)
+
+        let decidedItem: ReviewItem
+        if isActive {
+            do {
+                decidedItem = try await core.decideReviewLocally(id: id, request: macRequest, deviceName: localDeviceName)
+            } catch let apiError as APIErrorBody {
+                throw ReviewDeskFailure(apiError.error.message, code: apiError.error.code)
+            } catch {
+                throw ReviewDeskFailure(HostErrorText.message(for: error))
+            }
+        } else {
+            let item = reviews[initialIndex].item
+            guard item.state != .withdrawn else { throw ReviewDeskFailure("검토 항목이 없습니다: \(id)", code: "review_not_found") }
+            if item.hasDecision(macRequest.decisionId) {
+                return reviews[initialIndex]
+            }
+            guard macRequest.revision == item.revision else {
+                throw ReviewDeskFailure("새 수정본이 도착했습니다. 목록을 확인하세요.", code: "review_changed")
+            }
+            guard item.state.isOpen else {
+                throw ReviewDeskFailure("이미 결정이 끝난 검토 항목입니다.", code: "review_closed")
+            }
+            if let failure = ReviewRules.validateDecision(macRequest, for: item) {
+                throw ReviewDeskFailure(failure.message, code: failure.code)
+            }
+            let resolved = ReviewRules.resolvedFeedback(for: macRequest, item: item)
+            let checklist = (macRequest.checklist != nil || !resolved.checklist.isEmpty) ? resolved.checklist : nil
+            let annotations = (macRequest.annotations != nil || !resolved.annotations.isEmpty) ? resolved.annotations : nil
+            let mediaDecisions = (macRequest.mediaDecisions != nil || !resolved.mediaDecisions.isEmpty) ? resolved.mediaDecisions : nil
+            let selections = (macRequest.selections != nil || !resolved.selections.isEmpty) ? resolved.selections : nil
+            let stamp = RDTimestamp.string(now())
+            let record = ReviewDecision(
+                decision: macRequest.decision,
+                note: resolved.note,
+                revision: item.revision,
+                decidedAt: stamp,
+                deviceId: "mac",
+                deviceName: localDeviceName,
+                via: macRequest.via,
+                decisionId: macRequest.decisionId,
+                checklist: checklist,
+                annotations: annotations,
+                mediaDecisions: mediaDecisions,
+                selections: selections
+            )
+            var next = item
+            if let prev = next.decision { next.history.insert(prev, at: 0) }
+            if next.history.count > ReviewItem.maxHistory {
+                next.history.removeLast(next.history.count - ReviewItem.maxHistory)
+            }
+            next.decision = record
+            next.state = macRequest.decision.resultingState
+            next.updatedAt = stamp
+            if macRequest.decision == .hold {
+                let hasStructured = !resolved.note.isEmpty
+                    || !resolved.checklist.isEmpty
+                    || !resolved.annotations.isEmpty
+                    || !resolved.mediaDecisions.isEmpty
+                    || !resolved.selections.isEmpty
+                if hasStructured {
+                    let nextVersion = (next.draft?.revision == item.revision ? (next.draft?.version ?? 0) : 0) + 1
+                    next.draft = ReviewDraft(
+                        revision: item.revision,
+                        version: nextVersion,
+                        updatedAt: stamp,
+                        updatedBy: localDeviceName,
+                        note: resolved.note,
+                        checklist: resolved.checklist,
+                        annotations: resolved.annotations,
+                        mediaDecisions: resolved.mediaDecisions,
+                        selections: resolved.selections
+                    )
+                }
+            } else {
+                next.draft = nil
+            }
+            decidedItem = next
+        }
+
+        guard let index = reviews.firstIndex(where: { $0.id == id }) else {
+            throw ReviewDeskFailure("검토 항목이 없습니다: \(id)", code: "review_not_found")
+        }
+        var updatedStored = reviews[index]
+        updatedStored.item = decidedItem
+        if !alreadyRecorded, let decision = decidedItem.decision, updatedStored.item.decision?.decisionId == macRequest.decisionId {
+            updatedStored.item.delivery = updatedStored.callbackUrl == nil ? nil : ReviewDelivery(state: .pending)
+            reviews[index] = updatedStored
+            if let path = updatedStored.decisionFile {
+                writeFile(index, ReviewDecisionDocument(item: updatedStored.item, decision: decision), path: path)
+            }
+            save()
+            if isActive, let d = reviews[index].item.delivery {
+                try? await core.updateReviewDelivery(id: id, delivery: d)
+            }
+            if reviews[index].callbackUrl != nil {
+                startDelivery(id)
+            }
+        } else {
+            reviews[index] = updatedStored
+            save()
+        }
+        return reviews[index]
+    }
+
+    /// 코어의 `review-draft-updated` 이벤트. 버전이 더 새로우면 로컬 목록에 반영한다.
+    public func receiveDraft(_ event: ReviewDraftUpdatedEvent) {
+        guard let index = reviews.firstIndex(where: { $0.id == event.reviewId }) else { return }
+        guard reviews[index].item.state.isOpen, reviews[index].item.revision == event.draft.revision else { return }
+        if let existing = reviews[index].item.draft,
+           existing.revision == event.draft.revision,
+           existing.version >= event.draft.version {
+            return
+        }
+        reviews[index].item.draft = event.draft
+        save()
+    }
 
     /// 코어의 `review-decided` 이벤트. 기록하고, 결정 파일을 쓰고, 웹훅을 보낸다.
     public func receive(_ event: ReviewDecidedEvent) {
@@ -251,24 +525,49 @@ public final class ReviewDesk {
         guard !reviews[index].item.hasDecision(event.decisionId) else { return }
         let record = event.record
         var item = reviews[index].item
-        if event.revision == item.revision {
+        let isCurrentRevision = (event.revision == item.revision)
+        if isCurrentRevision {
+            guard item.state.isOpen else { return }
             if let previous = item.decision { item.history.insert(previous, at: 0) }
             item.decision = record
             item.state = event.decision.resultingState
             item.updatedAt = event.decidedAt
             item.delivery = reviews[index].callbackUrl == nil ? nil : ReviewDelivery(state: .pending)
+            if event.decision == .hold {
+                let hasStructured = !record.note.isEmpty
+                    || (record.checklist?.isEmpty == false)
+                    || (record.annotations?.isEmpty == false)
+                    || (record.mediaDecisions?.isEmpty == false)
+                    || (record.selections?.isEmpty == false)
+                if hasStructured {
+                    let nextVersion = (item.draft?.revision == item.revision ? (item.draft?.version ?? 0) : 0) + 1
+                    item.draft = ReviewDraft(
+                        revision: item.revision,
+                        version: nextVersion,
+                        updatedAt: event.decidedAt,
+                        updatedBy: event.deviceName,
+                        note: record.note,
+                        checklist: record.checklist ?? [],
+                        annotations: record.annotations ?? [],
+                        mediaDecisions: record.mediaDecisions ?? [],
+                        selections: record.selections ?? [:]
+                    )
+                }
+            } else {
+                item.draft = nil
+            }
         } else {
             // 그사이 새 수정본이 왔다: 기록만 남긴다.
             item.history.insert(record, at: 0)
         }
         if item.history.count > ReviewItem.maxHistory { item.history.removeLast(item.history.count - ReviewItem.maxHistory) }
         reviews[index].item = item
-        let current = event.revision == item.revision
-        if current, let path = reviews[index].decisionFile { writeFile(index, ReviewDecisionDocument(item: item, decision: record), path: path) }
+        if isCurrentRevision, let path = reviews[index].decisionFile {
+            writeFile(index, ReviewDecisionDocument(item: item, decision: record), path: path)
+        }
         save()
         let stored = reviews[index]
-        Task { await republish(stored) }
-        if current && stored.callbackUrl != nil { startDelivery(stored.id) }
+        if isCurrentRevision && stored.callbackUrl != nil { startDelivery(stored.id) }
     }
 
     private func writeFile(_ index: Int, _ document: ReviewDecisionDocument, path: String) {
@@ -323,7 +622,9 @@ public final class ReviewDesk {
             next.state = failure == nil ? .delivered : (next.attempts >= ReviewWebhook.maxAttempts ? .failed : .pending)
             reviews[index].item.delivery = next
             save()
-            await republish(reviews[index])
+            if isActive {
+                try? await core.updateReviewDelivery(id: id, delivery: next)
+            }
             if next.state != .pending { return }
         }
     }
@@ -357,10 +658,105 @@ public final class ReviewDesk {
     }
 
     func request(_ stored: StoredReview) -> ReviewPublishRequest {
-        let folder = paths.reviewsDir.appendingPathComponent(stored.id, isDirectory: true)
-        var paths: [String: String] = [:]
-        for media in stored.item.media { paths[media.id] = folder.appendingPathComponent(Self.mediaFileName(media.id, name: media.name)).path }
-        return ReviewPublishRequest(item: stored.item, mediaPaths: paths)
+        let fm = FileManager.default
+        var pathsMap: [String: String] = [:]
+        for media in stored.item.media {
+            pathsMap[media.id] = mediaURL(for: stored, media: media).path
+        }
+        var revPathsMap: [String: String] = [:]
+        for snap in stored.item.revisions {
+            let available = Set(snap.availableMediaIds)
+            for media in snap.media where available.contains(media.id) {
+                let candidate = mediaURL(for: stored, media: media, revision: snap.revision).path
+                if fm.fileExists(atPath: candidate) {
+                    revPathsMap["\(snap.revision)/\(media.id)"] = candidate
+                }
+            }
+        }
+        return ReviewPublishRequest(item: stored.item, mediaPaths: pathsMap, revisionMediaPaths: revPathsMap)
+    }
+
+    nonisolated static func revisionFolder(in reviewsDir: URL, id: String, revision: Int) -> URL {
+        reviewsDir.appendingPathComponent(id, isDirectory: true)
+            .appendingPathComponent("rev-\(revision)", isDirectory: true)
+    }
+
+    private nonisolated static func ensureLegacyFilesInRevisionFolder(itemFolder: URL, oldItem: ReviewItem) {
+        let fm = FileManager.default
+        let oldRevFolder = itemFolder.appendingPathComponent("rev-\(oldItem.revision)", isDirectory: true)
+        for media in oldItem.media {
+            let fileName = mediaFileName(media.id, name: media.name)
+            let target = oldRevFolder.appendingPathComponent(fileName)
+            if fm.fileExists(atPath: target.path) { continue }
+            let legacy = itemFolder.appendingPathComponent(fileName)
+            guard fm.fileExists(atPath: legacy.path) else { continue }
+            try? fm.createDirectory(at: oldRevFolder, withIntermediateDirectories: true)
+            try? fm.copyItem(at: legacy, to: target)
+        }
+    }
+
+    private nonisolated static func buildRevisionSnapshots(existing: ReviewItem?, itemFolder: URL) -> [ReviewRevisionSnapshot] {
+        guard let existing else { return [] }
+        let fm = FileManager.default
+        let latestSnap = ReviewRevisionSnapshot(
+            revision: existing.revision,
+            updatedAt: existing.updatedAt,
+            title: existing.title,
+            summary: existing.summary,
+            metadata: existing.metadata,
+            media: existing.media,
+            availableMediaIds: existing.media.map(\.id),
+            decision: existing.decision
+        )
+        var combined = [latestSnap] + existing.revisions
+        if combined.count > ReviewRules.maxRevisions {
+            combined.removeLast(combined.count - ReviewRules.maxRevisions)
+        }
+        for i in combined.indices {
+            let snap = combined[i]
+            let revFolder = itemFolder.appendingPathComponent("rev-\(snap.revision)", isDirectory: true)
+            let keepAll = (i == 0)
+            combined[i].availableMediaIds = snap.media.compactMap { media in
+                guard keepAll || media.isTextDiffable else { return nil }
+                let path = revFolder.appendingPathComponent(mediaFileName(media.id, name: media.name)).path
+                return fm.fileExists(atPath: path) ? media.id : nil
+            }
+        }
+        return combined
+    }
+
+    private nonisolated static func pruneRevisionStorage(
+        itemFolder: URL,
+        currentRevision: Int,
+        snapshots: [ReviewRevisionSnapshot]
+    ) {
+        let fm = FileManager.default
+        guard let children = try? fm.contentsOfDirectory(at: itemFolder, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
+        var keptPerFolder: [String: Set<String>] = ["rev-\(currentRevision)": []]
+        for snap in snapshots where !snap.availableMediaIds.isEmpty {
+            let keptIDs = Set(snap.availableMediaIds)
+            let names = Set(snap.media.filter { keptIDs.contains($0.id) }.map { mediaFileName($0.id, name: $0.name) })
+            if !names.isEmpty {
+                keptPerFolder["rev-\(snap.revision)"] = names
+            }
+        }
+        for child in children {
+            let name = child.lastPathComponent
+            let isDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            if isDir, name == "rev-\(currentRevision)" {
+                continue
+            }
+            if isDir, let allowedNames = keptPerFolder[name] {
+                if let files = try? fm.contentsOfDirectory(at: child, includingPropertiesForKeys: nil) {
+                    for file in files where !allowedNames.contains(file.lastPathComponent) {
+                        try? fm.removeItem(at: file)
+                    }
+                }
+            } else {
+                // 보관 범위를 벗어난 리비전 폴더나 구버전 루트 파일은 지운다.
+                try? fm.removeItem(at: child)
+            }
+        }
     }
 
     /// 작업 폴더에 만든 미디어 사본과 원래 경로(미디어 id → 경로).
@@ -373,23 +769,161 @@ public final class ReviewDesk {
     nonisolated static func stage(_ entries: [ReviewSpec.Media], into work: URL) throws(ReviewDeskFailure) -> StagedMedia {
         let fm = FileManager.default
         var staged = StagedMedia(media: [], sources: [:])
+        var totalBytes: Int64 = 0
         do {
             try fm.createDirectory(at: work, withIntermediateDirectories: true)
             for (index, entry) in entries.enumerated() {
                 let mediaID = entry.id ?? "m\(index + 1)"
                 let source = URL(fileURLWithPath: entry.path).resolvingSymlinksInPath()
-                let name = ResourceLibrary.safeName(source.lastPathComponent)
-                guard let type = ReviewRules.mediaType(forName: name) else {
-                    throw ReviewDeskFailure("받지 않는 파일 종류입니다(mp4, mov, m4v, png, jpg, heic, gif, webp, vtt): \(entry.path)")
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: source.path, isDirectory: &isDir) else {
+                    throw ReviewDeskFailure("파일을 찾을 수 없습니다: \(entry.path)")
                 }
-                let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-                guard values?.isRegularFile == true else { throw ReviewDeskFailure("파일을 찾을 수 없습니다: \(entry.path)") }
-                let copy = work.appendingPathComponent(mediaFileName(mediaID, name: name))
-                try fm.copyItem(at: source, to: copy)
-                let (size, sha) = try ResourceLibrary.hash(copy)
-                staged.media.append(ReviewMedia(id: mediaID, kind: type.kind, role: entry.role, name: name, contentType: type.contentType,
-                                                size: size, sha256: sha, label: entry.label, forMedia: entry.forMedia))
-                staged.sources[mediaID] = entry.path
+
+                if isDir.boolValue {
+                    guard entry.role == .primary else {
+                        throw ReviewDeskFailure("폴더 웹 번들은 primary 역할만 쓸 수 있습니다: \(entry.path)")
+                    }
+                    guard entry.forMedia == nil else {
+                        throw ReviewDeskFailure("폴더 웹 번들에는 forMedia를 지정할 수 없습니다: \(entry.path)")
+                    }
+                    let rawName = ResourceLibrary.safeName(entry.displayName ?? source.lastPathComponent)
+                    let bundleName = rawName.lowercased().hasSuffix(".zip") ? rawName : rawName + ".zip"
+                    let zipCopy = work.appendingPathComponent(mediaFileName(mediaID, name: bundleName))
+                    let packed: (entryPoint: String, filePaths: [String], totalBytes: Int64)
+                    do {
+                        packed = try ReviewWebBundleArchive.packFolder(at: source, to: zipCopy, entryPoint: entry.entryPoint)
+                    } catch {
+                        throw ReviewDeskFailure("웹 번들을 묶지 못했습니다(\(entry.path)): \(HostErrorText.message(for: error))")
+                    }
+                    let (size, sha) = try ResourceLibrary.hash(zipCopy)
+                    guard size <= ReviewRules.maxMediaBytes else {
+                        throw ReviewDeskFailure("웹 번들 압축 크기가 2GiB를 넘습니다: \(bundleName)")
+                    }
+                    totalBytes += size
+                    guard totalBytes <= ReviewRules.maxTotalMediaBytes else {
+                        throw ReviewDeskFailure("미디어는 모두 합쳐 6GiB 이하여야 합니다.")
+                    }
+                    staged.media.append(ReviewMedia(
+                        id: mediaID,
+                        kind: .webBundle,
+                        role: entry.role,
+                        name: bundleName,
+                        contentType: "application/zip",
+                        size: size,
+                        sha256: sha,
+                        label: entry.label,
+                        entryPoint: packed.entryPoint
+                    ))
+                    staged.sources[mediaID] = entry.path
+                } else {
+                    let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                    guard values?.isRegularFile == true else {
+                        throw ReviewDeskFailure("파일을 찾을 수 없습니다: \(entry.path)")
+                    }
+                    let resolvedName = ResourceLibrary.safeName(entry.displayName ?? source.lastPathComponent)
+                    let preSize = Int64(values?.fileSize ?? 0)
+                    let isZipBundle: Bool
+                    let kind: ReviewMediaKind
+                    let contentType: String
+                    var normalizedEntryPoint: String? = nil
+
+                    if let explicitEntry = entry.entryPoint {
+                        let ext = (resolvedName as NSString).pathExtension.lowercased()
+                        guard ext == "zip" else {
+                            throw ReviewDeskFailure("entryPoint는 폴더 또는 .zip 웹 번들에서만 쓸 수 있습니다: \(resolvedName)")
+                        }
+                        isZipBundle = true
+                        kind = .webBundle
+                        contentType = "application/zip"
+                        do {
+                            normalizedEntryPoint = try ReviewWebBundleArchive.normalizedEntryPoint(explicitEntry)
+                        } catch {
+                            throw ReviewDeskFailure("웹 번들 entryPoint가 올바르지 않습니다: \(explicitEntry)")
+                        }
+                    } else {
+                        isZipBundle = false
+                        guard let type = ReviewRules.mediaType(forName: resolvedName, allowGeneric: true) else {
+                            throw ReviewDeskFailure("지원하지 않는 파일 이름입니다: \(entry.path)")
+                        }
+                        kind = type.kind
+                        contentType = type.contentType
+                    }
+
+                    guard preSize <= ReviewRules.maxMediaBytes else {
+                        throw ReviewDeskFailure("첨부 파일 하나는 2GiB 이하여야 합니다: \(resolvedName)")
+                    }
+                    if entry.role == .thumbnail {
+                        guard kind == .image else { throw ReviewDeskFailure("thumbnail은 이미지여야 합니다: \(resolvedName)") }
+                        guard preSize <= ReviewRules.maxThumbnailBytes else {
+                            throw ReviewDeskFailure("thumbnail은 5MiB 이하여야 합니다: \(resolvedName)")
+                        }
+                    }
+                    if kind == .subtitle {
+                        guard preSize <= ReviewRules.maxSubtitleBytes else {
+                            throw ReviewDeskFailure("자막은 2MiB 이하여야 합니다: \(resolvedName)")
+                        }
+                    }
+                    totalBytes += preSize
+                    guard totalBytes <= ReviewRules.maxTotalMediaBytes else {
+                        throw ReviewDeskFailure("미디어는 모두 합쳐 6GiB 이하여야 합니다.")
+                    }
+
+                    let copy = work.appendingPathComponent(mediaFileName(mediaID, name: resolvedName))
+                    try fm.copyItem(at: source, to: copy)
+                    if isZipBundle, let ep = normalizedEntryPoint {
+                        do {
+                            let reader = try ZipReader(url: copy)
+                            var found = false
+                            var fileCount = 0
+                            var totalUncompressed: UInt64 = 0
+                            var seenLower: Set<String> = []
+                            for z in reader.entries {
+                                if z.isSymlink {
+                                    throw ReviewDeskFailure("웹 번들에서 심볼릭 링크는 허용되지 않습니다: \(z.name)")
+                                }
+                                let comps = try ZipReader.safeComponents(z.name)
+                                guard !comps.isEmpty else { continue }
+                                let norm = comps.joined(separator: "/")
+                                guard seenLower.insert(norm.lowercased()).inserted else {
+                                    throw ReviewDeskFailure("웹 번들에 대소문자만 다른 경로가 겹칩니다: \(norm)")
+                                }
+                                if !z.isDirectory {
+                                    fileCount += 1
+                                    guard fileCount <= ReviewWebBundleArchive.maxFiles else {
+                                        throw ReviewDeskFailure("웹 번들 파일이 \(ReviewWebBundleArchive.maxFiles)개를 넘습니다.")
+                                    }
+                                    totalUncompressed += z.uncompressedSize
+                                    guard totalUncompressed <= UInt64(ReviewWebBundleArchive.maxUncompressedBytes) else {
+                                        throw ReviewDeskFailure("웹 번들 전체 크기가 제한(100MB)을 넘습니다.")
+                                    }
+                                    if norm == ep { found = true }
+                                }
+                            }
+                            guard found else {
+                                throw ReviewDeskFailure("웹 번들 시작 HTML을 아카이브에서 찾지 못했습니다: \(ep)")
+                            }
+                        } catch let f as ReviewDeskFailure {
+                            throw f
+                        } catch {
+                            throw ReviewDeskFailure("웹 번들 ZIP을 읽지 못했습니다: \(HostErrorText.message(for: error))")
+                        }
+                    }
+                    let (size, sha) = try ResourceLibrary.hash(copy)
+                    staged.media.append(ReviewMedia(
+                        id: mediaID,
+                        kind: kind,
+                        role: entry.role,
+                        name: resolvedName,
+                        contentType: contentType,
+                        size: size,
+                        sha256: sha,
+                        label: entry.label,
+                        forMedia: entry.forMedia,
+                        entryPoint: normalizedEntryPoint
+                    ))
+                    staged.sources[mediaID] = entry.path
+                }
             }
         } catch let failure as ReviewDeskFailure {
             throw failure
@@ -445,31 +979,35 @@ public final class ReviewDesk {
             }
         }
         guard spec.media.count <= ReviewRules.maxMedia else { throw ReviewDeskFailure("미디어는 \(ReviewRules.maxMedia)개까지 붙일 수 있습니다.") }
-        for entry in spec.media {
+        guard spec.checklist.count <= ReviewRules.maxChecklistItems else {
+            throw ReviewDeskFailure("체크리스트는 \(ReviewRules.maxChecklistItems)개까지 둘 수 있습니다.")
+        }
+        guard spec.optionGroups.count <= ReviewRules.maxOptionGroups else {
+            throw ReviewDeskFailure("선택 그룹은 \(ReviewRules.maxOptionGroups)개까지 둘 수 있습니다.")
+        }
+        var assignedIDs: Set<String> = []
+        for (index, entry) in spec.media.enumerated() {
             guard entry.path.hasPrefix("/") else { throw ReviewDeskFailure("미디어 경로는 절대 경로여야 합니다: \(entry.path)") }
-            if let id = entry.id, !ReviewRules.isValidMediaID(id) { throw ReviewDeskFailure("미디어 id는 영문자·숫자·_·- 32바이트 이하여야 합니다: \(id)") }
+            let resolvedID = entry.id ?? "m\(index + 1)"
+            if let id = entry.id, !ReviewRules.isValidMediaID(id) {
+                throw ReviewDeskFailure("미디어 id는 영문자·숫자·_·- 32바이트 이하여야 합니다: \(id)")
+            }
+            guard assignedIDs.insert(resolvedID).inserted else {
+                throw ReviewDeskFailure("미디어 id가 겹칩니다: \(resolvedID)")
+            }
             if let label = entry.label, !ReviewRules.isValidLabel(label) { throw ReviewDeskFailure("label은 64바이트 이하여야 합니다.") }
+            if let displayName = entry.displayName, !ReviewRules.isValidMediaName(displayName) {
+                throw ReviewDeskFailure("displayName이 올바르지 않습니다: \(displayName)")
+            }
+            if let entryPoint = entry.entryPoint, !ReviewRules.isValidEntryPoint(entryPoint) {
+                throw ReviewDeskFailure("entryPoint는 안전한 상대 HTML 경로여야 합니다: \(entryPoint)")
+            }
         }
         guard spec.reviewUrl != nil || !spec.media.isEmpty else { throw ReviewDeskFailure("reviewUrl이나 media가 하나 이상 있어야 합니다.") }
     }
 
     /// 코어와 같은 규칙으로 본 문제. 없으면 nil.
     static func problem(_ item: ReviewItem) -> String? {
-        guard Set(item.media.map(\.id)).count == item.media.count else { return "미디어 id가 겹칩니다." }
-        let videos = Set(item.videos.map(\.id))
-        var total: Int64 = 0
-        for media in item.media {
-            if media.size > ReviewRules.maxMediaBytes { return "미디어 하나는 2GiB 이하여야 합니다: \(media.name)" }
-            if media.role == .thumbnail && media.kind != .image { return "thumbnail은 이미지여야 합니다: \(media.name)" }
-            if media.role == .thumbnail && media.size > ReviewRules.maxThumbnailBytes { return "thumbnail은 5MiB 이하여야 합니다: \(media.name)" }
-            if media.kind == .subtitle && media.size > ReviewRules.maxSubtitleBytes { return "자막은 2MiB 이하여야 합니다: \(media.name)" }
-            if let target = media.forMedia, media.kind != .subtitle || !videos.contains(target) {
-                return "forMedia는 자막이 붙는 동영상의 미디어 id여야 합니다: \(target)"
-            }
-            total += media.size
-        }
-        if total > ReviewRules.maxTotalMediaBytes { return "미디어는 모두 합쳐 6GiB 이하여야 합니다." }
-        if item.reviewUrl == nil && item.videos.isEmpty && item.images.isEmpty { return "reviewUrl이나 동영상·이미지가 하나 이상 있어야 합니다." }
-        return nil
+        ReviewRules.validateItem(item)
     }
 }

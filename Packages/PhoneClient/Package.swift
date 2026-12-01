@@ -14,11 +14,18 @@ let package = Package(
     targets: [
         .target(
             name: "PhoneClientKit",
-            dependencies: [.product(name: "RDModels", package: "RemoteDebugKit")]
+            dependencies: [
+                .product(name: "RDModels", package: "RemoteDebugKit"),
+                .product(name: "RDPackaging", package: "RemoteDebugKit"),
+            ]
         ),
         .testTarget(
             name: "PhoneClientKitTests",
-            dependencies: ["PhoneClientKit", .product(name: "RDModels", package: "RemoteDebugKit")]
+            dependencies: [
+                "PhoneClientKit",
+                .product(name: "RDModels", package: "RemoteDebugKit"),
+                .product(name: "RDPackaging", package: "RemoteDebugKit"),
+            ]
         ),
     ]
 )

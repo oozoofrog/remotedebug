@@ -130,7 +130,7 @@ struct ReviewInboxTests {
         let item = try #require(h.model.reviews.first)
         let media = try #require(item.videos.first)
         await h.model.loadReviewMedia(item, media)
-        guard case .ready(let url) = h.model.reviewMedia[ReviewMediaState.key(reviewID: item.id, mediaID: "main")] else {
+        guard case .ready(let url) = h.model.reviewMediaState(for: item, media: media) else {
             Issue.record("받지 못함: \(String(describing: h.model.reviewMedia))"); return
         }
         #expect(try String(contentsOf: url, encoding: .utf8) == "data")

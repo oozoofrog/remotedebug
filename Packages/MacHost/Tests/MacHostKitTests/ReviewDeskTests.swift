@@ -121,7 +121,7 @@ struct ReviewDeskTests {
         var remote = good; remote.callbackUrl = "https://example.com/hook"; cases.append(remote)
         var noFolder = good; noFolder.decisionFile = w.tmp.path("missing/d.json").path; cases.append(noFolder)
         var relative = good; relative.media[0].path = "main.mp4"; cases.append(relative)
-        var text = good; text.media[0].path = try w.file("notes.txt", "x"); cases.append(text)
+        var subtitleOnly = good; subtitleOnly.reviewUrl = nil; subtitleOnly.media = [.init(path: try w.file("only.vtt", "WEBVTT\n"))]; cases.append(subtitleOnly)
         var http = good; http.reviewUrl = "http://example.com"; cases.append(http)
         var empty = good; empty.media = []; cases.append(empty)
         var badTarget = good; badTarget.media[4].forMedia = "nope"; cases.append(badTarget)
@@ -281,5 +281,14 @@ struct ReviewPushTests {
             == #"{"aps":{"alert":{"body":"예시 앱 1.0 (35)","title":"새 빌드","title-loc-key":"새 빌드"},"category":"rd.build","sound":"default"},"rd":{"id":"b_0123abcd","kind":"build"}}"#)
         #expect(String(decoding: PushPlanner.test.payload(), as: UTF8.self)
             == #"{"aps":{"alert":{"body":"시험 알림입니다","loc-key":"시험 알림입니다","title":"RemoteDebug"},"sound":"default"},"rd":{"kind":"test"}}"#)
+    }
+
+    @Test func requiredVerificationSelectsInspectCategory() throws {
+        var inspected = Self.item
+        inspected.checklist = [ReviewChecklistItem(id: "chk_1", title: "확인", required: true)]
+        let payload = PushPlanner.reviewNotification(inspected, hideNames: false).payload()
+        let object = try #require(try JSONSerialization.jsonObject(with: payload) as? [String: Any])
+        let aps = try #require(object["aps"] as? [String: Any])
+        #expect(aps["category"] as? String == PushCategory.reviewInspect.rawValue)
     }
 }

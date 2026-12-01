@@ -1,4 +1,3 @@
-#if os(macOS)
 import Dispatch
 import Foundation
 import Synchronization
@@ -100,4 +99,3 @@ package final class CancelFlag: Sendable {
     package var isSet: Bool { state.withLock { $0 } }
     package func set() { state.withLock { $0 = true } }
 }
-#endif

@@ -230,7 +230,15 @@ public final class HostModel {
         self.tailscaleTags = client?.tags ?? []
         self.deviceLogs = DeviceLogStore(directory: paths.deviceLogsDir, now: now)
         self.crashLogs = CrashLogStore(directory: paths.crashLogsDir, now: now)
-        self.reviewDesk = ReviewDesk(paths: paths, core: core, tokens: reviewTokens, transport: reviewWebhook, now: now)
+        let localName = self.hostDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.reviewDesk = ReviewDesk(
+            paths: paths,
+            core: core,
+            tokens: reviewTokens,
+            transport: reviewWebhook,
+            localDeviceName: localName.isEmpty ? "Mac" : localName,
+            now: now
+        )
     }
 
     // MARK: 파생 상태
@@ -772,6 +780,8 @@ public final class HostModel {
             onAgentCancel?(e)
         case .reviewDecided(let e):
             reviewDesk.receive(e)
+        case .reviewDraftUpdated(let e):
+            reviewDesk.receiveDraft(e)
         case .networkSettings, .unknown:
             break
         }
@@ -1380,6 +1390,13 @@ public final class HostModel {
             lastError = String(localized: "파일을 지우지 못했습니다: \(Self.message(for: error))")
         }
         await refreshLibrary()
+    }
+
+    /// `보낸 파일`에 보관 중인 실제 파일 경로(`isLink`가 아니고 파일이 남아 있을 때만).
+    public func sharedFileURL(for file: ResourceDescriptor) -> URL? {
+        guard !file.isLink else { return nil }
+        let url = paths.resourceURL(forID: file.id)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     // MARK: 감시 폴더

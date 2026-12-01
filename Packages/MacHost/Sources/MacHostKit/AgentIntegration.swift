@@ -190,19 +190,39 @@ public struct AgentMCPServer: Sendable {
         ],
         [
             "name": "remotedebug_review_request",
-            "description": "봇이 만든 초안(동영상, 이미지, 썸네일, VTT 자막, 웹 주소)을 페어링한 iPhone의 RemoteDebug 앱 검토 탭에 올리고 알림을 보낸다. 사용자가 iPhone에서 승인(approve), 수정 요청(revise, 메모 포함), 보류(hold)로 답하면 callback_url(이 Mac의 주소만)로 POST하고 decision_file에 JSON을 쓴다. 답은 remotedebug_reviews로도 읽는다. 같은 source_bot의 같은 item_id를 다시 보내면 새 수정본(revision)이 되고 대기로 돌아간다. 이 도구로 답을 정할 수는 없다(사용자만 iPhone에서 정한다). 동영상·이미지는 iPhone 앱이 Mac에서 직접 받아 보이므로 다른 포트나 브라우저가 필요 없다.",
+            "description": "봇이 만든 초안(동영상, 오디오, 이미지, 썸네일, VTT 자막, 문서·PDF·마크다운·JSON·코드, HTML·웹 번들 폴더, 일반 첨부 파일, 웹 주소)과 검증 체크리스트·A/B 선택 그룹을 RemoteDebug 검토함에 올리고 페어링한 iPhone에 알림을 보낸다. 사용자가 Mac 앱이나 iPhone 앱에서 승인(approve), 수정 요청(revise), 보류(hold)로 답하면 callback_url(이 Mac의 주소만)로 POST하고 decision_file에 JSON(rd.review.decision v1 + 구조화 응답)을 쓴다. 답은 remotedebug_reviews로도 읽는다. 같은 source_bot의 같은 item_id를 다시 보내면 새 수정본(revision)이 되고 이전 수정본과의 비교 이력을 유지하며 대기로 돌아간다. 이 도구로 답을 정할 수는 없다(사용자만 정한다).",
             "inputSchema": ["type": "object", "properties": [
                 "title": ["type": "string", "description": "검토 제목(200바이트까지)"],
                 "summary": ["type": "string", "description": "요약(선택, 8KB까지, 여러 줄)"],
                 "review_url": ["type": "string", "description": "웹에서 볼 https 주소(선택). 미디어만으로도 된다"],
                 "metadata": ["type": "array", "description": "메타데이터 줄(선택, 32개까지): [키, 값] 또는 {key, value}", "items": [:] as [String: Any]],
-                "media": ["type": "array", "description": "붙일 파일(선택, 16개까지). 동영상 mp4·mov·m4v, 이미지 png·jpg·heic·gif·webp, 자막 vtt", "items": ["type": "object", "properties": [
-                    "file_path": ["type": "string", "description": "이 Mac의 절대 경로"],
+                "media": ["type": "array", "description": "붙일 파일·웹 폴더(선택, 16개까지). 동영상·오디오·이미지·자막(vtt)·문서(pdf, md, txt, json, 코드)·웹(.html, 폴더, entry_point가 있는 .zip)·일반 파일(.zip 포함)", "items": ["type": "object", "properties": [
+                    "file_path": ["type": "string", "description": "이 Mac의 파일 또는 정적 웹 번들 폴더 절대 경로"],
                     "role": ["type": "string", "description": "primary(기본, 상세 화면) 또는 thumbnail(목록 그림, 이미지만, 5MB까지)"],
-                    "label": ["type": "string", "description": "화면 이름(선택): 본편 16:9, 쇼츠 9:16, 썸네일 A, 본편 자막"],
+                    "label": ["type": "string", "description": "화면 이름(선택): 본편 16:9, 쇼츠 9:16, 썸네일 A, 기획서 PDF, 프로토타입 웹"],
                     "id": ["type": "string", "description": "미디어 id(선택, 영문·숫자·_·-). 비우면 m1, m2…"],
-                    "for_media": ["type": "string", "description": "자막이 붙는 동영상의 id(선택). 비우면 모든 동영상"],
+                    "for_media": ["type": "string", "description": "자막이 붙는 동영상·오디오의 id(선택). 비우면 모든 재생 미디어"],
+                    "entry_point": ["type": "string", "description": "정적 웹 번들 폴더 또는 웹 번들 .zip의 시작 HTML 상대 경로(선택, 예: index.html). 일반 .zip 첨부에는 비워 둔다"],
                 ] as [String: Any], "required": ["file_path"]] as [String: Any]] as [String: Any],
+                "checklist": ["type": "array", "description": "사용자가 확인할 체크리스트(선택, 32개까지). required가 true인 항목을 모두 통과해야 승인 가능", "items": ["type": "object", "properties": [
+                    "id": ["type": "string", "description": "체크 항목 id(영문·숫자·.·_·:·-)"],
+                    "title": ["type": "string", "description": "확인 질문 제목"],
+                    "detail": ["type": "string", "description": "세부 확인 기준(선택)"],
+                    "required": ["type": "boolean", "description": "true면 통과(passed) 전까지 승인을 막는다"],
+                    "media_id": ["type": "string", "description": "관련된 첨부 미디어 id(선택)"],
+                ] as [String: Any], "required": ["id", "title"]] as [String: Any]] as [String: Any],
+                "option_groups": ["type": "array", "description": "A/B 후보 선택 그룹(선택, 8개까지)", "items": ["type": "object", "properties": [
+                    "id": ["type": "string", "description": "선택 그룹 id(영문·숫자·.·_·:·-)"],
+                    "title": ["type": "string", "description": "그룹 제목(예: 썸네일 시안 선택)"],
+                    "required": ["type": "boolean", "description": "true면 1개 이상 선택해야 승인 가능"],
+                    "max_selections": ["type": "integer", "description": "최대 선택 수(기본 1)"],
+                    "options": ["type": "array", "description": "후보 2~8개", "items": ["type": "object", "properties": [
+                        "id": ["type": "string", "description": "후보 id"],
+                        "label": ["type": "string", "description": "후보 이름"],
+                        "description": ["type": "string", "description": "후보 설명(선택)"],
+                        "media_id": ["type": "string", "description": "연결된 첨부 미디어 id(선택)"],
+                    ] as [String: Any], "required": ["id", "label"]] as [String: Any]] as [String: Any],
+                ] as [String: Any], "required": ["id", "title", "options"]] as [String: Any]] as [String: Any],
                 "item_id": ["type": "string", "description": "봇의 항목 키(선택, 영문·숫자·.·_·:·-). 같은 키로 다시 보내면 새 수정본"],
                 "source_bot": ["type": "string", "description": "보낸 봇 이름(선택, 예: 스위프티)"],
                 "project": projectProperty,
@@ -577,7 +597,7 @@ extension AgentScript {
         - `remotedebug_push_file`: `file_path`(절대 경로)의 파일을 iPhone RemoteDebug 앱으로 보낸다. 같은 이름의 이전 파일은 바뀐다. `project`(선택)에 연결한 프로젝트의 이름이나 `.xcodeproj`·`.xcworkspace` 경로를 주면 iPhone 파일 탭의 그 프로젝트 구역에, 비우면 공통 구역에 넣는다. 작업 중인 프로젝트의 파일이면 그 프로젝트를 준다. 사용자는 iPhone 앱의 파일 탭에서 받아 파일 앱이나 공유 시트로 다른 앱에 넘긴다.
         - `remotedebug_push_link`: `url`(https://… 또는 앱스킴://… 딥 링크), `title`(선택), `project`(선택, 위와 같다)를 iPhone으로 보낸다. 사용자가 iPhone 파일 탭의 링크를 눌러 Safari나 디버그 중인 앱으로 연다.
         - `remotedebug_files`: 보낸 파일·링크 목록. 항목의 `project`가 구역이고 없으면 공통이다. `project`(선택)를 주면 그 구역만 본다.
-        - `remotedebug_review_request`: 봇이 만든 초안(동영상 여러 개, 썸네일 여러 개, VTT 자막, 요약, `metadata`, 선택 `review_url`)을 iPhone 검토 탭에 올린다. `media`는 `file_path`, `role`(primary·thumbnail), `label`, `id`, `for_media`(자막이 붙는 동영상 id). 사용자가 iPhone에서 승인·수정 요청(메모)·보류로 답하면 `callback_url`(이 Mac의 주소만)로 POST하고 `decision_file`에 JSON을 쓴다. 같은 `source_bot`·`item_id`로 다시 보내면 새 수정본이 된다. 답은 사용자만 정한다: 에이전트는 답을 정하는 도구가 없다.
+        - `remotedebug_review_request`: 봇이 만든 초안(동영상, 오디오, 이미지, VTT 자막, 문서·PDF·마크다운·JSON·코드, HTML·웹 번들 폴더, 일반 첨부 파일, 선택 `review_url`)과 `checklist`·`option_groups`를 RemoteDebug 검토함에 올린다. `media`는 `file_path`, `role`(primary·thumbnail), `label`, `id`, `for_media`(자막 대상), `entry_point`(웹 번들 폴더·웹 번들 `.zip` 시작 HTML). 사용자가 Mac·iPhone 앱에서 승인·수정 요청·보류와 체크리스트·고정 코멘트·후보 선택으로 답하면 `callback_url`(이 Mac 주소만)로 POST하고 `decision_file`에 JSON을 쓴다. 같은 `source_bot`·`item_id`로 다시 보내면 새 수정본이 된다. 답은 사용자만 정한다: 에이전트는 답을 정하는 도구가 없다.
         - `remotedebug_reviews`(`id`, `state`, `source_bot`), `remotedebug_review_withdraw`(`id`), `remotedebug_review_redeliver`(`id`): 검토 목록과 답, 철회, 웹훅 다시 보내기.
         - `remotedebug_status`
 

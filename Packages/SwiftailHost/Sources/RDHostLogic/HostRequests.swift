@@ -2,7 +2,7 @@ import Foundation
 import RDModels
 
 extension HostLogic {
-    func dispatch(_ route: Route, request: HostRequest, peer: HostPeer, body: HostJSON?, agentDevice: DeviceEntry?, path: String) throws -> HostResponse {
+    func dispatch(_ route: Route, request: HostRequest, peer: HostPeer, body: HostJSON?, rawBody: Data, agentDevice: DeviceEntry?, path: String) throws -> HostResponse {
         let input = try body ?? HostJSON(value: NSNull())
         switch route.name {
         case "info":
@@ -56,7 +56,9 @@ extension HostLogic {
         case "reviews": return listReviews()
         case "review": return try showReview(route.parameter)
         case "reviewMedia": return try serveReviewMedia(route.parameter, mediaID: route.extra, request: request)
-        case "reviewDecision": return try decideReview(route.parameter, input: input, peer: peer, path: path)
+        case "reviewRevisionMedia": return try serveReviewRevisionMedia(route.parameter, revisionText: route.extra, mediaID: route.third, request: request)
+        case "reviewDraft": return try saveReviewDraft(route.parameter, rawBody: rawBody, peer: peer, path: path)
+        case "reviewDecision": return try decideReview(route.parameter, rawBody: rawBody, peer: peer, path: path)
         case "agent":
             return HostResponse(status: 200, headers: [("Content-Type", "application/json"), ("Cache-Control", "no-store")], body: .bytes(Array(agentBoard)))
         case "agentRequest": return try submitAgent(input, peer: peer, device: agentDevice, path: path)

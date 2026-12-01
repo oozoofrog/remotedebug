@@ -59,6 +59,12 @@ public protocol HostCore: Sendable {
     func publishReview(_ request: ReviewPublishRequest) async throws
     /// 코어에 없는 id면 `APIErrorBody(code: "review_not_found")`를 던진다.
     func unpublishReview(id: String) async throws
+    /// Mac 앱에서 직접 결정을 내린다(공유 중일 때 호스트 락 아래에서 iPhone 요청과 원자적으로 경쟁한다).
+    func decideReviewLocally(id: String, request: ReviewDecisionRequest, deviceName: String) async throws -> ReviewItem
+    /// Mac 앱에서 작성 중 초안을 저장한다.
+    func saveReviewDraftLocally(id: String, request: ReviewDraftRequest, deviceName: String) async throws -> ReviewItem
+    /// 웹훅 전달 상태만 호스트에 반영한다.
+    func updateReviewDelivery(id: String, delivery: ReviewDelivery) async throws
     /// 허용 목록 전체를 바꾼다. 모델은 이 호출을 한 번에 하나씩 순서대로 보낸다(앞 호출이 끝난 뒤 다음 호출).
     func setDevices(_ devices: [DeviceEntry]) async throws
     /// 같은 네트워크 직접 연결 리스너를 켜거나 끈다(addenda O). 결과는 다음 `status()`의 `direct`에 나온다.
@@ -91,6 +97,13 @@ extension HostCore {
     public func setAgentBoard(_ board: Data) async throws {}
     public func publishReview(_ request: ReviewPublishRequest) async throws {}
     public func unpublishReview(id: String) async throws {}
+    public func decideReviewLocally(id: String, request: ReviewDecisionRequest, deviceName: String) async throws -> ReviewItem {
+        throw APIErrorBody(code: "not_supported", message: String(localized: "이 코어는 Mac 검토 결정을 지원하지 않습니다."))
+    }
+    public func saveReviewDraftLocally(id: String, request: ReviewDraftRequest, deviceName: String) async throws -> ReviewItem {
+        throw APIErrorBody(code: "not_supported", message: String(localized: "이 코어는 Mac 검토 초안 동기화를 지원하지 않습니다."))
+    }
+    public func updateReviewDelivery(id: String, delivery: ReviewDelivery) async throws {}
     public func setDirect(_ on: Bool) async throws {}
     public func logOut(_ config: CoreConfig) async {}
 }

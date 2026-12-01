@@ -71,7 +71,8 @@ public enum HostErrors {
         case "unsupported_media_type": 415
         case "not_found", "build_not_found", "resource_not_found", "direct_off", "review_not_found": 404
         case "method_not_allowed": 405
-        case "build_changed", "cable_required", "cable_device_mismatch", "cable_busy", "review_changed", "review_closed": 409
+        case "build_changed", "cable_required", "cable_device_mismatch", "cable_busy",
+             "review_changed", "review_closed", "verification_incomplete", "draft_conflict": 409
         case "session_expired": 410
         case "not_debug_build": 422
         case "too_many_attempts": 429
@@ -98,6 +99,8 @@ public enum HostErrors {
         "review_not_found": "검토 항목이 없습니다.",
         "review_changed": "검토 항목이 바뀌었습니다. 새 수정본을 확인하고 다시 답하세요.",
         "review_closed": "이미 승인했거나 수정을 요청한 검토입니다.",
+        "verification_incomplete": "필수 검증 항목이나 후보 선택을 완료하거나 수정 요청된 첨부를 먼저 처리하세요.",
+        "draft_conflict": "다른 기기에서 먼저 저장한 초안이 있습니다. 새로 고친 뒤 다시 저장하세요.",
         "agent_disabled": "이 Mac은 iPhone의 에이전트 요청을 받지 않습니다. Mac 앱의 에이전트 화면에서 켭니다."
     ]
 }

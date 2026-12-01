@@ -202,6 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let push = PushModel(host: model, defaults: defaults)
             self.push = push
             model.onLibraryChanged = { [weak push] builds, files in push?.libraryChanged(builds: builds, resources: files) }
+            model.reviewDesk.onNotify = { [weak push] item in push?.sendReview(item) }
             projects = ProjectsModel(
                 root: paths.root,
                 hostStatus: { [weak model, weak updatePage] in

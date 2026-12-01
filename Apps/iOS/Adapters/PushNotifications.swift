@@ -104,6 +104,11 @@ final class PushNotifications: NSObject {
                 UNNotificationAction(identifier: PushActionID.reviewApprove.rawValue, title: String(localized: "승인"), options: [.authenticationRequired]),
                 UNNotificationAction(identifier: PushActionID.reviewHold.rawValue, title: String(localized: "보류"), options: [.authenticationRequired]),
             ]),
+            // 필수 체크리스트·후보 선택이 있는 검토는 잠금 화면 원탭 승인을 빼고 앱에서 확인하도록 유도한다.
+            category(.reviewInspect, [
+                action(.reviewOpen, String(localized: "검토 열기")),
+                UNNotificationAction(identifier: PushActionID.reviewHold.rawValue, title: String(localized: "보류"), options: [.authenticationRequired]),
+            ]),
         ])
     }
 
@@ -118,15 +123,29 @@ final class PushNotifications: NSObject {
             return
         }
         var task = UIBackgroundTaskIdentifier.invalid
+        var completed = false
+        @MainActor func finish() {
+            guard !completed else { return }
+            completed = true
+            done()
+            if task != .invalid {
+                UIApplication.shared.endBackgroundTask(task)
+                task = .invalid
+            }
+        }
         task = UIApplication.shared.beginBackgroundTask(withName: "rd.review.decision") {
-            UIApplication.shared.endBackgroundTask(task)
-            task = .invalid
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { finish() }
+            } else {
+                DispatchQueue.main.sync {
+                    MainActor.assumeIsolated { finish() }
+                }
+            }
         }
         Task { @MainActor in
             let outcome = await handler(open)
             await Self.report(outcome, open: open, notificationID: notificationID)
-            done()
-            if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+            finish()
         }
     }
 
@@ -154,9 +173,14 @@ final class PushNotifications: NSObject {
         case .changed:
             content.title = String(localized: "검토 항목이 바뀌었습니다")
             content.body = String(localized: "앱에서 새 수정본을 확인하세요.")
-            content.categoryIdentifier = PushCategory.review.rawValue
         case .closed:
             content.title = String(localized: "이미 처리된 검토입니다")
+        case .verificationIncomplete(let detail):
+            content.title = String(localized: "앱에서 확인이 필요합니다")
+            content.body = detail
+        case .draftConflict:
+            content.title = String(localized: "초안이 변경되었습니다")
+            content.body = String(localized: "앱에서 최신 내용을 확인하세요.")
         case .notPaired:
             content.title = String(localized: "이 iPhone은 Mac의 허용 목록에 없습니다")
         case .failed(let message):

@@ -151,6 +151,11 @@
 		F65F6AB01D1AF99A09F36755 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 76FAD00896198ADCCDEAC064 /* InfoPlist.xcstrings */; };
 		F71A4DAF8441B48212816991 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 20FAC6D9CDE898359498BD89 /* InfoPlist.xcstrings */; };
 		FD41CD327A9A0B409F3E7D2D /* PhoneViewState.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCAD93E6D03315BB273CDD3D /* PhoneViewState.swift */; };
+		AA2026120200020000000001 /* ReviewContentViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000001 /* ReviewContentViews.swift */; };
+		AA2026120200020000000002 /* ReviewDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000002 /* ReviewDetailView.swift */; };
+		AA2026120200020000000003 /* ReviewInboxScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000003 /* ReviewInboxScreen.swift */; };
+		AA2026120200020000000004 /* ReviewVerificationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000004 /* ReviewVerificationViews.swift */; };
+		AA2026120200020000000005 /* ReviewWebBundleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000005 /* ReviewWebBundleView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -308,6 +313,11 @@
 		FB73123321041FF1936C1C17 /* NetworkSettingsBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkSettingsBuilder.swift; sourceTree = "<group>"; };
 		FBC4E230E7FC33486EF501D0 /* LinkDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkDetailView.swift; sourceTree = "<group>"; };
 		FE8CE45BE93E765D3C4CC089 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		AA2026120200010000000001 /* ReviewContentViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewContentViews.swift; sourceTree = "<group>"; };
+		AA2026120200010000000002 /* ReviewDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewDetailView.swift; sourceTree = "<group>"; };
+		AA2026120200010000000003 /* ReviewInboxScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewInboxScreen.swift; sourceTree = "<group>"; };
+		AA2026120200010000000004 /* ReviewVerificationViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewVerificationViews.swift; sourceTree = "<group>"; };
+		AA2026120200010000000005 /* ReviewWebBundleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewWebBundleView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -556,6 +566,11 @@
 				01E66D3DEAD1643A64928BAA /* PhoneTheme.swift */,
 				CCAD93E6D03315BB273CDD3D /* PhoneViewState.swift */,
 				0B2CAB837911FD95005A1C4C /* QRScannerView.swift */,
+				AA2026120200010000000001 /* ReviewContentViews.swift */,
+				AA2026120200010000000002 /* ReviewDetailView.swift */,
+				AA2026120200010000000003 /* ReviewInboxScreen.swift */,
+				AA2026120200010000000004 /* ReviewVerificationViews.swift */,
+				AA2026120200010000000005 /* ReviewWebBundleView.swift */,
 				D7D4B37437E0B4AB93FB1D15 /* SettingsView.swift */,
 				E023D39B33997EFA7B1C98FB /* VPNCard.swift */,
 			);
@@ -1075,6 +1090,11 @@
 				C96C7F2294CDDACDC783BE88 /* PushNotifications.swift in Sources */,
 				7278FC228E5E243788064995 /* QRScannerView.swift in Sources */,
 				CB4EE201663CC38C413CDB00 /* RemoteDebugPhoneApp.swift in Sources */,
+				AA2026120200020000000001 /* ReviewContentViews.swift in Sources */,
+				AA2026120200020000000002 /* ReviewDetailView.swift in Sources */,
+				AA2026120200020000000003 /* ReviewInboxScreen.swift in Sources */,
+				AA2026120200020000000004 /* ReviewVerificationViews.swift in Sources */,
+				AA2026120200020000000005 /* ReviewWebBundleView.swift in Sources */,
 				35768430DDD420FBF12DB527 /* SerialApplier.swift in Sources */,
 				70588052F34979B34132C2A8 /* SettingsTranslator.swift in Sources */,
 				A2DEBEA37440EA856A7B7C3E /* SettingsView.swift in Sources */,

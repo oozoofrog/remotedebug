@@ -1,4 +1,3 @@
-#if os(macOS)
 import Foundation
 
 /// 스트리밍 ZIP 작성기. 항목 데이터를 1 MiB 단위로 읽어 CRC32를 계산하고 raw DEFLATE로 압축한다.
@@ -58,16 +57,27 @@ public final class ZipWriter {
     /// `onChunk`는 원본 청크를 하나 읽을 때마다 그 바이트 수로 불린다(진행 보고·취소 확인용, 던지면 중단).
     /// 압축 이득이 없어 stored로 다시 쓸 때는 다시 읽은 바이트의 CRC가 첫 읽기와 같아야 한다(다르면 `ZipError.io`).
     func addFile(at source: URL, name: String, mode: UInt16, modified: Date, onChunk: ((Int) throws -> Void)?) throws {
-        let nameBytes = try Self.validatedNameBytes(name)
         let reader: FileHandle
         do { reader = try FileHandle(forReadingFrom: source) } catch { throw ZipError.io("\(source.lastPathComponent): \(error)") }
         defer { try? reader.close() }
+        let expectedSize = try Self.fileSize(of: source)
+        try addFileHandle(reader, expectedSize: expectedSize, name: name, mode: mode, modified: modified, onChunk: onChunk)
+    }
+
+    /// 이미 열린 파일 기술자(`O_NOFOLLOW` 등으로 연 일반 파일)를 그대로 읽어 항목으로 추가한다. 기술자는 닫지 않는다.
+    public func addFile(descriptor: Int32, expectedSize: UInt64, name: String, mode: UInt16, modified: Date) throws {
+        let reader = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        try reader.seek(toOffset: 0)
+        try addFileHandle(reader, expectedSize: expectedSize, name: name, mode: mode, modified: modified, onChunk: nil)
+    }
+
+    private func addFileHandle(_ reader: FileHandle, expectedSize: UInt64, name: String, mode: UInt16, modified: Date, onChunk: ((Int) throws -> Void)?) throws {
+        let nameBytes = try Self.validatedNameBytes(name)
 
         let (dosTime, dosDate) = Self.dosDateTime(modified)
         let ext = (UInt32(0o100000 | (mode & 0o7777)) << 16)
         let headerOffset = try offset32()
 
-        let expectedSize = try Self.fileSize(of: source)
         if expectedSize >= 0xFFFF_FFFF { throw ZipError.entryTooLarge(name) }
 
         // 자리 채우기 헤더(deflate 가정).
@@ -266,4 +276,3 @@ extension Data {
         for s in stride(from: 0, to: 32, by: 8) { append(UInt8((v >> UInt32(s)) & 0xFF)) }
     }
 }
-#endif

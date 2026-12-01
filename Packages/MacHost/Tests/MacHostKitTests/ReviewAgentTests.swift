@@ -59,9 +59,12 @@ struct ReviewAgentTests {
         #expect(!names.contains { $0.contains("decide") && $0.contains("review") })
         let request = try #require(AgentMCPServer.tools.first { $0["name"] as? String == "remotedebug_review_request" })
         let properties = try #require((request["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
-        #expect(Set(properties.keys) == ["title", "summary", "review_url", "metadata", "media", "item_id", "source_bot", "project",
-                                         "callback_url", "callback_token", "decision_file"])
-        _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"remotedebug_review_request","arguments":{"title":"SE-0010","media":[{"file_path":"/a.mp4","label":"본편\n16:9"}],"item_id":"SE-0010"}}}"#.utf8))
+        #expect(Set(properties.keys) == ["title", "summary", "review_url", "metadata", "media", "checklist", "option_groups",
+                                         "item_id", "source_bot", "project", "callback_url", "callback_token", "decision_file"])
+        let mediaSchema = try #require((properties["media"] as? [String: Any])?["items"] as? [String: Any])
+        let mediaProps = try #require(mediaSchema["properties"] as? [String: Any])
+        #expect(mediaProps["entry_point"] != nil)
+        _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"remotedebug_review_request","arguments":{"title":"SE-0010","media":[{"file_path":"/a.mp4","label":"본편\n16:9"},{"file_path":"/dist","entry_point":"index.html"}],"checklist":[{"id":"c1","title":"오탈자 확인","required":true}],"option_groups":[{"id":"g1","title":"썸네일","required":true,"options":[{"id":"a","label":"안 A"},{"id":"b","label":"안 B"}]}],"item_id":"SE-0010"}}}"#.utf8))
         _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"remotedebug_reviews","arguments":{"state":"done","source_bot":"스위프티"}}}"#.utf8))
         _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"remotedebug_reviews","arguments":{"id":"SE-0010"}}}"#.utf8))
         _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"remotedebug_review_withdraw","arguments":{"id":"rv_1"}}}"#.utf8))
@@ -71,6 +74,9 @@ struct ReviewAgentTests {
         #expect(!calls[0][2].contains("\n"))
         let spec = try JSONDecoder().decode(ReviewSpec.self, from: Data(calls[0][2].utf8))
         #expect(spec.title == "SE-0010" && spec.itemId == "SE-0010" && spec.media.first?.label == "본편\n16:9")
+        #expect(spec.media.last?.entryPoint == "index.html")
+        #expect(spec.checklist.count == 1 && spec.checklist[0].required)
+        #expect(spec.optionGroups.count == 1 && spec.optionGroups[0].options.count == 2)
         #expect(calls[1] == ["reviews", "done", "스위프티", ""])
         #expect(calls[2] == ["review-show", "SE-0010", "", ""])
     }

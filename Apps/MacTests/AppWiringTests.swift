@@ -158,6 +158,18 @@ struct AppWiringTests {
         #expect(model.reviewDesk.find(stored.id)?.item.state == .withdrawn)
     }
 
+    /// 앱 대리자는 `ReviewDesk.onNotify`를 `PushModel.sendReview`에 연결해 두어 등록 알림이 실제로 전송된다.
+    @Test(.timeLimit(.minutes(1)))
+    func reviewDeskOnNotifyIsWiredToPushModel() throws {
+        let instance = try Instance()
+        defer { instance.cleanUp() }
+        let delegate = instance.makeDelegate()
+        defer { delegate.releaseState() }
+        let model = try #require(delegate.model)
+        #expect(delegate.push != nil)
+        #expect(model.reviewDesk.onNotify != nil, "ReviewDesk.onNotify가 PushModel.sendReview에 연결되지 않았습니다")
+    }
+
     /// 저장 폴더를 바꾼 실행은 기본 폴더의 감시 폴더 북마크를 보지 않는다.
     @Test(.timeLimit(.minutes(1)))
     func otherStateRootDoesNotResumeTheSavedFolder() async throws {

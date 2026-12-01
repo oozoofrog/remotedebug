@@ -29,7 +29,7 @@ Mac 앱의 **에이전트에 설치…**는 Claude Code와 Codex에 MCP 서버 `
 | `remotedebug_crash_logs` | iPhone이 보낸 크래시 기록과 피드백의 목록과 원문. `id`와 `handled`를 주면 문의를 처리했다고 표시하고, 그날부터 90일 뒤에 기록과 첨부를 지운다 |
 | `remotedebug_push_file`, `remotedebug_push_link` | 페어링한 iPhone에 파일(`file_path`)이나 링크(`url`, 선택 `title`)를 보낸다. 선택 `project`(연결한 프로젝트의 이름이나 `.xcodeproj`·`.xcworkspace` 경로)를 주면 그 프로젝트 구역에, 비우면 공통 구역에 넣는다 |
 | `remotedebug_files` | 보낸 목록을 구역과 함께 본다. 선택 `project`로 한 구역만 본다 |
-| `remotedebug_review_request` | 봇의 초안 묶음(동영상 여러 개, 썸네일 여러 개, `.vtt` 자막, `summary`, `metadata`, 선택 `review_url`)을 iPhone **검토** 탭에 올리고 알림을 보낸다. 사용자가 iPhone에서 승인, 수정 요청(메모), 보류로 답하면 `callback_url`(이 Mac의 루프백 주소만)과 `decision_file`로 온다. 답을 정하는 도구는 없다 |
+| `remotedebug_review_request` | 초안 묶음(동영상, 오디오, 이미지·썸네일, `.vtt` 자막, 문서·PDF·Markdown·JSON·코드, 로컬 HTML·정적 웹 번들, 일반 파일, `summary`, `metadata`, `checklist`, `option_groups`, 선택 `review_url`)을 Mac·iPhone **검토** 탭에 올리고 알림을 보낸다. 사용자가 Mac 또는 iPhone에서 체크리스트·후보 선택·주석과 함께 초안을 동기화하며 승인, 수정 요청, 보류로 답하면 `callback_url`(이 Mac의 루프백 주소만)과 `decision_file`로 온다. 답을 정하는 도구는 없다 |
 | `remotedebug_reviews`, `remotedebug_review_withdraw`, `remotedebug_review_redeliver` | 검토 목록과 답(`id`, `state`, `source_bot`), 철회, 마지막 답을 웹훅으로 다시 보내기 |
 
 MCP가 없으면 `~/Library/Application Support/RemoteDebug/agent/rd`로 같은 명령을 쓴다(`rd status`, `rd build <프로젝트> [스킴] [업데이트 내역|내역 파일]`, `rd pair`, `rd requests`, `rd deny <id>`, `rd push <파일> [프로젝트]`, `rd link <주소> [이름] [프로젝트]`, `rd files [프로젝트]`).
@@ -189,6 +189,8 @@ RemoteDebugUpdateSection()       // 설정 화면의 Debug 빌드 업데이트 �
 | --- | --- | --- |
 | Mac 호스트 로직(`RDHostLogic`): 경로, 페어링과 허용 목록, 설치 세션, 공유 파일, 기기 로그, 크래시, 푸시 토큰, 에이전트 보드, 설치 페이지 파일, 같은 네트워크 등록 | 확인함(시험 통과) | `swift test --package-path Packages/SwiftailHost`(`RDHostLogicTests`의 `SessionTests`, `PairingTests`, `ResourceTests`, `DirectTests`, `PushTests`, `AgentTests`, `HardeningTests`, `WebTests` 등) |
 | Mac 호스트 HTTP 전송(`SwiftailHostServer`): 요청 해석, 바이트 범위, 연결 유지, 매니페스트와 경로, 같은 네트워크 리스너, 업데이트 페이지 서버 | 확인함(시험 통과) | `swift test --package-path Packages/SwiftailHost`(`HTTPRequestParserTests`, `ByteRangeTests`, `HTTPTransportTests`, `ManifestAndRoutesTests`, `DirectListenerTests`, `UpdatePageTests`) |
+| 검토 요청 및 콘텐츠 검증([U절](docs/protocol-addenda.md#u-검토-요청review-inbox)): 다종 미디어·문서·웹 번들, 자동 점검·체크리스트·후보군·주석·초안 동기화·수정본 비교, Mac 스튜디오와 격리 `rd-bundle://` `WKWebView`, 웹훅, 에이전트 명령, iPhone 보낼 답 대기열(가짜 전송) | 확인함(시험 통과) | `swift test --package-path Packages/SwiftailHost`(`ReviewTests`, `ReviewTransportTests`), `RD_TEST_TMPDIR=<쓰기 가능한 폴더> swift test --package-path Packages/RemoteDebugKit`, `RD_TEST_TMPDIR=<쓰기 가능한 폴더> swift test --package-path Packages/MacHost`, `RD_TEST_TMPDIR=<쓰기 가능한 폴더> swift test --package-path Packages/PhoneClient` |
+| 실제 iPhone에서 검토 요청: 잠금 화면 승인·보류, 동영상·오디오·PDF·웹 번들 검증 | 확인하지 않음 | [D17](docs/device-test.md#d17-검토-요청과-잠금-화면-승인), [U.12](docs/protocol-addenda.md#u12-확인하지-못한-것) |
 | 같은 네트워크 직접 연결: iPhone 쪽 경로 선택을 가짜 전송으로 | 확인함(시험 통과) | `swift test --package-path Packages/PhoneClient` |
 | 실제 Mac과 iPhone 사이의 같은 네트워크 직접 연결 | 확인하지 않음 | [O.9](docs/protocol-addenda.md#o9-보안-속성과-확인하지-못한-것) |
 | 다른 앱의 VPN(공식 Tailscale 앱) 노드를 페어링한 iPhone에 묶기: 호스트 로직과 iPhone 쪽 재시도를 가짜 전송으로 | 확인함(시험 통과) | `swift test --package-path Packages/SwiftailHost`(`NodeLinkTests`), `swift test --package-path Packages/PhoneClient`(`OtherVPNLinkTests`) |

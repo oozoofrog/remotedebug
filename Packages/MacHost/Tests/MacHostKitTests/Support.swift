@@ -273,6 +273,92 @@ final class FakeHostCore: HostCore {
         if !held { throw APIErrorBody(code: "review_not_found", message: "검토 항목이 없습니다.") }
     }
 
+    func decideReviewLocally(id: String, request: ReviewDecisionRequest, deviceName: String) async throws -> ReviewItem {
+        try state.withLock { s in
+            guard var req = s.reviews[id], req.item.state != .withdrawn else {
+                throw APIErrorBody(code: "review_not_found", message: "검토 항목이 없습니다.")
+            }
+            if req.item.hasDecision(request.decisionId) { return req.item }
+            guard request.revision == req.item.revision else {
+                throw APIErrorBody(code: "review_changed", message: "수정본이 바뀌었습니다.")
+            }
+            guard req.item.state.isOpen else {
+                throw APIErrorBody(code: "review_closed", message: "이미 결정되었습니다.")
+            }
+            if let f = ReviewRules.validateDecision(request, for: req.item) {
+                throw APIErrorBody(code: f.code, message: f.message)
+            }
+            let resolved = ReviewRules.resolvedFeedback(for: request, item: req.item)
+            let stamp = RDTimestamp.string(Date())
+            let record = ReviewDecision(
+                decision: request.decision,
+                note: resolved.note,
+                revision: req.item.revision,
+                decidedAt: stamp,
+                deviceId: "mac",
+                deviceName: deviceName,
+                via: request.via,
+                decisionId: request.decisionId,
+                checklist: request.checklist != nil || !resolved.checklist.isEmpty ? resolved.checklist : nil,
+                annotations: request.annotations != nil || !resolved.annotations.isEmpty ? resolved.annotations : nil,
+                mediaDecisions: request.mediaDecisions != nil || !resolved.mediaDecisions.isEmpty ? resolved.mediaDecisions : nil,
+                selections: request.selections != nil || !resolved.selections.isEmpty ? resolved.selections : nil
+            )
+            if let prev = req.item.decision { req.item.history.insert(prev, at: 0) }
+            req.item.decision = record
+            req.item.state = request.decision.resultingState
+            req.item.updatedAt = stamp
+            if request.decision == .hold {
+                let nextV = (req.item.draft?.version ?? 0) + 1
+                req.item.draft = ReviewDraft(
+                    revision: req.item.revision, version: nextV, updatedAt: stamp, updatedBy: deviceName,
+                    note: resolved.note, checklist: resolved.checklist, annotations: resolved.annotations,
+                    mediaDecisions: resolved.mediaDecisions, selections: resolved.selections
+                )
+            } else {
+                req.item.draft = nil
+            }
+            s.reviews[id] = req
+            return req.item
+        }
+    }
+
+    func saveReviewDraftLocally(id: String, request: ReviewDraftRequest, deviceName: String) async throws -> ReviewItem {
+        try state.withLock { s in
+            guard var req = s.reviews[id], req.item.state != .withdrawn else {
+                throw APIErrorBody(code: "review_not_found", message: "검토 항목이 없습니다.")
+            }
+            guard request.revision == req.item.revision else {
+                throw APIErrorBody(code: "review_changed", message: "수정본이 바뀌었습니다.")
+            }
+            guard req.item.state.isOpen else {
+                throw APIErrorBody(code: "review_closed", message: "이미 결정되었습니다.")
+            }
+            if let problem = ReviewRules.validateDraft(request, for: req.item) {
+                throw APIErrorBody(code: "bad_request", message: problem)
+            }
+            let currentV = (req.item.draft?.revision == req.item.revision) ? (req.item.draft?.version ?? 0) : 0
+            guard request.baseVersion == currentV else {
+                throw APIErrorBody(code: "draft_conflict", message: "초안 버전이 충돌합니다.")
+            }
+            let stamp = RDTimestamp.string(Date())
+            req.item.draft = ReviewDraft(
+                revision: req.item.revision, version: currentV + 1, updatedAt: stamp, updatedBy: deviceName,
+                note: request.note.trimmingCharacters(in: .whitespacesAndNewlines),
+                checklist: request.checklist, annotations: request.annotations,
+                mediaDecisions: request.mediaDecisions, selections: request.selections
+            )
+            s.reviews[id] = req
+            return req.item
+        }
+    }
+
+    func updateReviewDelivery(id: String, delivery: ReviewDelivery) async throws {
+        state.withLock { s in
+            s.reviews[id]?.item.delivery = delivery
+        }
+    }
+
     var coreReviews: [String: ReviewPublishRequest] { state.withLock { $0.reviews } }
 
     func setDevices(_ devices: [DeviceEntry]) async throws {

@@ -7,12 +7,14 @@ import SwiftUI
 struct FilesView: View {
     @Environment(HostModel.self) private var model
     @Environment(ProjectsModel.self) private var projects: ProjectsModel?
+    @Environment(\.showReviews) private var showReviews
     /// 새로 넣는 파일·링크가 들어갈 구역. nil이면 공통이다.
     @State private var area: ResourceProject?
     @State private var choosing = false
     @State private var isTargeted = false
     @State private var fileToRemove: ResourceDescriptor?
     @State private var showsLinkSheet = false
+    @State private var promotionTarget: ResourceDescriptor?
 
     var body: some View {
         Group {
@@ -85,6 +87,21 @@ struct FilesView: View {
                 }
             }
         }
+        .sheet(item: $promotionTarget) { file in
+            let url = file.isLink ? nil : model.sharedFileURL(for: file)
+            let media = url.map {
+                [ReviewComposeSheet.MediaDraft(path: $0.path, displayName: file.name, label: file.name)]
+            } ?? []
+            let reviewLink = (file.isLink && file.link?.lowercased().hasPrefix("https://") == true) ? (file.link ?? "") : ""
+            ReviewComposeSheet(
+                initialTitle: file.name,
+                initialReviewURL: reviewLink,
+                initialProject: file.project,
+                initialMedia: media
+            ) { _ in
+                showReviews()
+            }
+        }
         .confirmationDialog(
             "파일을 지울까요?",
             isPresented: Binding(get: { fileToRemove != nil }, set: { if !$0 { fileToRemove = nil } }),
@@ -108,9 +125,14 @@ struct FilesView: View {
             ForEach(ResourceDescriptor.areas(model.sharedFiles)) { section in
                 Section(section.title) {
                     ForEach(section.resources) { file in
-                        FileRow(file: file, destinations: choices.filter { $0?.id != file.project?.id }) { target in
-                            Task { await model.moveSharedFile(file.id, to: target) }
-                        } remove: { fileToRemove = file }
+                        FileRow(
+                            file: file,
+                            canPromote: Self.canPromoteToReview(file, hasLocalFile: model.sharedFileURL(for: file) != nil),
+                            destinations: choices.filter { $0?.id != file.project?.id },
+                            promote: { promotionTarget = file },
+                            move: { target in Task { await model.moveSharedFile(file.id, to: target) } },
+                            remove: { fileToRemove = file }
+                        )
                     }
                 }
             }
@@ -140,12 +162,21 @@ struct FilesView: View {
             await model.shareFiles(urls, project: area)
         }
     }
+    private static func canPromoteToReview(_ file: ResourceDescriptor, hasLocalFile: Bool) -> Bool {
+        if file.isLink {
+            guard let link = file.link, ReviewRules.isValidReviewURL(link) else { return false }
+            return true
+        }
+        return hasLocalFile
+    }
 }
 
 private struct FileRow: View {
     var file: ResourceDescriptor
+    var canPromote: Bool
     /// 옮길 수 있는 다른 구역. nil은 공통이다.
     var destinations: [ResourceProject?]
+    var promote: () -> Void
     var move: (ResourceProject?) -> Void
     var remove: () -> Void
 
@@ -176,6 +207,15 @@ private struct FileRow: View {
                     .truncationMode(.middle)
             }
             Spacer()
+            if canPromote {
+                Button(action: promote) {
+                    Label("검토 요청으로 보내기…", systemImage: "checkmark.seal")
+                        .labelStyle(.iconOnly)
+                }
+                .buttonStyle(.borderless)
+                .help("검토 요청으로 보내기")
+                .accessibilityLabel("\(file.name) 검토 요청으로 보내기")
+            }
             Button(role: .destructive, action: remove) {
                 Label("지우기", systemImage: "trash")
                     .labelStyle(.iconOnly)
@@ -186,6 +226,10 @@ private struct FileRow: View {
         }
         .padding(.vertical, 4)
         .contextMenu {
+            if canPromote {
+                Button("검토 요청으로 보내기…", systemImage: "checkmark.seal", action: promote)
+                Divider()
+            }
             Button("SHA-256 복사") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(file.sha256, forType: .string)

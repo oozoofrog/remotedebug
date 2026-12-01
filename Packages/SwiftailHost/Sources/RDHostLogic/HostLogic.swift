@@ -250,7 +250,12 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
             for session in sessions.values { failSession(session) }
             for build in builds.values { try? FileManager.default.removeItem(atPath: build.file.path) }
             for resource in resources.values { if let file = resource.file { try? FileManager.default.removeItem(atPath: file.path) } }
-            for review in reviews.values { for file in review.files.values { try? FileManager.default.removeItem(atPath: file.path) } }
+            for review in reviews.values {
+                for file in review.files.values { try? FileManager.default.removeItem(atPath: file.path) }
+                for map in review.revisionFiles.values {
+                    for file in map.values { try? FileManager.default.removeItem(atPath: file.path) }
+                }
+            }
             builds.removeAll()
             resources.removeAll()
             reviews.removeAll()

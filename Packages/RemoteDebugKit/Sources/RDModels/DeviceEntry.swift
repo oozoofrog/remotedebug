@@ -142,4 +142,6 @@ public enum PushCategory: String, Sendable, Hashable, CaseIterable {
     case file = "rd.file"
     /// 검토 요청(addenda U.7). 검토 열기, 승인, 보류 버튼을 단다.
     case review = "rd.review"
+    /// 필수 검증·후보 선택이 있는 검토 요청(addenda U.7). 잠금 화면 승인을 빼고 검토 열기·보류만 단다.
+    case reviewInspect = "rd.review.inspect"
 }

@@ -1,4 +1,3 @@
-#if os(macOS)
 import Compression
 import Foundation
 
@@ -67,4 +66,3 @@ final class RawDeflateStream {
 
     var isFinished: Bool { finished }
 }
-#endif
