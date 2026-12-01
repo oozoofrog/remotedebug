@@ -85,6 +85,13 @@ public final class ReviewDesk {
     @ObservationIgnored private let file: JSONFile<[StoredReview]>
     @ObservationIgnored private var isActive = false
     @ObservationIgnored private var deliveries: [String: Task<Void, Never>] = [:]
+    /// 등록 중이면 `true`. 다음 등록은 `registrationWaiters`에서 차례를 기다린다.
+    @ObservationIgnored private var registering = false
+    @ObservationIgnored private var registrationWaiters: [CheckedContinuation<Void, Never>] = []
+    /// 미디어 사본을 만드는 일. 메인 액터 밖에서 부른다. 테스트가 바꿔 끼운다.
+    @ObservationIgnored var stager: @Sendable ([ReviewSpec.Media], URL) throws(ReviewDeskFailure) -> StagedMedia = { entries, work throws(ReviewDeskFailure) in
+        try ReviewDesk.stage(entries, into: work)
+    }
 
     public init(paths: HostPaths, core: any HostCore, tokens: any ReviewTokenStoring = KeychainReviewTokenStore(),
                 transport: any ReviewWebhookTransport = URLSessionReviewWebhookTransport(),
@@ -132,41 +139,32 @@ public final class ReviewDesk {
     @discardableResult
     public func register(_ spec: ReviewSpec, project: ResourceProject?) async throws(ReviewDeskFailure) -> StoredReview {
         try Self.validate(spec)
+        // 등록은 한 번에 하나씩 한다. 미디어를 복사하는 동안 메인 액터를 놓으므로, 같은 항목의 두 등록이 사본 폴더와 수정본 번호를 엇갈려 쓰지 않게 한다.
+        await acquireRegistration()
+        defer { releaseRegistration() }
         let fm = FileManager.default
         let id = spec.itemId.map { ReviewRules.makeID(sourceBot: spec.sourceBot ?? "", itemId: $0) } ?? Self.randomID()
-        let existing = reviews.first { $0.id == id }
         purge()
-        if existing == nil && reviews.count >= ReviewRules.maxReviews {
+        if !reviews.contains(where: { $0.id == id }) && reviews.count >= ReviewRules.maxReviews {
             throw ReviewDeskFailure("검토 항목이 \(ReviewRules.maxReviews)개라 더 넣을 수 없습니다. 끝난 항목을 철회하세요.")
         }
-        // 미디어를 작업 폴더에 복사하고 해시를 잰다.
+        // 미디어를 작업 폴더에 복사하고 해시를 잰다. 외부 볼륨의 권한 창이나 큰 동영상 복사를 메인 액터 밖에서 기다린다.
+        // 실패하면 작업 폴더째 지운다(부분 사본을 남기지 않는다).
         let work = paths.workDir.appendingPathComponent("review-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: work) }
-        var media: [ReviewMedia] = []
-        var sources: [String: String] = [:]
-        do {
-            try fm.createDirectory(at: work, withIntermediateDirectories: true)
-            for (index, entry) in spec.media.enumerated() {
-                let mediaID = entry.id ?? "m\(index + 1)"
-                let source = URL(fileURLWithPath: entry.path).resolvingSymlinksInPath()
-                let name = ResourceLibrary.safeName(source.lastPathComponent)
-                guard let type = ReviewRules.mediaType(forName: name) else {
-                    throw ReviewDeskFailure("받지 않는 파일 종류입니다(mp4, mov, m4v, png, jpg, heic, gif, webp, vtt): \(entry.path)")
-                }
-                let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-                guard values?.isRegularFile == true else { throw ReviewDeskFailure("파일을 찾을 수 없습니다: \(entry.path)") }
-                let copy = work.appendingPathComponent(Self.mediaFileName(mediaID, name: name))
-                try fm.copyItem(at: source, to: copy)
-                let (size, sha) = try ResourceLibrary.hash(copy)
-                media.append(ReviewMedia(id: mediaID, kind: type.kind, role: entry.role, name: name, contentType: type.contentType,
-                                         size: size, sha256: sha, label: entry.label, forMedia: entry.forMedia))
-                sources[mediaID] = entry.path
-            }
-        } catch let failure as ReviewDeskFailure {
-            throw failure
-        } catch {
-            throw ReviewDeskFailure("미디어를 복사하지 못했습니다: \(HostErrorText.message(for: error))")
+        let entries = spec.media
+        let stager = stager
+        let staged = await Task.detached(priority: .userInitiated) { () -> Result<StagedMedia, ReviewDeskFailure> in
+            do throws(ReviewDeskFailure) { return .success(try stager(entries, work)) } catch { return .failure(error) }
+        }.value
+        let media: [ReviewMedia]
+        let sources: [String: String]
+        switch staged {
+        case .success(let result): (media, sources) = (result.media, result.sources)
+        case .failure(let failure): throw failure
         }
+        // 복사하는 동안 답이나 철회가 들어왔을 수 있으니 지금 목록에서 앞선 수정본을 읽는다.
+        let existing = reviews.first { $0.id == id }
         let stamp = RDTimestamp.string(now())
         var item = ReviewItem(id: id, itemId: spec.itemId, sourceBot: spec.sourceBot, title: spec.title.trimmingCharacters(in: .whitespacesAndNewlines),
                               summary: spec.summary, reviewUrl: spec.reviewUrl, metadata: spec.metadata, project: project,
@@ -365,12 +363,57 @@ public final class ReviewDesk {
         return ReviewPublishRequest(item: stored.item, mediaPaths: paths)
     }
 
+    /// 작업 폴더에 만든 미디어 사본과 원래 경로(미디어 id → 경로).
+    struct StagedMedia: Sendable {
+        var media: [ReviewMedia]
+        var sources: [String: String]
+    }
+
+    /// 미디어를 `work`에 복사하고 크기와 해시를 잰다. 파일 입출력만 하고 상태를 건드리지 않아 메인 액터 밖에서 부른다.
+    nonisolated static func stage(_ entries: [ReviewSpec.Media], into work: URL) throws(ReviewDeskFailure) -> StagedMedia {
+        let fm = FileManager.default
+        var staged = StagedMedia(media: [], sources: [:])
+        do {
+            try fm.createDirectory(at: work, withIntermediateDirectories: true)
+            for (index, entry) in entries.enumerated() {
+                let mediaID = entry.id ?? "m\(index + 1)"
+                let source = URL(fileURLWithPath: entry.path).resolvingSymlinksInPath()
+                let name = ResourceLibrary.safeName(source.lastPathComponent)
+                guard let type = ReviewRules.mediaType(forName: name) else {
+                    throw ReviewDeskFailure("받지 않는 파일 종류입니다(mp4, mov, m4v, png, jpg, heic, gif, webp, vtt): \(entry.path)")
+                }
+                let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                guard values?.isRegularFile == true else { throw ReviewDeskFailure("파일을 찾을 수 없습니다: \(entry.path)") }
+                let copy = work.appendingPathComponent(mediaFileName(mediaID, name: name))
+                try fm.copyItem(at: source, to: copy)
+                let (size, sha) = try ResourceLibrary.hash(copy)
+                staged.media.append(ReviewMedia(id: mediaID, kind: type.kind, role: entry.role, name: name, contentType: type.contentType,
+                                                size: size, sha256: sha, label: entry.label, forMedia: entry.forMedia))
+                staged.sources[mediaID] = entry.path
+            }
+        } catch let failure as ReviewDeskFailure {
+            throw failure
+        } catch {
+            throw ReviewDeskFailure("미디어를 복사하지 못했습니다: \(HostErrorText.message(for: error))")
+        }
+        return staged
+    }
+
+    private func acquireRegistration() async {
+        guard registering else { registering = true; return }
+        await withCheckedContinuation { registrationWaiters.append($0) }
+    }
+
+    private func releaseRegistration() {
+        if registrationWaiters.isEmpty { registering = false } else { registrationWaiters.removeFirst().resume() }
+    }
+
     private func save() {
         do { try file.save(reviews) }
         catch { lastError = String(localized: "검토 목록을 저장하지 못했습니다: \(HostErrorText.message(for: error))") }
     }
 
-    static func mediaFileName(_ id: String, name: String) -> String {
+    nonisolated static func mediaFileName(_ id: String, name: String) -> String {
         let ext = (name as NSString).pathExtension.lowercased()
         return ext.isEmpty ? id : id + "." + ext
     }

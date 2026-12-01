@@ -760,8 +760,13 @@ public final class ProjectsModel {
             let data: Data
             if !key.isEmpty {
                 let source = URL(fileURLWithPath: key)
-                guard let size = (try? source.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= ReviewDesk.maxSpecBytes,
-                      let read = try? Data(contentsOf: source) else {
+                // 외부 볼륨의 파일이면 권한 창을 기다릴 수 있어 메인 액터 밖에서 읽는다.
+                let limit = ReviewDesk.maxSpecBytes
+                let read = await Task.detached { () -> Data? in
+                    guard let size = (try? source.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= limit else { return nil }
+                    return try? Data(contentsOf: source)
+                }.value
+                guard let read else {
                     return AgentResponse(ok: false, error: "검토 JSON 파일을 읽을 수 없습니다(64KB 이하): \(key)")
                 }
                 data = read
