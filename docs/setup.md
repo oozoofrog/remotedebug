@@ -331,7 +331,7 @@ RemoteDebug iPhone 앱은 설치하는 동안 자기 VPN이 꺼지므로 자기 
 
 1. Mac 앱 사이드바의 **보낸 파일**에 파일을 끌어 놓거나 **파일 보내기…**로 고른다. 에이전트는 `remotedebug_push_file` 도구나 `rd push <파일>`을 쓴다. 이름이 같은 파일을 다시 보내면 바뀐다. 폴더는 압축해서 보낸다.
    - 프로젝트별 구역: 연결한 프로젝트가 있으면 도구 막대의 **넣을 구역**에서 프로젝트나 **공통**을 고른 뒤 보낸다. 앱 화면에서 그 앱 줄의 더 보기 메뉴 **파일 보내기…**는 그 프로젝트 구역에 넣는다. 보낸 항목은 오른쪽 클릭 **구역 옮기기**로 옮긴다. 에이전트는 `remotedebug_push_file`·`remotedebug_push_link`의 `project`나 `rd push <파일> <프로젝트>`, `rd link <주소> <이름> <프로젝트>`로 정한다(프로젝트는 연결한 프로젝트의 이름이나 `.xcodeproj`·`.xcworkspace` 경로).
-   - 검토 요청: 봇이 `rd review <검토 JSON 파일>`이나 MCP `remotedebug_review_request`로 초안 묶음(동영상, 썸네일, `.vtt` 자막, 요약, 메타데이터)을 올리면 사이드바 **검토**와 iPhone **검토** 탭에 보인다. 답(승인, 수정 요청, 보류)은 iPhone에서만 정한다. 목록과 답은 `rd reviews`, `rd review-show <id>`, 철회는 `rd review-withdraw <id>`, 웹훅 다시 보내기는 `rd review-redeliver <id>`다. JSON 모양과 웹훅은 [protocol-addenda.md](protocol-addenda.md)의 U절에 있다.
+   - 검토 요청: 봇이나 사용자가 `rd review <검토 JSON 파일>`, MCP `remotedebug_review_request`, Mac 앱 **검토** 화면 또는 **보낸 파일**의 `"검토 요청으로 보내기…"`로 초안 묶음(동영상, 오디오, 이미지·썸네일, `.vtt` 자막, 문서·PDF·Markdown·JSON·코드, 로컬 HTML·정적 웹 번들, 일반 파일, 체크리스트, 후보 선택 그룹, 요약, 메타데이터, 선택 `https://` 주소)을 올리면 Mac·iPhone **검토** 탭에 함께 보인다. 검증자는 체크리스트·후보 선택·주석·부분 판정 초안을 Mac·iPhone 사이에서 동기화하며 승인, 수정 요청, 보류로 답할 수 있다. 목록과 답은 `rd reviews`, `rd review-show <id>`, 철회는 `rd review-withdraw <id>`, 웹훅 다시 보내기는 `rd review-redeliver <id>`다. JSON 모양과 웹훅은 [protocol-addenda.md](protocol-addenda.md)의 U절에 있다.
 2. iPhone 앱의 **파일** 탭을 당겨 새로고침하면 Mac이 보낸 파일이 나온다. 프로젝트 구역에 넣은 항목이 있으면 프로젝트 이름별 칸으로 나뉘고 **공통**이 마지막에 온다. 파일을 눌러 상세 화면에서 **받기**를 누른다. 앱을 닫아도 계속 받고, 진행은 잠금 화면과 Dynamic Island에 보인다.
 3. 상세 화면의 **다른 앱으로 보내기**로 디버그 중인 앱에 넘기거나, **파일 앱에서 보기**로 "나의 iPhone > RemoteDebug"를 연다.
 
