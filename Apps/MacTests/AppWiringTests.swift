@@ -1,5 +1,5 @@
 import AppKit
-import MacHostKit
+@testable import MacHostKit
 import MacHostUI
 import SwiftUI
 import Testing
@@ -133,6 +133,29 @@ struct AppWiringTests {
         let again = try StateDirLock.acquire(root: instance.root)
         again.release()
         #expect(delegate.handleTerminationRequest { replies += 1 } == .terminateNow)
+    }
+
+    /// 앱이 만든 `ProjectsModel`의 검토 명령(`rd review*`, MCP)은 호스트 모델의 `ReviewDesk`에 이어져 있다.
+    /// 연결이 빠지면 기본 통로(`.unavailable`)가 "검토 요청을 받을 수 없습니다."로 답한다.
+    @Test(.timeLimit(.minutes(1)))
+    func agentReviewCommandsReachTheHostReviewDesk() async throws {
+        let instance = try Instance()
+        defer { instance.cleanUp() }
+        let delegate = instance.makeDelegate()
+        defer { delegate.releaseState() }
+        let model = try #require(delegate.model)
+        let projects = try #require(delegate.projects)
+        await model.load()
+        let inline = try String(decoding: JSONSerialization.data(withJSONObject: [
+            "title": "연결 확인", "review_url": "https://example.com/r", "item_id": "WIRING-1", "source_bot": "테스트"]), as: UTF8.self)
+        let registered = await projects.handleAgentRequest("review\n\n\(inline)\n")
+        #expect(registered.ok, "\(registered.error ?? "")")
+        #expect(registered.error != "검토 요청을 받을 수 없습니다.")
+        let stored = try #require(model.reviewDesk.find("WIRING-1"), "호스트의 ReviewDesk에 들어가지 않았다")
+        #expect(await projects.handleAgentRequest("reviews\nall\n\n").reviews?.map(\.stored.id) == [stored.id])
+        #expect(await projects.handleAgentRequest("review-show\nWIRING-1\n\n").ok)
+        #expect(await projects.handleAgentRequest("review-withdraw\n\(stored.id)\n\n").ok)
+        #expect(model.reviewDesk.find(stored.id)?.item.state == .withdrawn)
     }
 
     /// 저장 폴더를 바꾼 실행은 기본 폴더의 감시 폴더 북마크를 보지 않는다.

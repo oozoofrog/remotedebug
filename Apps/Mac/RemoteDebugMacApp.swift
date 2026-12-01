@@ -229,6 +229,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         guard let model else { return .failure(ShareFileFailure(String(localized: "RemoteDebug가 준비되지 않았습니다."))) }
                         return await model.shareLink(url, title: title, project: project)
                     }),
+                // `rd review*`와 MCP 검토 도구가 호스트의 `/v1/reviews`·알림·사이드바 **검토**와 같은 `ReviewDesk`를 쓴다.
+                reviewChannel: .desk(model.reviewDesk),
                 publishedBuilds: { [weak model] in (model?.builds ?? []).map(\.descriptor) },
                 feedbackInfo: { [weak model] project in
                     (model?.status?.fqdn ?? "", (try? await model?.feedbackPublicKey(for: project)) ?? "")
