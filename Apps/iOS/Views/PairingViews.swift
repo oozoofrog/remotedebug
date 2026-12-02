@@ -1,7 +1,80 @@
 import PhoneClientKit
+import RDModels
 import SwiftUI
+import UIKit
 
-/// QR 스캔 버튼. 페어링은 QR과 Mac이 보낸 링크로만 시작한다.
+/// 붙여넣은 페어링 링크를 검증한 결과. 원본 링크와 비밀은 `description`·`dump`에 드러내지 않는다.
+struct PastedPairingProposal: Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    let rawLink: String
+    let host: String
+    let expires: Date
+    let hasAuthKey: Bool
+
+    var description: String {
+        "PastedPairingProposal(host: \(host), expires: \(expires), hasAuthKey: \(hasAuthKey), rawLink: <가림>)"
+    }
+
+    var debugDescription: String { description }
+
+    var customMirror: Mirror {
+        Mirror(self, children: [
+            "host": host,
+            "expires": expires,
+            "hasAuthKey": hasAuthKey,
+            "rawLink": "<가림>",
+        ])
+    }
+
+    /// 페어링 시작 전 사용자에게 보일 대상 Mac 확인 문구.
+    var confirmationMessage: String {
+        if hasAuthKey {
+            return String(localized: "\(host)에 페어링을 요청합니다. 이 링크에는 1회용 Tailscale 인증 키가 포함되어 있어 진행하면 이 기기의 VPN이 연결되거나 바뀔 수 있습니다. 직접 받은 Mac 앱의 링크일 때만 진행하세요.")
+        }
+        return String(localized: "\(host)에 페어링을 요청합니다. 직접 받은 Mac 앱의 링크일 때만 진행하세요.")
+    }
+}
+
+enum PastedPairingValidation: Equatable {
+    case valid(PastedPairingProposal)
+    case invalid(String)
+}
+
+/// 붙여넣은 페어링 링크를 모델에 넘기기 전에 검증하고 대상 Mac 주소를 꺼낸다.
+/// 실패 안내는 `PairingOfferIssue`와 만료 여부만 보여 주며 원본 링크나 비밀은 절대 포함하지 않는다.
+enum PastedPairingLink {
+    static let emptyClipboardMessage = String(localized: "클립보드에 페어링 링크가 없습니다. 받은 링크를 아래에 붙여넣으세요.")
+    static let expiredMessage = String(localized: "만료된 페어링 링크입니다. Mac에서 QR 코드나 링크를 새로 여세요.")
+
+    static func validate(
+        _ text: String,
+        linkBase: PairingLinkBase? = PairingLinkBase.fromInfo(Bundle.main.infoDictionary),
+        now: Date = .now,
+        service: any PairingService = SwiftailPairingService(),
+        policy: HostPolicy = .tailnetOnly
+    ) -> PastedPairingValidation {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .invalid(emptyClipboardMessage)
+        }
+        let proposal: PairingProposal
+        do throws(PairingOfferIssue) {
+            proposal = try PairingInput.read(trimmed, with: service, policy: policy, linkBase: linkBase)
+        } catch {
+            return .invalid(error.userMessage)
+        }
+        guard proposal.expires > now else {
+            return .invalid(expiredMessage)
+        }
+        return .valid(PastedPairingProposal(
+            rawLink: trimmed,
+            host: proposal.host,
+            expires: proposal.expires,
+            hasAuthKey: proposal.authKey != nil
+        ))
+    }
+}
+
+/// QR 스캔과 페어링 링크 붙여넣기. 페어링은 QR과 Mac이 보낸 링크로만 시작한다.
 struct PairingForm: View {
     var handleScanned: (_ text: String) -> String?
     /// 페어링을 시작한 뒤(시트를 닫을 때) 부른다.
@@ -10,6 +83,11 @@ struct PairingForm: View {
     var isPrimary = false
 
     @State private var showsScanner = false
+    @State private var showsLinkEntry = false
+    /// 클립보드에서 읽었지만 페어링 링크가 아니었을 때의 안내. 링크 입력 시트에 보인다.
+    @State private var pasteProblem: String?
+    /// 붙여넣은 링크의 대상 Mac을 사용자에게 확인받기 위한 제안.
+    @State private var pendingPasted: PastedPairingProposal?
 
     var body: some View {
         scanButton
@@ -18,6 +96,30 @@ struct PairingForm: View {
                     showsScanner = false
                     onSubmit()
                 }
+            }
+        pasteButton
+            .sheet(isPresented: $showsLinkEntry) {
+                PairingLinkEntrySheet(handleScanned: handleScanned, initialProblem: pasteProblem) {
+                    showsLinkEntry = false
+                    onSubmit()
+                }
+            }
+            .alert(
+                "링크로 페어링할까요?",
+                isPresented: Binding(
+                    get: { pendingPasted != nil },
+                    set: { if !$0 { pendingPasted = nil } }
+                ),
+                presenting: pendingPasted
+            ) { proposal in
+                Button("페어링 요청") {
+                    confirmPasted(proposal)
+                }
+                Button("취소", role: .cancel) {
+                    pendingPasted = nil
+                }
+            } message: { proposal in
+                Text(proposal.confirmationMessage)
             }
     }
 
@@ -30,6 +132,145 @@ struct PairingForm: View {
         } else {
             Button { showsScanner = true } label: { label }
                 .bold()
+        }
+    }
+
+    @ViewBuilder private var pasteButton: some View {
+        let label = Label("페어링 링크 붙여넣기", systemImage: "doc.on.clipboard").frame(maxWidth: .infinity, alignment: isPrimary ? .center : .leading)
+        if isPrimary {
+            Button(action: pasteLink) { label }
+                .buttonStyle(.bordered)
+        } else {
+            Button(action: pasteLink) { label }
+        }
+    }
+
+    /// 클립보드의 글자를 검증한 뒤 대상 Mac 확인을 거쳐 페어링한다. 비었거나 유효하지 않으면 이유와 함께 입력 시트를 연다.
+    private func pasteLink() {
+        let board = UIPasteboard.general
+        // `hasStrings`·`hasURLs`는 붙여넣기 허용을 묻지 않는다. 읽을 글자가 있을 때만 내용을 읽는다.
+        let text = (board.hasURLs ? board.url?.absoluteString : nil) ?? (board.hasStrings ? board.string : nil)
+        let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        switch PastedPairingLink.validate(trimmed) {
+        case .valid(let proposal):
+            pasteProblem = nil
+            pendingPasted = proposal
+        case .invalid(let message):
+            pasteProblem = message
+            showsLinkEntry = true
+        }
+    }
+
+    private func confirmPasted(_ proposal: PastedPairingProposal) {
+        pendingPasted = nil
+        if let message = handleScanned(proposal.rawLink) {
+            pasteProblem = message
+            showsLinkEntry = true
+        } else {
+            onSubmit()
+        }
+    }
+}
+
+/// 페어링 링크(`remotedebug://pair#…`, `https://…#…`)를 직접 붙여넣는 시트.
+struct PairingLinkEntrySheet: View {
+    var handleScanned: (_ text: String) -> String?
+    var initialProblem: String?
+    /// 링크를 넘겨 페어링을 시작한 뒤 부른다.
+    var finished: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var problem: String?
+    @State private var pendingPasted: PastedPairingProposal?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("remotedebug://pair#…", text: $text, axis: .vertical)
+                        .lineLimit(2...6)
+                        .font(.callout.monospaced())
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .focused($focused)
+                        .onSubmit(submit)
+                    // 시스템 붙여넣기 단추는 붙여넣기 허용을 묻지 않는다.
+                    PasteButton(payloadType: String.self) { strings in
+                        guard let first = strings.first else { return }
+                        text = first
+                        problem = nil
+                    }
+                } header: {
+                    Text("페어링 링크")
+                } footer: {
+                    Text("Mac이나 다른 기기에서 받은 페어링 링크를 붙여넣으세요. 직접 받은 링크일 때만 진행하세요.")
+                }
+
+                if let problem {
+                    Section {
+                        Label(problem, systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+            .navigationTitle("페어링 링크 붙여넣기")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("페어링", action: submit)
+                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .onAppear {
+            problem = initialProblem
+            focused = true
+        }
+        .alert(
+            "링크로 페어링할까요?",
+            isPresented: Binding(
+                get: { pendingPasted != nil },
+                set: { if !$0 { pendingPasted = nil } }
+            ),
+            presenting: pendingPasted
+        ) { proposal in
+            Button("페어링 요청") {
+                confirmPasted(proposal)
+            }
+            Button("취소", role: .cancel) {
+                pendingPasted = nil
+            }
+        } message: { proposal in
+            Text(proposal.confirmationMessage)
+        }
+    }
+
+    private func submit() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        switch PastedPairingLink.validate(trimmed) {
+        case .valid(let proposal):
+            problem = nil
+            focused = false
+            pendingPasted = proposal
+        case .invalid(let message):
+            problem = message
+        }
+    }
+
+    private func confirmPasted(_ proposal: PastedPairingProposal) {
+        pendingPasted = nil
+        if let message = handleScanned(proposal.rawLink) {
+            problem = message
+        } else {
+            finished()
         }
     }
 }

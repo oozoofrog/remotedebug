@@ -159,6 +159,16 @@ public struct HostAPI: Sendable {
         try await call("GET", ["v1", "pair", "request", Self.checkedID(requestID)], expect: PairRequestState.self)
     }
 
+    public func pairRequests() async throws -> PairRequestsResponse {
+        try await call("GET", ["v1", "pair-requests"], expect: PairRequestsResponse.self)
+    }
+
+    public func decidePairRequest(id: String, approve: Bool) async throws -> PairDecisionResponse {
+        let body = PairDecisionBody(decision: approve ? "approve" : "deny")
+        return try await call("POST", ["v1", "pair-requests", Self.checkedID(id), "decide"],
+                              body: body, expect: PairDecisionResponse.self)
+    }
+
     public func createSession(buildID: String) async throws -> SessionResponse {
         try await call("POST", ["v1", "builds", Self.checkedID(buildID), "sessions"], bodyData: nil, timeout: timeouts.createSession, expect: SessionResponse.self)
     }

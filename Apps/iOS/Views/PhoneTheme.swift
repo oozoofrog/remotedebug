@@ -7,6 +7,25 @@ enum PhoneTheme {
     static let tint = Color(red: 0.04, green: 0.55, blue: 0.58)
 }
 
+/// 본문에 넣는 미디어의 높이. 넓은 화면(`horizontalSizeClass == .regular`, iPad)에서는 더 크게 보인다.
+enum MediaHeight {
+    case video, image, document
+
+    /// 넓은 화면에서 쓰는 높이(pt).
+    var regular: CGFloat {
+        switch self {
+        case .video: 380
+        case .image: 460
+        case .document: 540
+        }
+    }
+
+    /// 좁은 화면(iPhone, iPad Slide Over)이면 `compact`를 그대로 쓴다.
+    func value(compact: CGFloat, for sizeClass: UserInterfaceSizeClass?) -> CGFloat {
+        sizeClass == .regular ? regular : compact
+    }
+}
+
 /// 이름 첫 글자를 넣은 앱 타일. 색은 번들 ID에서 정해져 같은 앱은 늘 같은 색이다.
 struct PhoneAppTile: View {
     let name: String

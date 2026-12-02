@@ -151,7 +151,7 @@ xcodebuild -project RemoteDebug.xcodeproj -scheme RemoteDebugPhone -destination 
 - Mac: 업데이트한 앱을 처음 실행하면 Tailscale에 다시 로그인해야 한다. **네트워크** 화면에서 로그인한다. 이전 노드의 상태 폴더(`~/Library/Application Support/RemoteDebug/state`)는 읽지 않고, 새 노드가 처음 실행 상태가 되면 지운다. 같은 네트워크 직접 연결의 신원은 새 위치(`direct`)로 옮긴다.
 - iPhone: RemoteDebug와 RD 업데이트 두 앱 모두 이전 버전의 tailnet 로그인을 이어받지 않는다(두 앱은 같은 노드를 공유한다). VPN을 켜면 로그인이 필요하고, Mac과 같은 계정으로 로그인한 뒤 Mac과 다시 페어링해야 한다.
 - 이전 노드는 tailnet 관리 콘솔의 Machines에 남아 있을 수 있다. 필요하면 지운다. 사용자의 tailnet을 바꾸는 일이므로 관리자가 직접 한다.
-- 페어링 허용은 Mac 앱 화면에서만 한다. 에이전트(MCP 도구, `rd` 명령)는 대기 중인 요청을 보고 거부할 수 있지만 허용할 수 없다.
+- 페어링 허용은 Mac 앱 화면이나 Mac의 **기기** 화면에서 **페어링 대리 승인**을 켠 기존 기기에서만 한다. 에이전트(MCP 도구, `rd` 명령)는 키 없는 앱 페어링 링크를 열거나(`remotedebug_pairing_offer`, `rd pair-app`) 대기 중인 요청을 보고 거부할 수 있지만 허용할 수 없다.
 - 호스트 API(`/v1/*`)에 직접 요청을 보내는 도구는 상태를 바꾸는 요청(`POST`, `PUT`, `DELETE`)에 JSON 본문(`Content-Type: application/json`)을 쓰고, 브라우저에서 보낸 요청이면 같은 출처여야 한다([protocol.md](protocol.md) §3).
 
 ## 첫 실행: Mac
@@ -364,7 +364,7 @@ RemoteDebug 앱이 아직 없는 iPhone의 동선이다. 공식 Tailscale 앱과
 - Mac: 공유 중이고 설정 창(⌘,) **고급** 탭의 "HTTPS 인증서"가 "발급됨"이다. **네트워크** 화면의 "설치 페이지" 줄에 `https://<Mac의 FQDN>/` 꼴의 주소가 보인다. "아직 없음"이면 아직 페어링할 수 없는 상태다.
 - Mac에 Debug 빌드를 가져왔다([첫 실행: Mac](#첫-실행-mac)의 4~5단계).
 - 그 iPhone이 설치할 빌드의 개발 프로필에 들어 있고, 설정 > 개인정보 보호 및 보안 > 개발자 모드가 켜져 있다. 이 설정 경로는 실기기에서 확인하지 않음.
-- 허용은 Mac 앱 화면에서만 한다. Mac에서 떨어져 있으면 Mac 화면을 조작할 방법이 따로 있어야 한다. 원격으로 Mac 화면을 조작해 허용하는 경로는 확인하지 않음.
+- 허용은 Mac 앱 화면이나 Mac에서 **페어링 대리 승인**을 켠 기존 기기에서 한다. 대리 승인 기기가 없으면 Mac에서 떨어져 있을 때 Mac 화면을 조작할 방법이 따로 있어야 한다. 원격으로 Mac 화면을 조작해 허용하는 경로는 확인하지 않음.
 
 ### 순서
 

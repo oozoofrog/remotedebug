@@ -413,6 +413,7 @@ private struct FilePreview: View {
 
 private struct ImagePreview: View {
     var url: URL
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var image: UIImage?
 
     var body: some View {
@@ -421,7 +422,7 @@ private struct ImagePreview: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
-                    .frame(maxHeight: 360)
+                    .frame(maxHeight: MediaHeight.image.value(compact: 360, for: sizeClass))
                     .frame(maxWidth: .infinity)
                 Text("\(Int(image.size.width * image.scale)) × \(Int(image.size.height * image.scale)) 픽셀")
                     .font(.caption.monospacedDigit())
@@ -444,6 +445,7 @@ private struct MediaPreview: View {
     @Binding var isFullScreen: Bool
     let retry: () -> Void
     @State private var info: String?
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -453,6 +455,7 @@ private struct MediaPreview: View {
                     source: .local,
                     isFullScreen: $isFullScreen,
                     fullScreenAccessibilityID: "file.video.fullscreen",
+                    height: MediaHeight.video.value(compact: 240, for: sizeClass),
                     retry: retry
                 )
             } else if let failure = playback.failure {
@@ -489,12 +492,13 @@ private struct MediaPreview: View {
 
 private struct PDFPreview: View {
     var url: URL
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         let document = PDFDocument(url: url)
         VStack(alignment: .leading, spacing: 8) {
             PDFKitView(document: document)
-                .frame(height: 420)
+                .frame(height: MediaHeight.document.value(compact: 420, for: sizeClass))
             if let count = document?.pageCount {
                 Text("\(count)쪽")
                     .font(.caption)
@@ -588,6 +592,7 @@ private struct StreamingMediaPreview: View {
     let retry: () -> Void
 
     private var isVideo: Bool { MediaStreamType.isStreamableVideo(fileName: resource.name) }
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -597,6 +602,7 @@ private struct StreamingMediaPreview: View {
                     source: .streaming,
                     isFullScreen: $isFullScreen,
                     fullScreenAccessibilityID: "file.video.fullscreen",
+                    height: MediaHeight.video.value(compact: 240, for: sizeClass),
                     retry: retry
                 )
             } else {

@@ -90,13 +90,17 @@
 
 | HTTP | code | 의미 |
 | --- | --- | --- |
-| 404 | `not_found` | 알 수 없는 경로 |
+| 404 | `not_found` | 알 수 없는 경로 또는 요청 id(V.3) |
 | 405 | `method_not_allowed` | 경로는 있지만 메서드가 다름 |
 | 404 | `review_not_found` | 검토 항목이나 그 미디어가 없음(U) |
+| 403 | `forbidden` | 페어링 대리 승인 권한이 없는 기기의 결정 요청(V.3) |
+| 409 | `conflict` | 이미 처리 중이거나 처리된 페어링 요청, 제어 서버 불일치, 또는 결정 시점의 권한 철회(V.3) |
 | 409 | `review_changed` | 답의 수정본이 지금 수정본과 다름(U.5) |
 | 409 | `review_closed` | 이미 승인했거나 수정을 요청한 수정본(U.5) |
+| 410 | `expired` | 만료된 페어링 요청에 대한 대리 승인·거부(V.3) |
+| 500 | `internal` | 대리 승인 결정 처리 중 내부 오류(V.3) |
 
-두 응답도 `X-RD-Protocol: 1`과 §8 오류 형식을 쓴다.
+이 응답들도 `X-RD-Protocol: 1`과 §8 오류 형식을 쓴다.
 
 ### B.2 인증 세부
 
@@ -125,10 +129,10 @@
 RemoteDebug 앱이 있는 iPhone의 동선이다. 짝 맺기는 Swiftail `SwiftailPairing`(그 저장소의 페어링 계약 문서 `SwiftailPairing.md`)이 하고, 호스트는 그 결과를 허용 목록으로 옮긴다. REST 경로는 없다.
 
 - 페어링 포트: 호스트 노드가 tailnet TCP **4747**에서 짝 맺기 연결을 받는다(`PairingHost`, 노드가 돌 때만). 고정이라 tailnet 정책(ACL)에 적을 수 있다. iPhone 노드에서 호스트의 443과 4747로 가는 연결이 허용되어야 한다.
-- 제안: 호스트 화면이 "RemoteDebug 앱이 있는 iPhone"을 고르면 제안 하나를 연다(수명 300초, 한 번만 쓰임, 새로 열면 앞의 것은 못 씀). 링크는 `<base>#v=1&h=<fqdn>&p=4747&s=<비밀 43자>&e=<만료 유닉스 초>[&k=<1회용 Tailscale 키>]`이고 화면은 이것을 QR(Swiftail `qrCode(base:)`)과 **페어링 링크 복사**로 보인다. 값은 모두 조각(`#` 뒤)에 있다. 링크·QR은 비밀이라 로그, 에이전트 응답, 활동 기록에 넣지 않는다.
+- 제안: 호스트 화면이 "RemoteDebug 앱이 있는 iPhone"을 고르면 제안 하나를 연다(수명 300초, 한 번만 쓰임, 새로 열면 앞의 것은 못 씀). 링크는 `<base>#v=1&h=<fqdn>&p=4747&s=<비밀 43자>&e=<만료 유닉스 초>[&k=<1회용 Tailscale 키>]`이고 화면은 이것을 QR(Swiftail `qrCode(base:)`)과 **페어링 링크 복사**로 보인다. 값은 모두 조각(`#` 뒤)에 있다. 링크·QR은 비밀이라 로그와 활동 기록에 넣지 않는다. 에이전트가 `remotedebug_pairing_offer`(`rd pair-app`)로 여는 앱 페어링 링크는 Tailscale 키를 싣지 않는 키 없는 제안(`k` 없음)만 돌려주며, 대상 기기가 이미 같은 tailnet에 있어야 한다(V.1).
 - 링크의 `base`: 기본은 사용자 지정 스킴 `remotedebug://pair`다. 이 스킴은 같은 스킴을 선언한 다른 앱이 받을 수 있으므로 1회용 Tailscale 키를 실은 제안은 QR만 보이고 링크 복사가 없다(iPhone 앱 안 카메라로 읽는다). 코어는 그 제안의 링크를 화면에 넘기지 않는다. 빌드 설정 `RD_PAIR_LINK_HOST`(와 `RD_PAIR_LINK_PATH`)로 Info.plist RDPairLinkBase에 연결 도메인 주소 `https://<호스트><경로>`를 넣어 빌드하면 `base`는 그 주소이고(예: `https://example.com/remotedebug/pair#v=1&h=…`), 키를 실은 제안도 링크 복사가 있다. 그 값은 https이고, 호스트가 DNS 이름이고, 루트가 아닌 경로가 있고, 포트·사용자 정보·쿼리·조각·`%`가 없어야 한다. 아니면 없는 것으로 다룬다. 설정과 그 도메인에 올릴 파일은 [setup.md](setup.md#페어링-링크를-웹-주소로연결-도메인).
-- iPhone 앱이 받는 링크: `remotedebug://pair#…`는 언제나 읽는다(값 없이 빌드한 호스트). https 링크는 자기 RDPairLinkBase와 호스트(대소문자 무시)와 경로(끝의 `/` 하나 허용)가 같고 포트·사용자 정보·쿼리가 없을 때만 읽는다. 앱 안 카메라와 OS 배달(`onOpenURL`, `NSUserActivityTypeBrowsingWeb`) 모두 같다. OS가 배달한 링크는 짝을 맺기 전에 호스트 주소를 보이고 묻는다. 다른 https 주소에 실린 제안이면 설정이 어긋난 것으로 보고 안내한다: 앱에 값이 없으면 "그 주소 없이 빌드되었습니다", 있으면 "다른 웹 주소로 빌드한 Mac 앱". `http`와 제안이 없는 https 주소는 페어링 링크가 아니다.
-- 승인 요청: iPhone이 제안의 비밀을 증명하면 호스트는 `pair-request`(§10)를 낸다. `requestId`는 `pr_`로 시작하고, `deviceName`은 iPhone이 밝힌 이름(1~64바이트), `nodeName`·`loginName`은 연결의 노드 신원, 대기 시간은 120초다. Swift 값에만 `confirmationCode`(확인 숫자 6자리)가 있다. 승인 화면은 동선("RemoteDebug 앱의 QR로 요청")과 확인 숫자를 보이고, iPhone 화면의 숫자와 같을 때만 허용하라고 한다. 같은 OAuth 클라이언트의 키로 들어온 노드들은 로그인 이름이 같으므로 확인 숫자로 가린다.
+- iPhone·iPad 앱이 받는 링크: `remotedebug://pair#…`는 언제나 읽는다(값 없이 빌드한 호스트). https 링크는 자기 RDPairLinkBase와 호스트(대소문자 무시)와 경로(끝의 `/` 하나 허용)가 같고 포트·사용자 정보·쿼리가 없을 때만 읽는다. 앱 안 카메라, **페어링 링크 붙여넣기**, OS 배달(`onOpenURL`, `NSUserActivityTypeBrowsingWeb`) 모두 같다. 링크를 붙여넣거나 OS가 배달한 링크는 짝을 맺기 전에 호스트 주소를 보이고 묻는다(1회용 Tailscale 키가 포함된 링크는 VPN 연결·전환 가능성을 함께 경고한다). 다른 https 주소에 실린 제안이면 설정이 어긋난 것으로 보고 안내한다: 앱에 값이 없으면 "그 주소 없이 빌드되었습니다", 있으면 "다른 웹 주소로 빌드한 Mac 앱". `http`와 제안이 없는 https 주소는 페어링 링크가 아니다.
+- 승인 요청: iPhone·iPad가 제안의 비밀을 증명하면 호스트는 `pair-request`(§10)를 낸다. `requestId`는 `pr_`로 시작하고, `deviceName`은 기기가 밝힌 이름(1~64바이트), `nodeName`·`loginName`은 연결의 노드 신원, 대기 시간은 120초다. Swift 값에만 `confirmationCode`(확인 숫자 6자리)가 있다. 승인 화면(Mac 앱 또는 V절의 대리 승인이 허용된 기존 기기)은 동선("RemoteDebug 앱의 QR로 요청")과 확인 숫자를 보이고, 새 기기 화면의 숫자와 같을 때만 허용하라고 한다. 같은 OAuth 클라이언트의 키로 들어온 노드들은 로그인 이름이 같으므로 확인 숫자로 가린다. 에이전트 통로(`remotedebug_pair_requests`)에는 확인 숫자가 실리지 않으며 에이전트는 허용할 수 없다.
 - 허용: `decidePairing(requestID:allow: true)`가 짝 맺기에 허용을 알리고, `PairingHost`가 그 노드를 짝 목록(`<저장 루트>/pairing/paired-peers.json`)에 저장하기를 5초까지 기다린다. 저장은 그 노드의 짝 기록(`pairedAt`)이 허용하기 전과 달라진 것으로 판단한다(같은 노드의 예전 짝 기록은 이번 저장이 아니다). 저장되면 설치 페이지 코드의 허용과 같은 결과를 낸다: 허용 목록 항목(`StableID` 기준, 같은 노드면 기기 id를 이어 씀), `device-added`, `pair-decided`(`approved`). 저장되지 않으면(iPhone이 끊음, 승인 순간 그 주소의 노드 신원이 바뀜, 저장 실패) 허용 목록에 넣지 않고 `pair-decided`(`expired`)와 `pair_incomplete` 오류를 낸다. iPhone은 거절로 끝난다. 5초 뒤에 늦게 저장된 짝은 허용 목록에 없으므로 짝 목록 맞추기가 지운다.
 - 거절·끊김: 거절하면 `pair-decided`(`denied`). iPhone이 끊거나 120초가 지나면 그 요청은 곧 거절로 돌아가고 `pair-decided`(`expired`)다. 같은 요청에 다시 답하면 `bad_request`.
 - 공유를 멈추면 페어링 포트를 닫고 기다리던 요청은 `expired`로 끝낸다. 허용한 뒤 저장을 기다리던 요청도 `expired`로 끝내고(`not_running` 오류) 허용 목록에 넣지 않는다. 멈춤은 이 마무리가 끝난 뒤에 끝나고, 멈춘 실행의 사건은 다음 실행의 구독자에게 가지 않는다.
@@ -433,6 +437,7 @@ Mac 앱이 `UpdatePageServing`(구현 `SwiftailUpdatePage`)으로 `UpdatePageSer
 - 클라이언트에 필요한 권한은 `auth_keys`(쓰기)와 그 태그다. iPhone 노드는 그 태그를 단 노드가 되므로, 정책 파일이 그 태그에서 이 Mac의 443과 4747로 가는 연결을 허용해야 한다.
 - 키를 만들지 못하면 키 없는 QR을 열고, 화면과 설정에 까닭을 보인다(`clientRejected`·`unauthorized`: 클라이언트가 지워졌거나 비밀값이 틀림, `forbidden`: 권한·태그 없음, `http(상태)`, `network` 등). 발급된 키를 링크에 실을 수 없으면(감싼 키 등) 키 없이 연다.
 - 키는 저장하지 않고, 로그·오류·에이전트 응답에 넣지 않는다. tailnet lock의 감싼 키는 만들지도 싣지도 않는다.
+- 에이전트의 키 없는 앱 페어링 제안(`remotedebug_pairing_offer` / `rd pair-app`, V.1)은 OAuth 클라이언트를 코어에 넘기지 않아(`oauthClient: nil`) 키를 만들지 않으며, 생성된 링크의 쿼리·조각에 `k` 매개변수가 없음을 확인한 뒤에만 반환한다.
 
 ## K. 에이전트 요청
 
@@ -900,13 +905,13 @@ Mac 앱이 `https://api.sandbox.push.apple.com/3/device/<token>`으로 HTTP/2 PO
 {"aps": {"alert": {"title": "새 파일", "body": "파일 3개", "title-loc-key": "새 파일", "loc-key": "파일 %@개", "loc-args": ["3"]}, "sound": "default"}, "rd": {"kind": "resource"}}
 ```
 
-- `rd.kind`: `build`, `resource`, `test`, `review`(검토 요청, U.7. `rd.rev`와 `aps.thread-id`가 더 있다). `rd.id`는 선택이다(빌드 id 또는 리소스 id). 여러 항목을 묶었거나 "알림에 이름을 넣지 않기"가 켜져 있으면 `id`를 넣지 않는다.
-- `aps.category`는 `rd.id`가 있을 때만 넣는다: 빌드 `rd.build`, 링크 `rd.link`, 파일 `rd.file`. iPhone 앱은 분류마다 동작 버튼을 단다. `rd.build`는 **설치**(`rd.install`), `rd.link`는 **링크 열기**(`rd.open`), `rd.file`은 **받기**(`rd.download`)이고, 모두 목록으로만 가는 버튼(`rd.show`)이 함께 있다. 버튼은 앱을 앞으로 가져온 뒤 목록을 새로 받아 `rd.id`의 항목에 그 일을 한다. 항목이 그 사이 빠졌으면 목록만 보인다. 분류를 모르는 이전 앱은 버튼 없이 알림만 보인다. 검토 요청은 `rd.review`(**검토 열기**, **승인**, **보류**)이고 U.7에 있다.
-- 빌드: 제목 `새 빌드`, 본문 `<앱 이름> <버전> (<빌드 번호>)`. 빌드에 업데이트 내역(T절)이 있으면 본문에 줄바꿈과 내역의 첫 줄을 잇는다(120자를 넘으면 119자와 `…`). 파일·링크 1개: 제목 `새 파일`·`새 링크`, 본문은 이름. 여러 개: `파일 N개`(모두 링크면 제목 `새 링크`, 본문 `링크 N개`). 시험: 제목 `RemoteDebug`, 본문 `시험 알림입니다`, kind `test`.
-- "알림에 이름을 넣지 않기"가 켜져 있으면 제목 `RemoteDebug`, 본문 `새 빌드가 있습니다` 또는 `새 파일이 있습니다`. 이때 `id`, 이름, 버전, 개수, 업데이트 내역을 넣지 않고 `loc-args`도 보내지 않는다.
+- `rd.kind`: `build`, `resource`, `test`, `review`(검토 요청, U.7. `rd.rev`와 `aps.thread-id`가 더 있다), `pairing`(대리 승인 페어링 요청, V.4. `aps.thread-id`는 `pairing-<requestId>`). `rd.id`는 선택이다(빌드 id, 리소스 id, 검토 id, 페어링 요청 id). 여러 항목을 묶었거나 빌드·파일에서 "알림에 이름을 넣지 않기"가 켜져 있으면 `id`를 넣지 않는다(`review`와 `pairing`은 이름을 숨겨도 `rd.id`와 `category`를 싣는다).
+- `aps.category`는 `rd.id`가 있을 때만 넣는다: 빌드 `rd.build`, 링크 `rd.link`, 파일 `rd.file`, 검토 `rd.review`·`rd.review.inspect`(U.7), 페어링 대리 승인 `rd.pairing`(V.4). iPhone·iPad 앱은 분류마다 동작 버튼을 단다. `rd.build`는 **설치**(`rd.install`), `rd.link`는 **링크 열기**(`rd.open`), `rd.file`은 **받기**(`rd.download`)이고, 모두 목록으로만 가는 버튼(`rd.show`)이 함께 있다. `rd.pairing`은 **페어링 요청 보기**(`rd.show`)만 달아 앱을 앞으로 열어 승인 시트를 띄우며, 잠금 화면 즉시 승인 버튼은 두지 않는다. 버튼은 앱을 앞으로 가져온 뒤 목록을 새로 받아 `rd.id`의 항목에 그 일을 한다. 항목이 그 사이 빠졌으면 목록만 보인다. 분류를 모르는 이전 앱은 버튼 없이 알림만 보인다. 검토 요청은 `rd.review`(**검토 열기**, **승인**, **보류**)이고 U.7에 있다.
+- 빌드: 제목 `새 빌드`, 본문 `<앱 이름> <버전> (<빌드 번호>)`. 빌드에 업데이트 내역(T절)이 있으면 본문에 줄바꿈과 내역의 첫 줄을 잇는다(120자를 넘으면 119자와 `…`). 파일·링크 1개: 제목 `새 파일`·`새 링크`, 본문은 이름. 여러 개: `파일 N개`(모두 링크면 제목 `새 링크`, 본문 `링크 N개`). 시험: 제목 `RemoteDebug`, 본문 `시험 알림입니다`, kind `test`. 페어링 대리 승인: 제목 `페어링 요청`, 본문 `<기기 이름> 기기가 페어링을 요청했습니다`(6자리 확인 숫자는 절대 싣지 않는다, V.4).
+- "알림에 이름을 넣지 않기"가 켜져 있으면 제목 `RemoteDebug`, 본문 `새 빌드가 있습니다`, `새 파일이 있습니다`, `새 검토 요청이 있습니다`, 또는 `새 페어링 요청이 있습니다`. 빌드·파일에서는 `id`, 이름, 버전, 개수, 업데이트 내역을 넣지 않고 `loc-args`도 보내지 않는다. `pairing`에서는 요청자 이름과 `loc-args`를 빼고 `rd.id`·`category`만 유지한다.
 - 알림은 iPhone의 언어로 보인다. `aps.alert`에 `title`·`body`와 함께 iPhone 앱의 문자열 카탈로그(`Localizable`) 키를 넣는다. iOS는 키를 iPhone 앱 번들에서 찾아 그 언어의 문장을 보인다. 키가 있는데 번역을 찾지 못하면 키 자체(한국어 원문)를 문장으로 써서 `loc-args`를 채워 보인다(예: `파일 3개`). `title`·`body`는 Mac의 언어로 만든 문장이고, 키가 없는 알림(이름이 본문인 경우 등)에서만 그대로 보인다.
-  - `title-loc-key`: `새 빌드`, `새 파일`, `새 링크`. 제목이 `RemoteDebug`면 넣지 않는다.
-  - `loc-key`: `새 빌드가 있습니다`, `새 파일이 있습니다`, `시험 알림입니다`, `파일 %@개`, `링크 %@개`. 본문이 이름이거나 `<앱 이름> <버전> (<빌드 번호>)`면 넣지 않는다.
+  - `title-loc-key`: `새 빌드`, `새 파일`, `새 링크`, `검토 요청`, `검토 요청 (수정본)`, `페어링 요청`. 제목이 `RemoteDebug`면 넣지 않는다.
+  - `loc-key`: `새 빌드가 있습니다`, `새 파일이 있습니다`, `새 검토 요청이 있습니다`, `새 페어링 요청이 있습니다`, `시험 알림입니다`, `파일 %@개`, `링크 %@개`, `%@ 기기가 페어링을 요청했습니다`. 본문이 이름이거나 `<앱 이름> <버전> (<빌드 번호>)`면 넣지 않는다.
   - `loc-args`: `loc-key`의 `%@` 자리에 들어갈 값. 문자열만 넣는다(개수도 `"3"`처럼 문자열, 자릿수 구분 없이). 비어 있으면 넣지 않는다.
   - 이 키를 모르는 이전 iPhone 앱이나 키의 번역이 아직 없을 때는 한국어 키 문장이 보인다(실제 iPhone에서는 확인하지 않았다).
 
@@ -1310,3 +1315,125 @@ P절의 알림에 종류 `review`를 더한다. 묶지 않고 등록·새 수정
 - 실제 iPhone에서: 잠금 화면 승인·보류·검증 안내(`authenticationRequired`, 20초 한도), 앱이 꺼진 상태에서 버튼으로 깨어나는 경우, 큰 동영상·오디오 받기와 자막 겹쳐 보기, PDF·웹 번들 터치 주석/미리보기.
 - Orca 웹훅이 받는 본문 모양(이 저장소에는 정의가 없다. U.9의 JSON을 그대로 보낸다).
 - 시험: `ReviewTests`·`ReviewTransportTests`(SwiftailHost), `ReviewModelTests`·`ReviewBundleTests`·`ReviewVerificationTests`·`ReviewDiffTests`·`ReviewWebIsolationTests`·`ReviewWebBundleArchiveTests`(RemoteDebugKit), `ReviewDeskTests`·`ReviewVerificationDeskTests`·`ReviewAutoVerifierTests`·`ReviewPushTests`·`ReviewAgentTests`·`ReviewMacWebIsolationTests`·`ReviewsViewTests`(MacHost), `ReviewInboxTests`·`ReviewVerificationClientTests`·`ReviewPushOpenTests`(PhoneClient).
+
+## V. 키 없는 에이전트 페어링, 대리 승인, 네이티브 iPad 지원
+
+### V.1 키 없는 에이전트 앱 페어링 제안 (`remotedebug_pairing_offer`, `rd pair-app`)
+
+RemoteDebug 앱이 이미 설치돼 있고 Mac과 같은 tailnet에 연결된 iPhone·iPad용 페어링 제안이다. 기존 `remotedebug_pairing_code`(`rd pair`)가 앱이 없는 기기의 Safari 설치 페이지용 8자 코드를 여는 것과 달리, 앱 QR 동선(B.5)의 페어링 링크를 키 없이 열어 에이전트 응답으로 돌려준다.
+
+- 키 없음 보장: Mac 앱은 코어에 OAuth 클라이언트를 넘기지 않는다(`oauthClient: nil`). 따라서 Tailscale OAuth 1회용 인증 키(`k=`)를 만들지도 링크에 싣지도 않는다. 응답을 만들기 전에 `authKey`가 비어 있고 링크의 쿼리·조각(`#…`) 어디에도 `k` 매개변수가 없음을 다시 검증하며, 어긋나면 제안을 즉시 닫고 실패를 돌려준다.
+- 수명과 조건: 유효 시간은 300초(5분), 1회용이다. 대상 기기는 이미 Mac과 같은 tailnet에 연결돼 있어야 한다.
+- 응답 모양:
+
+```json
+{
+  "ok": true,
+  "offer": {
+    "link": "remotedebug://pair#v=1&h=rd-mac-ab12cd34.example-tailnet.ts.net&p=4747&s=…&e=1796200000",
+    "expiresAt": "2026-12-02T10:05:00Z",
+    "keyless": true,
+    "requiresApproval": true,
+    "usage": "…"
+  }
+}
+```
+
+- 비밀 보호와 승인 경계: `link`는 사용자가 대상 기기에서 열거나 **페어링 링크 붙여넣기**로 넣을 수 있도록 에이전트 응답에만 실리며, 로그와 디버그 출력에는 `<가림>`으로 숨긴다. 대상 기기가 링크로 요청을 보내면 6자리 확인 숫자가 생성되고, 사람이 Mac 앱 화면이나 대리 승인이 허용된 기존 기기(V.2)에서 숫자를 대조해 직접 허용해야 페어링이 끝난다. 에이전트에는 여전히 허용 도구가 없고(`remotedebug_pair_decide`는 거부만 가능), `remotedebug_pair_requests`도 확인 숫자를 돌려주지 않는다.
+
+### V.2 페어링 대리 승인 권한 (`DeviceEntry.canApprovePairing`)
+
+이미 페어링된 신뢰 기기(iPhone·iPad)가 Mac 대신 다른 기기의 페어링 요청을 확인하고 허용·거부할 수 있도록 기기 단위로 명시적 위임을 둔다.
+
+- `DeviceEntry`에 선택 불리언 필드 `canApprovePairing`을 더한다. 기본값은 `false`(fail-closed)이며 `true`일 때만 JSON에 키를 기록한다. 키가 없거나 형식이 맞지 않으면 `false`로 읽는다.
+- Mac 앱 **기기** 화면의 각 기기 줄에 있는 **페어링 대리 승인** 스위치로만 켜고 끈다. 변경 시 먼저 `devices.json`에 저장하고 성공했을 때만 메모리 목록·활동 기록(**대리 승인 권한**)에 반영하며, 공유 중이면 코어(`HostCore.setCanApprovePairing` 또는 `setDevices`)에 즉시 반영한다.
+- 같은 tailnet 노드(`nodeStableId`)를 다시 페어링하면(설치 페이지 코드, 앱 QR·링크 모두) 기존 기기 항목의 `canApprovePairing` 값을 이어받는다. 기기를 허용 목록에서 제거하면 권한도 함께 사라진다.
+- 즉시 철회: 스위치를 끄거나 기기를 제거하면 그 즉시 권한이 막힌다. 호스트와 모델은 대기 목록 생성 시점(`GET /v1/pair-requests`), 결정 실행 시점(`POST /v1/pair-requests/{id}/decide`), 그리고 APNs 알림 발신 직전마다 현재 활성 허용 목록의 `canApprovePairing`을 다시 확인한다.
+
+### V.3 대리 승인 API (`GET /v1/pair-requests`, `POST /v1/pair-requests/{id}/decide`)
+
+tailnet 리스너와 직접 연결 리스너(O절) 양쪽에서 받으며, 허용 목록에 있는 인증된 기기만 부를 수 있다(허용 목록 밖이면 `403 not_paired`와 `denied` 이벤트).
+
+- 공통 보안 헤더와 출처 검사:
+  - 두 경로의 모든 응답(조기 인증·출처 오류, 잘못된 JSON 포함)에 `Cache-Control: no-store`와 `X-RD-Protocol: 1`을 붙인다.
+  - 브라우저 교차 출처 요청을 막는 `Origin` 검사(`403 origin_not_allowed`)는 상태를 바꾸는 `POST /v1/pair-requests/{id}/decide`뿐 아니라 민감한 6자리 확인 숫자를 반환하는 `GET`·`HEAD /v1/pair-requests`에도 적용한다.
+  - `POST /v1/pair-requests/{id}/decide` 본문은 4 KiB 이하 JSON(`Content-Type: application/json`)이어야 한다.
+- `GET /v1/pair-requests` (`HEAD` 지원):
+  - 호출한 기기에 `canApprovePairing`이 꺼져 있거나 실시간 활성 목록 확인을 통과하지 못하면 `200 {"requests":[],"canApprove":false}`를 돌려주며 대기 요청과 확인 숫자를 노출하지 않는다.
+  - 권한이 켜져 있으면 만료되지 않았고 처리 중이 아닌 요청 목록을 돌려준다:
+
+```json
+{
+  "requests": [
+    {
+      "requestId": "pr_4be0c7a1",
+      "deviceName": "작업용 iPad",
+      "nodeName": "rd-phone-1a2b3c4d",
+      "loginName": "user@example.com",
+      "expiresAt": "2026-12-02T10:02:00Z",
+      "confirmationCode": "482913",
+      "kind": "app"
+    }
+  ],
+  "canApprove": true
+}
+```
+
+  - `kind`는 `"app"`(앱 QR·링크 요청, 6자리 `confirmationCode` 포함) 또는 `"browser"`(설치 페이지 요청, `confirmationCode` 생략)다.
+- `POST /v1/pair-requests/{id}/decide`:
+  - `{id}`는 1~128바이트의 `A-Z a-z 0-9 _ -`만 받는다.
+  - 요청 본문: `{"decision":"approve"}` 또는 `{"decision":"deny"}`.
+  - 성공 시 Mac 화면과 같은 단일 결정 경로(중복 결정 방지, 만료·제어 서버 일치 확인, 활동 기록 **대리 승인**)를 거쳐 `200`을 돌려준다:
+
+```json
+{
+  "ok": true,
+  "requestId": "pr_4be0c7a1",
+  "decision": "approve",
+  "approvedByDeviceId": "d_9c2e41b7"
+}
+```
+
+  - 오류 코드:
+    - `400 bad_request`: `{id}` 형식이 틀렸거나 본문이 올바른 JSON이 아니거나 `decision`이 `"approve"`·`"deny"`가 아님.
+    - `403 not_paired`: 허용 목록에 없는 기기.
+    - `403 origin_not_allowed`: 허용되지 않은 교차 출처 `Origin` 헤더.
+    - `403 forbidden`: 호출한 기기에 `canApprovePairing` 권한이 없음.
+    - `404 not_found`: 해당 `requestId`를 찾을 수 없음.
+    - `409 conflict`: 이미 처리 중이거나 처리된 요청, 제어 서버 불일치, 또는 결정 시점에 권한이 철회됨.
+    - `410 expired`: 요청이 만료됨.
+    - `415 unsupported_media_type`: 비어 있지 않은 POST 본문에 `application/json`이 아님.
+    - `500 internal`: 결정 적용 중 내부 오류.
+
+### V.4 대리 승인 알림 (`PushCategory.pairing`, `rd.pairing`)
+
+새 `pair-request`가 들어오면 묶지 않고 바로 알림을 보낸다. 발신 대상은 현재 허용 목록에서 `canApprovePairing == true`이고 알림 토큰이 등록된 기기로 한정하며, 대기열 등록 시점과 각 기기 발신 직전에 최신 권한을 다시 확인한다.
+
+```json
+{
+  "aps": {
+    "alert": {
+      "title": "페어링 요청",
+      "body": "작업용 iPad 기기가 페어링을 요청했습니다",
+      "title-loc-key": "페어링 요청",
+      "loc-key": "%@ 기기가 페어링을 요청했습니다",
+      "loc-args": ["작업용 iPad"]
+    },
+    "category": "rd.pairing",
+    "sound": "default",
+    "thread-id": "pairing-pr_4be0c7a1"
+  },
+  "rd": {"kind": "pairing", "id": "pr_4be0c7a1"}
+}
+```
+
+- 6자리 확인 숫자는 APNs 페이로드에 절대 싣지 않는다(Apple 서버를 거치지 않는다). 알림을 누르거나 **페어링 요청 보기** 버튼을 누르면 앱이 열려 인증된 TLS 연결로 `GET /v1/pair-requests`를 호출해 확인 숫자를 받아 표시한다.
+- "알림에 이름을 넣지 않기"(`hideNames`)를 따른다: 켜져 있으면 제목 `RemoteDebug`, 본문 `새 페어링 요청이 있습니다`(`loc-key`, `loc-args` 없음)로 보내고 요청자 기기 이름을 싣지 않는다(`rd.id`와 `category: "rd.pairing"`은 유지한다).
+
+### V.5 네이티브 iPad 지원
+
+- 대상 구성: `RemoteDebugPhone`, `RemoteDebugVPN`, `RemoteDebugWidgets` 대상 모두 `TARGETED_DEVICE_FAMILY = "1,2"`(iPhone·iPad 유니버설)로 빌드한다.
+- 화면 방향:
+  - `Apps/iOS/Info.plist`와 `Apps/iOSVPN/Info.plist`에 `UISupportedInterfaceOrientations~ipad`로 네 방향(`Portrait`, `PortraitUpsideDown`, `LandscapeLeft`, `LandscapeRight`)을 선언한다.
+  - 실행 중 방향 제어(`VideoOrientationLock`): iPad(`userInterfaceIdiom == .pad`)에서는 앱 전체에서 네 방향 회전을 항상 허용하고 전체 화면 동영상의 수동 회전 단추를 숨긴다. iPhone에서는 평소 화면을 세로로 잠그고, 전체 화면 동영상을 열었을 때만 `.allButUpsideDown`과 수동 회전 단추를 연다.
+- 넓은 화면 배치: 가로 크기 분류가 `.regular`인 환경(iPad)에서는 **파일** 탭과 **검토** 탭이 `NavigationSplitView` 2단 목록·상세 배치로 전환되며, 이미지·동영상·문서 미리보기 높이도 넓은 화면에 맞춰 확장한다.

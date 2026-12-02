@@ -477,6 +477,46 @@ struct VideoOrientationLockTests {
         #expect(lock.activeTokens == [token])
         #expect(lock.supportedMask == .allButUpsideDown)
     }
+
+    @Test("iPad: 전체 화면 전·중·후 모두 네 방향을 허용하고 닫을 때 세로를 요청하지 않는다")
+    func padKeepsAllOrientations() {
+        let recorder = OrientationRecorder()
+        let lock = VideoOrientationLock(hooks: recorder.hooks, isPad: true)
+        #expect(lock.isPad)
+        #expect(lock.supportedMask == .all)
+        let token = lock.beginFullscreen()
+        #expect(lock.activeTokens == [token])
+        #expect(lock.supportedMask == .all)
+        recorder.isLandscape = true
+        lock.endFullscreen(token)
+        #expect(lock.activeTokens.isEmpty)
+        #expect(lock.supportedMask == .all)
+        #expect(recorder.requests.isEmpty)
+        #expect(recorder.refreshes == 0)
+    }
+
+    @Test("iPad: 화면 회전 단추를 눌러도 방향을 요청하거나 좁히지 않는다")
+    func padToggleDoesNothing() {
+        let recorder = OrientationRecorder()
+        let lock = VideoOrientationLock(hooks: recorder.hooks, isPad: true)
+        let first = lock.beginFullscreen()
+        let second = lock.beginFullscreen()
+        lock.toggleOrientation()
+        recorder.isLandscape = true
+        lock.toggleOrientation()
+        lock.endFullscreen(first)
+        lock.endFullscreen(second)
+        #expect(lock.supportedMask == .all)
+        #expect(recorder.requests.isEmpty)
+        #expect(recorder.refreshes == 0)
+    }
+
+    @Test("iPhone 기본값: isPad를 넘기지 않으면 세로 잠금 동작을 그대로 쓴다")
+    func defaultIsPhoneBehavior() {
+        let lock = VideoOrientationLock(hooks: OrientationRecorder().hooks)
+        #expect(!lock.isPad)
+        #expect(lock.supportedMask == .portrait)
+    }
 }
 
 // MARK: - 동영상 조작부 표시

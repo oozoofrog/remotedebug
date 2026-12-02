@@ -86,6 +86,8 @@ struct ActivityView: View {
         case .deviceAdded: String(localized: "기기 추가")
         case .deviceReplaced: String(localized: "기기 정리")
         case .nodeLinked: String(localized: "노드 묶음")
+        case .pairingDelegated: String(localized: "대리 승인")
+        case .pairingPermission: String(localized: "대리 승인 권한")
         }
     }
 
@@ -102,6 +104,8 @@ struct ActivityView: View {
         case .deviceAdded: "iphone"
         case .deviceReplaced: "iphone.slash"
         case .nodeLinked: "link"
+        case .pairingDelegated: "person.badge.key"
+        case .pairingPermission: "key"
         }
     }
 
@@ -114,7 +118,7 @@ struct ActivityView: View {
             case .failed, .expired: .red
             default: .secondary
             }
-        case .pairDecided, .deviceAdded, .deviceReplaced, .nodeLinked: .secondary
+        case .pairDecided, .deviceAdded, .deviceReplaced, .nodeLinked, .pairingDelegated, .pairingPermission: .secondary
         }
     }
 }

@@ -174,18 +174,55 @@ struct QRCameraView: UIViewRepresentable {
         var onCode: (String) -> Void
         private let capture = QRCaptureSession()
         private var lastCode: String?
+        /// 화면 방향(가로 iPad 포함)에 맞춰 미리보기를 바로 세운다.
+        private var rotation: AVCaptureDevice.RotationCoordinator?
+        private var rotationObservation: NSKeyValueObservation?
+        private weak var previewLayer: AVCaptureVideoPreviewLayer?
+        /// `stop()` 이후 늦게 도착한 캡처 큐 콜백을 무시하기 위한 세대 번호.
+        private var generation = 0
 
         init(onCode: @escaping (String) -> Void) {
             self.onCode = onCode
         }
 
         func attach(to view: PreviewView) {
+            generation &+= 1
+            let expectedGeneration = generation
             view.previewLayer.session = capture.session
-            capture.start(delegate: self)
+            capture.start(delegate: self) { [weak self, weak view] device in
+                guard let self, let view, self.generation == expectedGeneration else { return }
+                self.followRotation(of: device, in: view.previewLayer)
+            }
         }
 
         func stop() {
+            generation &+= 1
+            rotationObservation?.invalidate()
+            rotationObservation = nil
+            rotation = nil
+            previewLayer = nil
             capture.stop()
+        }
+
+        /// 카메라와 미리보기 층의 창 방향으로 회전 각도를 받아 미리보기 연결에 넣는다. 방향이 바뀔 때마다 다시 넣는다.
+        private func followRotation(of device: AVCaptureDevice, in layer: AVCaptureVideoPreviewLayer) {
+            let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
+            let expectedGeneration = generation
+            rotation = coordinator
+            previewLayer = layer
+            applyRotation(coordinator.videoRotationAngleForHorizonLevelPreview)
+            rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] coordinator, _ in
+                let angle = coordinator.videoRotationAngleForHorizonLevelPreview
+                Task { @MainActor in
+                    guard let self, self.generation == expectedGeneration else { return }
+                    self.applyRotation(angle)
+                }
+            }
+        }
+
+        private func applyRotation(_ angle: CGFloat) {
+            guard let connection = previewLayer?.connection, connection.isVideoRotationAngleSupported(angle) else { return }
+            connection.videoRotationAngle = angle
         }
 
         nonisolated func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
@@ -206,14 +243,18 @@ final class QRCaptureSession: @unchecked Sendable {
     let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "com.oozoofrog.app.RemoteDebugPhone.qr")
     private var configured = false
+    private var device: AVCaptureDevice?
 
-    /// 메타데이터 콜백은 메인 큐로 온다.
-    func start(delegate: any AVCaptureMetadataOutputObjectsDelegate & Sendable) {
+    /// 메타데이터 콜백은 메인 큐로 온다. 구성을 마치면 `ready`가 메인 액터에서 쓰는 카메라를 받는다.
+    func start(delegate: any AVCaptureMetadataOutputObjectsDelegate & Sendable,
+               ready: @escaping @MainActor @Sendable (AVCaptureDevice) -> Void) {
         queue.async { [self] in
             if !configured {
                 configured = configure(delegate: delegate)
             }
             if configured, !session.isRunning { session.startRunning() }
+            guard configured, let device else { return }
+            Task { @MainActor in ready(device) }
         }
     }
 
@@ -231,6 +272,7 @@ final class QRCaptureSession: @unchecked Sendable {
         defer { session.commitConfiguration() }
         guard session.canAddInput(input) else { return false }
         session.addInput(input)
+        self.device = device
         let output = AVCaptureMetadataOutput()
         guard session.canAddOutput(output) else { return false }
         session.addOutput(output)

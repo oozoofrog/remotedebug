@@ -235,6 +235,11 @@ public final class ClientModel {
     /// 마지막 실패 안내(한국어).
     public private(set) var lastError: String?
     public private(set) var isRefreshing = false
+    public private(set) var pendingPairRequests: [PendingPairingRequest] = []
+    public private(set) var canApprovePairing: Bool = false
+    public private(set) var decidingPairRequestID: String?
+    public private(set) var isLoadingPairRequests: Bool = false
+    public private(set) var pairRequestsError: String?
     /// Mac이 보낸 파일 목록(docs/protocol-addenda.md H). Mac 앱이 이 기능을 모르면 빈 목록.
     public private(set) var resources: [ResourceDescriptor] = []
     /// Mac의 에이전트 요청 상태(docs/protocol-addenda.md K). 아직 받지 못했으면 `nil`.
@@ -360,6 +365,8 @@ public final class ClientModel {
     @ObservationIgnored private var backgroundCount = 0
     /// 호스트가 바뀔 때(복원·다른 호스트 승인·잊기)마다 늘어난다. 기다리는 동안 값이 바뀐 작업은 결과를 쓰지 않는다.
     @ObservationIgnored private var hostGeneration = 0
+    @ObservationIgnored private var pairRequestRefreshGeneration = 0
+    @ObservationIgnored private var pairRequestRefreshesInFlight = 0
     @ObservationIgnored private var autoStartTask: Task<Bool, Never>?
     @ObservationIgnored private var idle = AutoVPNIdle()
     /// 재생 중인 스트림의 임대. 하나라도 있으면 자동으로 켠 VPN을 끄지 않는다.
@@ -738,6 +745,101 @@ public final class ClientModel {
     /// 짝을 맺은 직후 `GET /v1/info`를 묻는 횟수.
     private static let pairingInfoAttempts = 3
 
+    // MARK: 페어링 대리 승인
+
+    public func refreshPairRequests() async {
+        guard let current = host else { return }
+        let generation = hostGeneration
+        pairRequestRefreshGeneration &+= 1
+        let refreshGeneration = pairRequestRefreshGeneration
+        pairRequestRefreshesInFlight += 1
+        isLoadingPairRequests = true
+        defer {
+            if generation == hostGeneration {
+                pairRequestRefreshesInFlight = max(0, pairRequestRefreshesInFlight - 1)
+                isLoadingPairRequests = pairRequestRefreshesInFlight > 0
+            }
+        }
+        do {
+            let response = try await viaHost(current, tunnel: { [self] in tunnelController.currentState() == .connected }) {
+                try await $0.pairRequests()
+            }
+            guard generation == hostGeneration, refreshGeneration == pairRequestRefreshGeneration else { return }
+            let now = Date()
+            pendingPairRequests = response.requests.filter { $0.expiresAt > now }
+            canApprovePairing = response.canApprove
+            pairRequestsError = nil
+        } catch let error as HostAPIError where error.status == 404 || error.status == 403 {
+            // 404: 대리 승인을 모르는 이전 Mac 앱. 403: 페어링 해제·권한 철회(민감 정보 즉시 비움).
+            guard generation == hostGeneration, refreshGeneration == pairRequestRefreshGeneration else { return }
+            pendingPairRequests = []
+            canApprovePairing = false
+            pairRequestsError = nil
+        } catch is VPNNotConnected {
+            guard generation == hostGeneration, refreshGeneration == pairRequestRefreshGeneration else { return }
+            pairRequestsError = Self.tunnelOffMessage
+        } catch {
+            guard !(error is CancellationError), generation == hostGeneration,
+                  refreshGeneration == pairRequestRefreshGeneration else { return }
+            let message = Self.message(for: error)
+            pairRequestsError = message
+            log(.warning, "pairing", "대리 승인 요청 목록 받기 실패: \(message)")
+        }
+    }
+
+    public func decidePairRequest(_ request: PendingPairingRequest, approve: Bool) async -> String? {
+        guard decidingPairRequestID == nil else { return nil }
+        guard let current = host else { return String(localized: "페어링한 Mac이 없습니다.") }
+        let generation = hostGeneration
+        decidingPairRequestID = request.requestId
+        defer {
+            if generation == hostGeneration { decidingPairRequestID = nil }
+        }
+
+        let message: String?
+        do {
+            _ = try await viaHost(current, tunnel: { [self] in
+                guard generation == hostGeneration else { return false }
+                return await connectedForTransfer()
+            }) { api in
+                guard generation == hostGeneration else { throw CancellationError() }
+                return try await api.decidePairRequest(id: request.requestId, approve: approve)
+            }
+            message = nil
+        } catch {
+            guard generation == hostGeneration else { return nil }
+            let apiError = error as? HostAPIError
+            switch apiError?.status {
+            case 404, 410:
+                message = String(localized: "이미 처리되었거나 만료된 요청입니다.")
+            case 409:
+                await refreshPairRequests()
+                guard generation == hostGeneration else { return nil }
+                let serverMessage = apiError?.code == HostAPIError.invalidResponseCode
+                    ? ""
+                    : (apiError?.message.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+                return serverMessage.isEmpty
+                    ? String(localized: "이미 다른 기기에서 처리되었거나 처리 중인 요청입니다.")
+                    : serverMessage
+            case 403:
+                pairRequestRefreshGeneration &+= 1
+                canApprovePairing = false
+                pendingPairRequests = []
+                pairRequestsError = nil
+                return String(localized: "이 기기는 Mac에서 페어링 대리 승인 권한이 꺼져 있습니다.")
+            default:
+                if error is VPNNotConnected { return String(localized: "VPN을 켠 뒤 다시 보내세요.") }
+                return Self.message(for: error)
+            }
+        }
+
+        guard generation == hostGeneration else { return nil }
+        // 이미 처리한 요청을 앞서 시작한 목록 조회가 다시 표시하지 않게 한다.
+        pairRequestRefreshGeneration &+= 1
+        pendingPairRequests.removeAll { $0.requestId == request.requestId }
+        return message
+    }
+
     // MARK: 빌드 목록
 
     public func refresh() async {
@@ -805,6 +907,7 @@ public final class ClientModel {
         await flushReviewDrafts()
         // 목록을 받은 경로로 알림 등록을 맞춘다. 실패해도 화면 오류는 띄우지 않고 다음 새로고침 때 다시 한다.
         await syncPush(host: current, generation: generation)
+        if generation == hostGeneration { await refreshPairRequests() }
         await sendLogs()
         await sendCrashes()
     }
@@ -1374,6 +1477,12 @@ public final class ClientModel {
 
     private func resetHostScopedState() {
         hostGeneration &+= 1
+        pendingPairRequests = []
+        canApprovePairing = false
+        decidingPairRequestID = nil
+        isLoadingPairRequests = false
+        pairRequestsError = nil
+        pairRequestRefreshesInFlight = 0
         for running in installTasks.values { running.task.cancel() }
         installTasks = [:]
         activeSessions = [:]

@@ -112,6 +112,8 @@ public final class SwiftailHostCore: HostCore, Sendable {
         var directEverOn = false
         /// 마지막으로 매긴 실행 번호.
         var lastRun = 0
+        /// 대리 승인 통로(issue #1). 다음 실행의 로직에도 붙인다.
+        var delegatedPairing: (any DelegatedPairingHandler)?
     }
 
     private let layout: Layout
@@ -227,7 +229,11 @@ public final class SwiftailHostCore: HostCore, Sendable {
         let session = Session(run: run, config: config, logic: logic, node: layer, log: log, stateDirectory: stateDirectory,
                               directDirectory: directDirectory)
         sessionInfo.withLock { $0 = infoBox }
-        shared.withLock { $0.session = session }
+        let handler = shared.withLock { value -> (any DelegatedPairingHandler)? in
+            value.session = session
+            return value.delegatedPairing
+        }
+        logic.setDelegatedPairingHandler(handler)
         log.line("info: 시작: Swiftail 노드(\(config.listenTLS ? "TLS" : "평문") \(config.port))")
 
         await attachPairing(session, stateDirectory: stateDirectory)
@@ -414,6 +420,27 @@ public final class SwiftailHostCore: HostCore, Sendable {
         try session.logic.setDevices(devices)
         session.lock.withLock { $0.devicesApplied = true }
         await reconcilePairing(session)
+    }
+
+    // MARK: HostCore — 대리 승인(issue #1)
+
+    /// 대리 승인 처리기를 붙이거나 뗀다. 지금 실행의 로직에 바로 붙이고, 다음 실행에도 붙인다.
+    public func setDelegatedPairingHandler(_ handler: (any DelegatedPairingHandler)?) async {
+        let session = shared.withLock { value -> Session? in
+            value.delegatedPairing = handler
+            return value.session
+        }
+        session?.logic.setDelegatedPairingHandler(handler)
+    }
+
+    public func setDelegatedPairingBridge(_ bridge: DelegatedPairingBridge?) async {
+        await setDelegatedPairingHandler(bridge.map(DelegatedPairingAdapter.init))
+    }
+
+    /// 로직의 허용 목록에서 기기의 대리 승인 권한을 바꾼다. 로직이 그 기기를 모르면 nil.
+    /// 저장(`devices.json`)은 모델이 한다. 로직은 값이 바뀌면 `.deviceUpdated`를 낸다.
+    public func setCanApprovePairing(_ allowed: Bool, for deviceID: String) async throws -> DeviceEntry? {
+        try current().logic.setCanApprovePairing(allowed, for: deviceID)
     }
 
     public func openPairing(ttlSeconds: Int) async throws -> PairingCode {
@@ -1092,6 +1119,25 @@ struct CableInstallBridge: HostCableInstalling {
         let installer = installer
         Task.detached(priority: .userInitiated) {
             completion(await installer.install(ipa: URL(fileURLWithPath: ipaPath), device: device))
+        }
+    }
+}
+
+/// MacHostKit의 대리 승인 통로를 RDHostLogic의 처리기로 바꾼다. 두 결과 모양은 같다.
+struct DelegatedPairingAdapter: DelegatedPairingHandler {
+    let bridge: DelegatedPairingBridge
+
+    func pendingPairingRequests(for requester: DeviceEntry) async -> [PendingPairingRequest]? {
+        await bridge.pendingRequests(requester)
+    }
+
+    func decidePairingRequest(requestId: String, approve: Bool, approver: DeviceEntry) async -> DelegatedPairingDecisionResult {
+        switch await bridge.decide(requestId, approve, approver) {
+        case .decided(let id): .decided(approvedByDeviceId: id)
+        case .notFound: .notFound
+        case .expired: .expired
+        case .conflict(let message): .conflict(message)
+        case .failed(let message): .failed(message)
         }
     }
 }

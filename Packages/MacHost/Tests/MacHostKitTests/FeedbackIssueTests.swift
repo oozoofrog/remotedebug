@@ -715,7 +715,7 @@ import Testing
 
     @Test func toolListScriptAndGuidanceNameTheIssueCommands() throws {
         let names = AgentMCPServer.tools.compactMap { $0["name"] as? String }
-        #expect(names == ["remotedebug_status", "remotedebug_pairing_code", "remotedebug_pair_requests", "remotedebug_pair_decide",
+        #expect(names == ["remotedebug_status", "remotedebug_pairing_code", "remotedebug_pairing_offer", "remotedebug_pair_requests", "remotedebug_pair_decide",
                           "remotedebug_push_file", "remotedebug_push_link", "remotedebug_files", "remotedebug_schemes", "remotedebug_build",
                           "remotedebug_feedback_setup", "remotedebug_update_setup", "remotedebug_feedback_checklist", "remotedebug_feedback_issue",
                           "remotedebug_device_logs", "remotedebug_import_diagnostics", "remotedebug_crash_logs",

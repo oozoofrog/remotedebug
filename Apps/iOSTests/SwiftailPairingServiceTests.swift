@@ -160,4 +160,68 @@ import Testing
             try await SwiftailPairingService().join(foreign, deviceName: "iPhone") { _ in }
         }
     }
+
+    @Test func 붙여넣은_링크_검증은_대상_호스트와_인증키_경고를_준비한다() throws {
+        let future = Date(timeIntervalSince1970: 1_800_000_000)
+        let now = Date(timeIntervalSince1970: 1_799_000_000)
+        let withKey = link(key: authKey, expires: Int(future.timeIntervalSince1970))
+        let plain = link(key: nil, expires: Int(future.timeIntervalSince1970))
+
+        guard case .valid(let keyProposal) = PastedPairingLink.validate(withKey, linkBase: nil, now: now) else {
+            Issue.record("expected valid proposal with auth key")
+            return
+        }
+        #expect(keyProposal.host == host)
+        #expect(keyProposal.hasAuthKey)
+        #expect(keyProposal.confirmationMessage.contains(host))
+        #expect(keyProposal.confirmationMessage.contains("Tailscale"))
+        #expect(!keyProposal.confirmationMessage.contains(authKey))
+        #expect(!keyProposal.confirmationMessage.contains(secret))
+
+        var dumped = ""
+        dump(keyProposal, to: &dumped)
+        for text in [String(describing: keyProposal), String(reflecting: keyProposal), dumped] {
+            #expect(!text.contains(authKey))
+            #expect(!text.contains(secret))
+            #expect(!text.contains("remotedebug://"))
+        }
+
+        guard case .valid(let plainProposal) = PastedPairingLink.validate(plain, linkBase: nil, now: now) else {
+            Issue.record("expected valid proposal without auth key")
+            return
+        }
+        #expect(plainProposal.host == host)
+        #expect(!plainProposal.hasAuthKey)
+        #expect(plainProposal.confirmationMessage.contains(host))
+        #expect(!plainProposal.confirmationMessage.contains("Tailscale"))
+    }
+
+    @Test func 붙여넣은_링크_검증은_만료_도메인_불일치_형식오류를_원본없이_반환한다() throws {
+        let past = 1_700_000_000
+        let now = Date(timeIntervalSince1970: 1_799_000_000)
+        let expired = link(key: authKey, expires: past)
+        guard case .invalid(let expiredMsg) = PastedPairingLink.validate(expired, linkBase: nil, now: now) else {
+            Issue.record("expected expired link to fail")
+            return
+        }
+        #expect(expiredMsg == PastedPairingLink.expiredMessage)
+        #expect(!expiredMsg.contains(secret) && !expiredMsg.contains(authKey))
+
+        let base = try #require(PairingLinkBase("https://example.com/remotedebug/pair"))
+        let wrongDomain = link(key: authKey, expires: 1_800_000_000)
+            .replacingOccurrences(of: "remotedebug://pair", with: "https://other.example.com/remotedebug/pair")
+        guard case .invalid(let mismatchMsg) = PastedPairingLink.validate(wrongDomain, linkBase: base, now: now) else {
+            Issue.record("expected mismatched universal link domain to fail")
+            return
+        }
+        #expect(mismatchMsg == PairingOfferIssue.linkBaseMismatch.userMessage)
+        #expect(!mismatchMsg.contains(secret) && !mismatchMsg.contains(authKey))
+
+        guard case .invalid(let invalidMsg) = PastedPairingLink.validate("not-a-link-\(secret)", linkBase: base, now: now) else {
+            Issue.record("expected invalid format to fail")
+            return
+        }
+        #expect(invalidMsg == PairingOfferIssue.notAnOffer.userMessage)
+        #expect(!invalidMsg.contains(secret))
+    }
 }

@@ -50,7 +50,10 @@ private let otherInfo = Examples.info
         #expect(h.transport.count("GET", "/v1/info") >= 1)
         #expect(h.transport.requests.allSatisfy { $0.url?.host == hostFQDN && $0.url?.scheme == "https" })
         // 설치 웹 페이지의 코드 페어링 경로는 앱이 부르지 않는다.
-        #expect(h.transport.requests.allSatisfy { !($0.url?.path.hasPrefix("/v1/pair") ?? false) })
+        #expect(h.transport.requests.allSatisfy { request in
+            guard let path = request.url?.path else { return false }
+            return path != "/v1/pair" && !path.hasPrefix("/v1/pair/")
+        })
     }
 
     @Test func dismissingTheQuestionStartsNothing() async {
@@ -630,7 +633,7 @@ private let otherInfo = Examples.info
         let data = try #require(defaults.data(forKey: "RemoteDebug.test.saved"))
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(Set(object.keys) == ["hostId", "hostName", "fqdn", "pairedAt"])
-        #expect(try UserDefaultsPairedHostStore(defaults: defaults, key: "RemoteDebug.test.saved").load() == saved)
+        #expect(UserDefaultsPairedHostStore(defaults: defaults, key: "RemoteDebug.test.saved").load() == saved)
     }
 }
 
@@ -657,6 +660,7 @@ private let otherInfo = Examples.info
             "https://\(hostFQDN)/v1/resources",
             // 검토 목록(addenda U). 이전 Mac은 404라 검토 탭을 숨긴다.
             "https://\(hostFQDN)/v1/reviews",
+            "https://\(hostFQDN)/v1/pair-requests",
             // 목록을 받은 뒤 쌓인 진단 로그를 보낸다.
             "https://\(hostFQDN)/v1/logs",
         ])

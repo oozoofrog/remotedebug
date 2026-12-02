@@ -11,6 +11,8 @@ import UIKit
 /// `PhoneAppDelegate.application(_:supportedInterfaceOrientationsFor:)`가 `supportedMask`를 돌려준다.
 /// 전체 화면마다 표(token)를 받아 두고 돌려준다. 같은 표를 두 번 돌려줘도 다른 전체 화면에는 영향이 없고,
 /// 열린 표가 모두 돌아와야 세로로 돌아간다.
+///
+/// iPad(`isPad`)는 앱 전체가 네 방향으로 돈다. 허용 방향을 좁히거나 세로를 요청하지 않는다.
 @MainActor
 final class VideoOrientationLock {
     /// UIKit 창 장면과 주고받는 부분. 테스트는 창 없이 이 부분만 바꿔 끼운다.
@@ -23,15 +25,19 @@ final class VideoOrientationLock {
         var supportedOrientationsChanged: @MainActor () -> Void
     }
 
-    static let shared = VideoOrientationLock()
+    static let shared = VideoOrientationLock(isPad: UIDevice.current.userInterfaceIdiom == .pad)
 
-    private(set) var supportedMask: UIInterfaceOrientationMask = .portrait
+    private(set) var supportedMask: UIInterfaceOrientationMask
     /// 열려 있는 전체 화면의 표.
     private(set) var activeTokens: Set<UUID> = []
+    /// iPad면 언제나 네 방향을 모두 허용한다.
+    let isPad: Bool
     private let hooks: Hooks
 
-    init(hooks: Hooks = .windowScene()) {
+    init(hooks: Hooks = .windowScene(), isPad: Bool = false) {
         self.hooks = hooks
+        self.isPad = isPad
+        supportedMask = isPad ? .all : .portrait
     }
 
     /// 전체 화면을 열 때. 지금 방향을 그대로 두고, 기기를 돌리면 가로로도 돌게 한다.
@@ -39,6 +45,7 @@ final class VideoOrientationLock {
     func beginFullscreen() -> UUID {
         let token = UUID()
         activeTokens.insert(token)
+        guard !isPad else { return token }
         supportedMask = .allButUpsideDown
         hooks.supportedOrientationsChanged()
         return token
@@ -46,14 +53,14 @@ final class VideoOrientationLock {
 
     /// 화면 회전 단추. 세로 방향 잠금이 켜져 있어도 가로·세로를 바꾼다.
     func toggleOrientation() {
-        guard !activeTokens.isEmpty else { return }
+        guard !isPad, !activeTokens.isEmpty else { return }
         supportedMask = .allButUpsideDown
         hooks.requestOrientations(hooks.isLandscape() ? .portrait : .landscapeRight)
     }
 
     /// 전체 화면을 닫을 때. 이 표만 돌려받고, 마지막 표가 돌아오면 세로로 되돌린다.
     func endFullscreen(_ token: UUID) {
-        guard activeTokens.remove(token) != nil, activeTokens.isEmpty else { return }
+        guard activeTokens.remove(token) != nil, activeTokens.isEmpty, !isPad else { return }
         supportedMask = .portrait
         hooks.supportedOrientationsChanged()
         hooks.requestOrientations(.portrait)
@@ -694,11 +701,14 @@ struct MediaFullScreenPlayer<SaveControl: View>: View {
             if !cues.isEmpty {
                 CaptionsToggleButton(showsCaptions: $showsCaptions, interacted: interacted)
             }
-            OverlayIconButton(systemImage: "rotate.right", label: "화면 회전") {
-                VideoOrientationLock.shared.toggleOrientation()
-                interacted()
+            // iPad는 기기를 돌리면 네 방향으로 돈다. 회전 단추는 iPhone에만 둔다.
+            if !VideoOrientationLock.shared.isPad {
+                OverlayIconButton(systemImage: "rotate.right", label: "화면 회전") {
+                    VideoOrientationLock.shared.toggleOrientation()
+                    interacted()
+                }
+                .accessibilityIdentifier("media.fullscreen.rotate")
             }
-            .accessibilityIdentifier("media.fullscreen.rotate")
         }
     }
 

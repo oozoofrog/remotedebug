@@ -69,6 +69,7 @@ private struct ReviewPlayableSection: View {
     @Bindable var draft: iOSReviewDraftState
 
     @State private var playback = MediaPlayback()
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var cues: [WebVTT.Cue] = []
     @State private var subtitleError: String?
     @State private var showsCaptions = true
@@ -99,7 +100,7 @@ private struct ReviewPlayableSection: View {
                     showsCaptions: $showsCaptions,
                     isFullScreen: $isFullScreen,
                     fullScreenAccessibilityID: "review.video.fullscreen",
-                    height: 260,
+                    height: MediaHeight.video.value(compact: 260, for: sizeClass),
                     retry: retry
                 ) {
                     overlaySaveControl
@@ -359,6 +360,7 @@ private struct ReviewImageSection: View {
     @Bindable var draft: iOSReviewDraftState
 
     @State private var zoomed = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var pinMode = false
     @State private var compareRevision: Int?
 
@@ -460,7 +462,7 @@ private struct ReviewImageSection: View {
                     }
                 }
             }
-            .frame(height: 260)
+            .frame(height: MediaHeight.image.value(compact: 260, for: sizeClass))
             .frame(maxWidth: .infinity)
             .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
             .task(id: taskKey) { await model.loadReviewMedia(item, target, revision: targetRevision) }
@@ -504,6 +506,7 @@ private struct ReviewPDFSection: View {
     @Bindable var draft: iOSReviewDraftState
 
     @State private var currentPage = 1
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var totalPages = 1
     private var taskKey: String { "\(item.id)-\(media.id)-\(media.sha256)-\(revision ?? item.revision)" }
 
@@ -511,7 +514,7 @@ private struct ReviewPDFSection: View {
         VStack(alignment: .leading, spacing: 8) {
             if case .ready(let url) = model.reviewMediaState(for: item, media: media, revision: revision) {
                 iOSPDFKitView(url: url, currentPage: $currentPage, totalPages: $totalPages, jumpPage: $draft.pendingJumpPage, mediaID: media.id, jumpMediaID: $draft.pendingJumpMediaID)
-                    .frame(height: 440)
+                    .frame(height: MediaHeight.document.value(compact: 440, for: sizeClass))
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 HStack {
                     Text("\(String(currentPage)) / \(String(max(1, totalPages)))쪽")
@@ -716,6 +719,7 @@ private struct ReviewBundleSection: View {
     let revision: Int?
 
     @State private var resolved: (rootURL: URL, entryURL: URL)?
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var error: String?
     private var taskKey: String { "\(item.id)-\(media.id)-\(media.sha256)-\(revision ?? item.revision)" }
 
@@ -733,7 +737,7 @@ private struct ReviewBundleSection: View {
                     extraBlockedHosts: model.host.map { [$0.fqdn] } ?? []
                 )
                 .id(resolved.rootURL)
-                .frame(height: 440)
+                .frame(height: MediaHeight.document.value(compact: 440, for: sizeClass))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             } else {
                 ProgressView("웹 번들 준비 중…").frame(maxWidth: .infinity, minHeight: 200)

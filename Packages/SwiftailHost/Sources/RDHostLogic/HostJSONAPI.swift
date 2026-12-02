@@ -115,7 +115,8 @@ extension HostLogic {
             return try DeviceEntry(id: object.string("id"), name: object.string("name"), nodeStableId: object.string("nodeStableId"),
                 nodeName: object.string("nodeName"), loginName: object.string("loginName"),
                 pairedAt: RDTimestamp.parse(object.string("pairedAt")) ?? Date(timeIntervalSince1970: 0), directTokenHash: hash.isEmpty ? nil : hash, push: push,
-                cableUDID: cable.isEmpty ? nil : cable, linkedNodes: linked)
+                cableUDID: cable.isEmpty ? nil : cable, linkedNodes: linked,
+                canApprovePairing: (try? object.bool("canApprovePairing")) ?? false)
         }
         try locked {
             try setDevices(entries)

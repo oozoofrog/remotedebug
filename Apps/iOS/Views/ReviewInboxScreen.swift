@@ -9,7 +9,10 @@ struct ReviewInboxScreen: View {
     /// 알림으로 연 검토 id. 상세를 띄우고 비운다.
     @Binding var openReview: String?
     @State private var path: [String] = []
+    /// 넓은 화면(iPad)에서 오른쪽에 보이는 검토 id.
+    @State private var selection: String?
     @State private var showsDone = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var openItems: [ReviewItem] { model.reviews.filter { $0.state.isOpen } }
     private var doneItems: [ReviewItem] { model.reviews.filter { !$0.state.isOpen && $0.state != .withdrawn } }
@@ -19,61 +22,105 @@ struct ReviewInboxScreen: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            List {
-                if let error = model.reviewError {
-                    Section {
-                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                    }
-                }
-                Section {
-                    if openItems.isEmpty && orphanQueued.isEmpty {
-                        Text("검수할 항목이 없습니다.").foregroundStyle(.secondary)
-                    }
-                    ForEach(openItems) { item in
-                        NavigationLink(value: item.id) { ReviewRow(model: model, item: item) }
-                    }
-                    ForEach(orphanQueued) { entry in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(entry.title.isEmpty ? entry.reviewId : entry.title).lineLimit(1)
-                            Label("전송 대기: \(ReviewWords.decision(entry.decision))", systemImage: "clock.arrow.circlepath")
-                                .font(.caption).foregroundStyle(.orange)
+        Group {
+            if sizeClass == .regular {
+                // iPad: 왼쪽 목록, 오른쪽 상세.
+                NavigationSplitView {
+                    List(selection: $selection) { listContent }
+                        .listStyle(.sidebar)
+                        .navigationTitle("검토")
+                        .refreshable { await model.refreshReviews() }
+                } detail: {
+                    NavigationStack {
+                        if let selection {
+                            ReviewDetailView(model: model, reviewID: selection)
+                                .id(selection)
+                        } else {
+                            ContentUnavailableView("검토 항목을 고르세요", systemImage: "checkmark.seal",
+                                                   description: Text("왼쪽 목록에서 항목을 고르면 여기에 보입니다."))
                         }
                     }
-                } header: {
-                    Text("검수 대기")
                 }
-                if !doneItems.isEmpty {
-                    Section(isExpanded: $showsDone) {
-                        ForEach(doneItems) { item in
-                            NavigationLink(value: item.id) { ReviewRow(model: model, item: item) }
+            } else {
+                NavigationStack(path: $path) {
+                    List { listContent }
+                        .listStyle(.sidebar)
+                        .navigationTitle("검토")
+                        .navigationDestination(for: String.self) { id in
+                            ReviewDetailView(model: model, reviewID: id)
                         }
-                    } header: {
-                        Text("완료된 항목 \(doneItems.count)개")
-                    }
+                        .refreshable { await model.refreshReviews() }
                 }
             }
-            .listStyle(.sidebar)
-            .navigationTitle("검토")
-            .navigationDestination(for: String.self) { id in
-                ReviewDetailView(model: model, reviewID: id)
-            }
-            .refreshable { await model.refreshReviews() }
-            .task {
-                // 탭이 보이는 동안 대기 중인 검토·초안이 있으면 10초마다 새로 받는다.
-                await model.refreshReviews()
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(10))
-                    guard !Task.isCancelled else { return }
-                    if !openItems.isEmpty || model.hasActiveHostPendingReviews {
-                        await model.refreshReviews()
-                    }
+        }
+        .task {
+            // 탭이 보이는 동안 대기 중인 검토·초안이 있으면 10초마다 새로 받는다.
+            await model.refreshReviews()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled else { return }
+                if !openItems.isEmpty || model.hasActiveHostPendingReviews {
+                    await model.refreshReviews()
                 }
             }
-            .onChange(of: openReview, initial: true) { _, id in
-                guard let id else { return }
-                openReview = nil
-                path = [id]
+        }
+        .onChange(of: openReview, initial: true) { _, id in
+            guard let id else { return }
+            openReview = nil
+            path = [id]
+            selection = id
+        }
+        .onChange(of: path) { _, newPath in
+            guard sizeClass != .regular else { return }
+            let target = newPath.last
+            if selection != target { selection = target }
+        }
+        .onChange(of: selection) { _, newSelection in
+            guard sizeClass == .regular else { return }
+            let expected = newSelection.map { [$0] } ?? []
+            if path != expected { path = expected }
+        }
+        .onChange(of: sizeClass) { _, newClass in
+            // Slide Over·창 크기 변경으로 모양이 바뀌어도 보던 항목을 이어서 보인다.
+            if newClass == .regular {
+                selection = path.last
+            } else {
+                let expected = selection.map { [$0] } ?? []
+                if path != expected { path = expected }
+            }
+        }
+    }
+
+    @ViewBuilder private var listContent: some View {
+        if let error = model.reviewError {
+            Section {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+        }
+        Section {
+            if openItems.isEmpty && orphanQueued.isEmpty {
+                Text("검수할 항목이 없습니다.").foregroundStyle(.secondary)
+            }
+            ForEach(openItems) { item in
+                NavigationLink(value: item.id) { ReviewRow(model: model, item: item) }
+            }
+            ForEach(orphanQueued) { entry in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(entry.title.isEmpty ? entry.reviewId : entry.title).lineLimit(1)
+                    Label("전송 대기: \(ReviewWords.decision(entry.decision))", systemImage: "clock.arrow.circlepath")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+            }
+        } header: {
+            Text("검수 대기")
+        }
+        if !doneItems.isEmpty {
+            Section(isExpanded: $showsDone) {
+                ForEach(doneItems) { item in
+                    NavigationLink(value: item.id) { ReviewRow(model: model, item: item) }
+                }
+            } header: {
+                Text("완료된 항목 \(doneItems.count)개")
             }
         }
     }

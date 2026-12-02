@@ -23,9 +23,11 @@ extension HostLogic {
     @discardableResult
     public func admitOfferPairedDevice(requestID: String, peer: HostPeer, name: String) -> DeviceEntry {
         locked {
-            let entry = DeviceEntry(id: devices[peer.stableID]?.id ?? HostIDs.newID("d_"), name: name,
+            let existing = devices[peer.stableID]
+            let entry = DeviceEntry(id: existing?.id ?? HostIDs.newID("d_"), name: name,
                                     nodeStableId: peer.stableID, nodeName: peer.nodeName, loginName: peer.loginName,
-                                    pairedAt: options.now())
+                                    pairedAt: options.now(),
+                                    canApprovePairing: existing?.canApprovePairing ?? false)
             devices[entry.nodeStableId] = entry
             deviceWireDates.removeValue(forKey: entry.nodeStableId)
             emit(.deviceAdded(entry))

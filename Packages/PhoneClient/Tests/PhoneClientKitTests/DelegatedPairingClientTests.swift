@@ -1,0 +1,279 @@
+import Foundation
+import RDModels
+import Testing
+
+@testable import PhoneClientKit
+
+@MainActor
+@Suite struct DelegatedPairingClientTests {
+    private let listPath = "/v1/pair-requests"
+
+    private func pairingRequest(_ id: String, expiresIn: TimeInterval = 3_600) -> PendingPairingRequest {
+        PendingPairingRequest(requestId: id, deviceName: "iPad", nodeName: "ipad", loginName: "tester",
+                              expiresAt: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970) + expiresIn),
+                              confirmationCode: "123456")
+    }
+
+    private func listReply(_ requests: [PendingPairingRequest], canApprove: Bool = true) throws -> Reply {
+        let response = PairRequestsResponse(requests: requests, canApprove: canApprove)
+        return .json(String(decoding: try RDJSON.encoder().encode(response), as: UTF8.self))
+    }
+
+    private func decisionReply(_ id: String, _ decision: String) -> Reply {
+        .json(#"{"ok":true,"requestId":"\#(id)","decision":"\#(decision)"}"#)
+    }
+
+    @Test func listSendsAuthenticatedDirectGET() async throws {
+        let transport = FakeTransport()
+        let api = try directAPI(transport: transport)
+        let item = pairingRequest("req_active")
+        transport.on("GET", listPath, try listReply([item]))
+
+        let response = try await api.pairRequests()
+
+        #expect(response == PairRequestsResponse(requests: [item], canApprove: true))
+        let request = try #require(transport.requests.first)
+        expectDirectHeaders(request, path: listPath, method: "GET")
+        #expect(request.httpBody == nil)
+    }
+
+    @Test(arguments: [(true, "approve"), (false, "deny")])
+    func decisionSendsAuthenticatedDirectPOST(_ approve: Bool, _ decision: String) async throws {
+        let transport = FakeTransport()
+        let api = try directAPI(transport: transport)
+        let path = "\(listPath)/req_active/decide"
+        transport.on("POST", path, decisionReply("req_active", decision))
+
+        let response = try await api.decidePairRequest(id: "req_active", approve: approve)
+
+        #expect(response == PairDecisionResponse(ok: true, requestId: "req_active", decision: decision))
+        let request = try #require(transport.requests.first)
+        expectDirectHeaders(request, path: path, method: "POST")
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        #expect(request.jsonBody as? [String: String] == ["decision": decision])
+    }
+
+    @Test func refreshShowsOnlyActiveRequests() async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        let active = pairingRequest("req_active")
+        let expired = pairingRequest("req_expired", expiresIn: -3_600)
+        h.transport.on("GET", listPath, try listReply([active, expired]))
+
+        await h.model.refreshPairRequests()
+
+        #expect(h.model.pendingPairRequests == [active])
+        #expect(h.model.canApprovePairing)
+    }
+
+    @Test func fullRefreshClearsDelegationSilentlyOnOlderMac() async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        h.serveHostInfoAndBuilds()
+        let active = pairingRequest("req_active")
+        h.transport.on("GET", listPath, try listReply([active]), .error("not_found", status: 404))
+
+        await h.model.restore()
+        #expect(h.model.pendingPairRequests == [active])
+        #expect(h.model.canApprovePairing)
+
+        await h.model.refresh()
+        #expect(h.transport.count("GET", listPath) == 2)
+        #expect(h.model.pendingPairRequests.isEmpty)
+        #expect(!h.model.canApprovePairing)
+        #expect(h.model.refreshError == nil)
+        #expect(h.model.lastError == nil)
+        #expect(h.model.builds.count == 1)
+    }
+
+    @Test(arguments: [(true, "approve"), (false, "deny")])
+    func decidingRemovesOnlyTheDecidedItem(_ approve: Bool, _ decision: String) async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        let decided = pairingRequest("req_decided")
+        let other = pairingRequest("req_other")
+        h.transport.on("GET", listPath, try listReply([decided, other]))
+        let path = "\(listPath)/\(decided.requestId)/decide"
+        h.transport.on("POST", path, decisionReply(decided.requestId, decision))
+        await h.model.refreshPairRequests()
+
+        #expect(await h.model.decidePairRequest(decided, approve: approve) == nil)
+
+        #expect(h.model.pendingPairRequests == [other])
+        #expect(h.model.canApprovePairing)
+        #expect(h.model.decidingPairRequestID == nil)
+        #expect(h.transport.requests.last?.jsonBody as? [String: String] == ["decision": decision])
+    }
+
+    @Test(arguments: [
+        (403, "pair_approval_disabled", "이 기기는 Mac에서 페어링 대리 승인 권한이 꺼져 있습니다."),
+        (404, "not_found", "이미 처리되었거나 만료된 요청입니다."),
+        (410, "pair_request_expired", "이미 처리되었거나 만료된 요청입니다."),
+        (500, "internal", "Mac 앱에서 오류가 났습니다. 잠시 뒤 다시 시도하세요."),
+    ])
+    func decisionErrorsUpdateOnlyTheAffectedState(_ status: Int, _ code: String, _ message: String) async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        let decided = pairingRequest("req_decided")
+        let other = pairingRequest("req_other")
+        h.transport.on("GET", listPath, try listReply([decided, other]))
+        h.transport.on("POST", "\(listPath)/\(decided.requestId)/decide", .error(code, status: status))
+        await h.model.refreshPairRequests()
+
+        #expect(await h.model.decidePairRequest(decided, approve: true) == message)
+
+        let remaining: [PendingPairingRequest] = switch status {
+        case 403: []
+        case 500: [decided, other]
+        default: [other]
+        }
+        #expect(h.model.pendingPairRequests == remaining)
+        #expect(h.model.canApprovePairing == (status != 403))
+        #expect(h.model.decidingPairRequestID == nil)
+    }
+
+    @Test func duplicateDecisionAndOlderListCannotRestoreTheDecidedItem() async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        let item = pairingRequest("req_active")
+        h.transport.on("GET", listPath, try listReply([item]))
+        let path = "\(listPath)/\(item.requestId)/decide"
+        h.transport.on("POST", path, decisionReply(item.requestId, "approve"))
+        await h.model.refreshPairRequests()
+        h.transport.hold("GET", listPath)
+        let refresh = Task { await h.model.refreshPairRequests() }
+        await h.waitUntil { h.transport.waiting("GET", listPath) == 1 }
+        #expect(h.transport.waiting("GET", listPath) == 1)
+        h.transport.hold("POST", path)
+        let decision = Task { await h.model.decidePairRequest(item, approve: true) }
+        await h.waitUntil { h.transport.waiting("POST", path) == 1 }
+        #expect(h.model.decidingPairRequestID == item.requestId)
+
+        var duplicateFinished = false
+        let duplicate = Task {
+            let message = await h.model.decidePairRequest(item, approve: false)
+            duplicateFinished = true
+            return message
+        }
+        await h.waitUntil { duplicateFinished || h.transport.waiting("POST", path) == 2 }
+        #expect(duplicateFinished)
+        h.transport.release("POST", path)
+        #expect(await decision.value == nil)
+        #expect(await duplicate.value == nil)
+        #expect(h.transport.count("POST", path) == 1)
+
+        h.transport.release("GET", listPath)
+        await refresh.value
+        #expect(h.model.pendingPairRequests.isEmpty)
+        #expect(h.model.decidingPairRequestID == nil)
+    }
+
+    @Test func forgettingHostClearsStateAndIgnoresInFlightRequests() async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        let item = pairingRequest("req_active")
+        h.transport.on("GET", listPath, try listReply([item]))
+        let path = "\(listPath)/\(item.requestId)/decide"
+        h.transport.on("POST", path, .error("not_found", status: 404))
+        await h.model.refreshPairRequests()
+        h.transport.hold("GET", listPath)
+        h.transport.hold("POST", path)
+        let refresh = Task { await h.model.refreshPairRequests() }
+        let decision = Task { await h.model.decidePairRequest(item, approve: true) }
+        await h.waitUntil { h.transport.waiting("GET", listPath) == 1 && h.transport.waiting("POST", path) == 1 }
+        #expect(h.transport.waiting("GET", listPath) == 1)
+        #expect(h.transport.waiting("POST", path) == 1)
+        #expect(h.model.isLoadingPairRequests)
+
+        await h.model.forgetHost()
+        #expect(h.model.host == nil)
+        #expect(h.model.pendingPairRequests.isEmpty)
+        #expect(!h.model.canApprovePairing)
+        #expect(h.model.decidingPairRequestID == nil)
+        #expect(!h.model.isLoadingPairRequests)
+        #expect(h.model.pairRequestsError == nil)
+
+        h.transport.release("GET", listPath)
+        h.transport.release("POST", path)
+        await refresh.value
+        #expect(await decision.value == nil)
+        #expect(h.model.pendingPairRequests.isEmpty)
+        #expect(!h.model.canApprovePairing)
+        #expect(!h.model.isLoadingPairRequests)
+        #expect(h.model.pairRequestsError == nil)
+    }
+
+    @Test(arguments: [
+        ("이미 다른 기기에서 승인했습니다.", "이미 다른 기기에서 승인했습니다."),
+        ("", "이미 다른 기기에서 처리되었거나 처리 중인 요청입니다."),
+    ])
+    func conflictDecisionRefreshesAndReconcilesStaleRows(_ serverMessage: String, _ expectedMessage: String) async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        let stale = pairingRequest("req_stale")
+        let remaining = pairingRequest("req_remaining")
+        h.transport.on("GET", listPath, try listReply([stale, remaining]), try listReply([remaining]))
+        let path = "\(listPath)/\(stale.requestId)/decide"
+        h.transport.on("POST", path, .json(#"{"error":{"code":"conflict","message":"\#(serverMessage)"}}"#, status: 409))
+        await h.model.refreshPairRequests()
+        #expect(h.model.pendingPairRequests == [stale, remaining])
+
+        let message = await h.model.decidePairRequest(stale, approve: true)
+
+        #expect(message == expectedMessage)
+        #expect(h.transport.count("GET", listPath) == 2)
+        #expect(h.model.pendingPairRequests == [remaining])
+        #expect(h.model.canApprovePairing)
+        #expect(h.model.decidingPairRequestID == nil)
+        #expect(!h.model.isLoadingPairRequests)
+        #expect(h.model.pairRequestsError == nil)
+    }
+
+    @Test(arguments: ["not_paired", "forbidden"])
+    func forbiddenRefreshClearsSensitivePairRequestStateImmediately(_ code: String) async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        let active = pairingRequest("req_active")
+        h.transport.on("GET", listPath, try listReply([active]), .error(code, status: 403))
+
+        await h.model.refreshPairRequests()
+        #expect(h.model.pendingPairRequests == [active])
+        #expect(h.model.canApprovePairing)
+        #expect(h.model.pairRequestsError == nil)
+
+        await h.model.refreshPairRequests()
+        #expect(h.model.pendingPairRequests.isEmpty)
+        #expect(!h.model.canApprovePairing)
+        #expect(h.model.pairRequestsError == nil)
+        #expect(!h.model.isLoadingPairRequests)
+    }
+
+    @Test func networkErrorSetsPairRequestsErrorAndNextSuccessClearsIt() async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        let active = pairingRequest("req_active")
+        h.transport.on("GET", listPath, .fail(.notConnectedToInternet), try listReply([active]))
+
+        await h.model.refreshPairRequests()
+        #expect(h.model.pairRequestsError == HostAPIError.connectionFailed("").userMessage)
+        #expect(!h.model.isLoadingPairRequests)
+        #expect(h.model.pendingPairRequests.isEmpty)
+
+        await h.model.refreshPairRequests()
+        #expect(h.model.pairRequestsError == nil)
+        #expect(!h.model.isLoadingPairRequests)
+        #expect(h.model.pendingPairRequests == [active])
+        #expect(h.model.canApprovePairing)
+    }
+
+    private func directAPI(transport: FakeTransport) throws -> HostAPI {
+        try #require(HostAPI(direct: DirectEndpoint(host: "192.168.0.10", port: 49152), authorization: "RD-Device test-device-token",
+                             transport: transport, client: ClientInfo(osVersion: "26.1", appVersion: "0.1.0")))
+    }
+
+    private func expectDirectHeaders(_ request: URLRequest, path: String, method: String) {
+        #expect(request.url?.absoluteString == "https://192.168.0.10:49152\(path)")
+        #expect(request.httpMethod == method)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "RD-Device test-device-token")
+        #expect(request.value(forHTTPHeaderField: "X-RD-Client") == "iOS/26.1")
+    }
+}

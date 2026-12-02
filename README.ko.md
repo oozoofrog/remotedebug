@@ -21,9 +21,10 @@ Mac 앱의 **에이전트에 설치…**는 Claude Code와 Codex에 MCP 서버 `
 | `remotedebug_feedback_setup` | 앱에 크래시·피드백 보내기를 붙일 때 넣을 코드(이 Mac의 주소와 프로젝트 공개키 포함)와 할 일. `project_path`, 선택 `email` |
 | `remotedebug_update_setup` | 앱의 Debug 빌드에서 자신의 업데이트 정보를 확인하고 RemoteDebug 앱으로 설치하는 라이브러리(`RemoteDebugUpdate`)를 붙일 때 넣을 코드와 할 일. `project_path` |
 | `remotedebug_build` | `project_path`(선택 `scheme`)를 Debug 기기용으로 빌드해 게시한다. 선택 `release_notes`(이번 빌드에서 바뀐 것)는 iPhone 앱의 빌드 줄과 설치 페이지에 보인다. 빌드가 끝날 때까지 기다린다. 응답의 `report.notes`에 점검 사항이 온다: 실행 파일이 바뀌었는데 그대로인 버전, 낮아진 빌드 번호, 곧 만료되는 프로필, 꺼진 공유 |
-| `remotedebug_pairing_code` | 앱이 아직 없는 iPhone용 5분짜리 페어링 코드를 연다. 코드와 설치 페이지 링크(`installPage`)를 돌려준다 |
-| `remotedebug_pair_requests` | 허용을 기다리는 페어링 요청(기기 이름, tailnet 노드 이름, 로그인, 만료 시각) |
-| `remotedebug_pair_decide` | 요청을 거부한다(`request_id`). 허용은 할 수 없다: 허용은 Mac 앱 화면에서만 한다 |
+| `remotedebug_pairing_code` | 앱이 아직 없는 iPhone·iPad용 5분짜리 페어링 코드를 연다. 코드와 설치 페이지 링크(`installPage`)를 돌려준다 |
+| `remotedebug_pairing_offer` | RemoteDebug 앱이 이미 설치돼 있고 같은 tailnet에 연결된 iPhone·iPad용 5분짜리 키 없는 페어링 링크를 연다. Tailscale 인증 키를 만들지도 싣지도 않으며, Mac 앱이나 대리 승인이 허용된 기존 기기에서 6자리 확인 숫자를 대조해 사람이 직접 허용해야 한다 |
+| `remotedebug_pair_requests` | 허용을 기다리는 페어링 요청(기기 이름, tailnet 노드 이름, 로그인, 만료 시각. 확인 숫자는 포함하지 않는다) |
+| `remotedebug_pair_decide` | 요청을 거부한다(`request_id`). 허용은 할 수 없다: 허용은 Mac 앱 화면이나 대리 승인이 허용된 기존 기기에서만 한다 |
 | `remotedebug_device_logs` | iPhone 앱이 보낸 진단 로그(앱 시작, VPN, 페어링, 빌드 목록, 설치, 업데이트) |
 | `remotedebug_import_diagnostics` | 메일에서 받은 `.afdiag`를 Mac 앱에서 연다. `file_path`에 파일의 절대 경로를 준다. 반환된 `id`로 `remotedebug_crash_logs`에서 원문을 읽는다. |
 | `remotedebug_crash_logs` | iPhone이 보낸 크래시 기록과 피드백의 목록과 원문. `id`와 `handled`를 주면 문의를 처리했다고 표시하고, 그날부터 90일 뒤에 기록과 첨부를 지운다 |
@@ -32,13 +33,13 @@ Mac 앱의 **에이전트에 설치…**는 Claude Code와 Codex에 MCP 서버 `
 | `remotedebug_review_request` | 초안 묶음(동영상, 오디오, 이미지·썸네일, `.vtt` 자막, 문서·PDF·Markdown·JSON·코드, 로컬 HTML·정적 웹 번들, 일반 파일, `summary`, `metadata`, `checklist`, `option_groups`, 선택 `review_url`)을 Mac·iPhone **검토** 탭에 올리고 알림을 보낸다. 사용자가 Mac 또는 iPhone에서 체크리스트·후보 선택·주석과 함께 초안을 동기화하며 승인, 수정 요청, 보류로 답하면 `callback_url`(이 Mac의 루프백 주소만)과 `decision_file`로 온다. 답을 정하는 도구는 없다 |
 | `remotedebug_reviews`, `remotedebug_review_withdraw`, `remotedebug_review_redeliver` | 검토 목록과 답(`id`, `state`, `source_bot`), 철회, 마지막 답을 웹훅으로 다시 보내기 |
 
-MCP가 없으면 `~/Library/Application Support/RemoteDebug/agent/rd`로 같은 명령을 쓴다(`rd status`, `rd build <프로젝트> [스킴] [업데이트 내역|내역 파일]`, `rd pair`, `rd requests`, `rd deny <id>`, `rd push <파일> [프로젝트]`, `rd link <주소> [이름] [프로젝트]`, `rd files [프로젝트]`).
+MCP가 없으면 `~/Library/Application Support/RemoteDebug/agent/rd`로 같은 명령을 쓴다(`rd status`, `rd build <프로젝트> [스킴] [업데이트 내역|내역 파일]`, `rd pair`, `rd pair-app`, `rd requests`, `rd deny <id>`, `rd push <파일> [프로젝트]`, `rd link <주소> [이름] [프로젝트]`, `rd files [프로젝트]`).
 
 에이전트가 지킬 것:
 
 - Mac은 게시까지만 한다. 설치는 사람이 iPhone에서 **설치**를 누른다.
-- 페어링 요청의 허용은 Mac 앱 화면에서만 한다. 에이전트는 대기 중인 요청을 보고 거부할 수 있다. 사람이 방금 페어링을 요청했다고 말하면, 노드 이름이 맞는지 확인한 뒤 Mac에서 허용하라고 안내한다(RemoteDebug 앱은 `rd-phone-<8자>`).
-- 페어링 코드와 Tailscale 키는 비밀이다. 에이전트 응답에는 Tailscale 키를 넣지 않으므로, 에이전트가 받은 페어링 링크로는 iPhone에서 Tailscale 로그인이 필요하다.
+- 페어링 요청의 허용은 Mac 앱 화면이나 Mac의 **기기** 화면에서 **페어링 대리 승인**을 켠 기존 기기에서만 한다. 에이전트는 대기 중인 요청을 보고 거부할 수 있으며 확인 숫자는 받지 않는다. 사람이 방금 페어링을 요청했다고 말하면, 노드 이름(앱 제안은 6자리 확인 숫자까지)이 맞는지 확인한 뒤 Mac 앱이나 대리 승인 기기에서 허용하라고 안내한다(RemoteDebug 앱은 `rd-phone-<8자>`).
+- 페어링 코드와 Tailscale 키는 비밀이다. 에이전트 응답에는 Tailscale 인증 키를 넣지 않는다: `remotedebug_pairing_offer`(`rd pair-app`)는 대상 기기가 이미 같은 tailnet에 있을 때 쓰는 키 없는 링크를 돌려주고, `remotedebug_pairing_code`(`rd pair`)로 받은 링크 역시 기기에서 Tailscale 로그인이 필요하다.
 - iPhone에서 무언가 실패하면 먼저 `remotedebug_device_logs`를 본다.
 
 ### 이 저장소에서 작업하기
@@ -61,7 +62,7 @@ MCP가 없으면 `~/Library/Application Support/RemoteDebug/agent/rd`로 같은 
 - **iPhone에 설치**: iPhone 앱이 게시된 빌드를 앱별로 묶어 아이콘과 함께 보여 주고 설치한다. 다른 앱의 무선 설치는 실제 iPhone에서 확인했다.
 - **iPhone 앱 자체 설치**: Mac의 **iPhone 앱 설치…**가 이 저장소의 iPhone 앱을 사용자의 서명 팀으로 빌드해 케이블로 연결한 iPhone에 설치한다([설정 문서](docs/setup.md#mac-앱으로-iphone-앱-설치)).
 - **iPhone 앱 업데이트**: RemoteDebug 앱은 자기 VPN으로는 스스로 업데이트하지 못한다. 설치 중에 iOS가 터널을 멈추기 때문이다. 대신 Mac이 공식 Tailscale 앱을 거치는 업데이트 페이지를 내준다([설정 문서](docs/setup.md#iphone-앱-업데이트)).
-- **페어링**: Mac 앱의 QR을 찍고 Mac에서 허용한다. 선택 기능으로 Tailscale OAuth 클라이언트를 넣으면 QR에 1회용 Tailscale 키가 들어가 iPhone이 로그인 없이 연결된다([설정 문서](docs/setup.md#qr-한-번으로-연결tailscale-oauth-클라이언트)). iPhone이 Mac과 다른 tailnet에 로그인했으면 앱이 알려 주고 **다른 계정으로 로그인**을 제안한다([설정 문서](docs/setup.md#mac과-다른-계정으로-로그인했을-때)). 자기 웹 도메인이 있으면 페어링 링크를 `remotedebug://pair` 대신 `https://` 연결 도메인(universal link)으로 내서 키가 든 링크도 복사할 수 있다([설정 문서](docs/setup.md#페어링-링크를-웹-주소로연결-도메인)).
+- **페어링과 iPad 지원**: Mac 앱의 QR을 찍거나 iOS·iPadOS 앱에서 페어링 링크를 붙여넣고, Mac 앱이나 대리 승인이 허용된 기존 기기(Mac **기기** 화면의 **페어링 대리 승인**, 기본 꺼짐)에서 허용한다. 에이전트도 같은 tailnet에 있는 기기용 5분짜리 키 없는 앱 페어링 링크를 `remotedebug_pairing_offer`(`rd pair-app`)로 열 수 있다. 선택 기능으로 Tailscale OAuth 클라이언트를 넣으면 Mac QR에 1회용 Tailscale 키가 들어가 기기가 로그인 없이 연결된다([설정 문서](docs/setup.md#qr-한-번으로-연결tailscale-oauth-클라이언트)). 기기가 Mac과 다른 tailnet에 로그인했으면 앱이 알려 주고 **다른 계정으로 로그인**을 제안한다([설정 문서](docs/setup.md#mac과-다른-계정으로-로그인했을-때)). 자기 웹 도메인이 있으면 페어링 링크를 `remotedebug://pair` 대신 `https://` 연결 도메인(universal link)으로 내서 키가 든 링크도 복사할 수 있다([설정 문서](docs/setup.md#페어링-링크를-웹-주소로연결-도메인)). iOS 앱(`RemoteDebugPhone`, `RemoteDebugVPN`, `RemoteDebugWidgets`)은 iPhone·iPad 유니버설 빌드로, iPad에서는 네 방향 회전과 넓은 화면 2단 분할 배치를 지원한다([보충 규칙 V](docs/protocol-addenda.md#v-키-없는-에이전트-페어링-대리-승인-네이티브-ipad-지원)).
 - **파일과 링크**: Mac의 **보낸 파일** 화면에 파일을 끌어 놓거나 에이전트가 보내면, iPhone이 백그라운드에서 받아 파일 앱이나 공유 시트로 넘긴다. 연결한 프로젝트마다 구역을 나눠 보낼 수 있고(나머지는 공통 구역), 두 앱 모두 구역별로 보여 준다([설정 문서](docs/setup.md#mac에서-iphone으로-파일-보내기)).
 - **진단 로그**: iPhone 앱이 로그를 쌓아 Mac에 보내고, Mac의 **iPhone 로그** 화면에서 본다.
 - **크래시 기록**: iPhone 앱이 비정상 종료되면 다음 실행 때 기록을 Mac에 보낸다. 다른 앱의 기록은 iPhone 설정 > 개인정보 보호 및 보안 > 분석 및 향상 > 분석 데이터에서 열어 공유로 RemoteDebug에 넘긴다. iPhone 앱의 설정과 Mac의 **크래시** 화면에서 보고 공유한다.
@@ -242,7 +243,7 @@ RemoteDebugUpdateSection()       // 설정 화면의 Debug 빌드 업데이트 �
 | [docs/device-test.md](docs/device-test.md) | 실기기 확인 절차 |
 | [docs/device-test-results.md](docs/device-test-results.md) | 실기기 확인 결과 기록표 |
 | [docs/protocol.md](docs/protocol.md) | Mac·iPhone 사이의 프로토콜 v1과 Mac 호스트 노드로 가는 Swift 경계 |
-| [docs/protocol-addenda.md](docs/protocol-addenda.md) | `docs/protocol.md`를 고치고 더하는 규칙: 설치 웹 페이지(E), 아이콘(F), 로그(G), 파일(H), 업데이트 페이지(I), 페어링 링크의 Tailscale 키(J) |
+| [docs/protocol-addenda.md](docs/protocol-addenda.md) | `docs/protocol.md`를 고치고 더하는 규칙: 설치 웹 페이지(E), 아이콘(F), 로그(G), 파일(H), 업데이트 페이지(I), 페어링 링크의 Tailscale 키(J), 직접 연결(O), 알림(P), 검토 요청(U), 키 없는 에이전트 페어링·대리 승인·iPad 지원(V) |
 | [docs/tunnel.md](docs/tunnel.md) | iPhone 패킷 터널 |
 | [docs/architecture.md](docs/architecture.md) | 구조와 초기 가정. 틀린 문장은 아래 "문서 정정" |
 
@@ -271,7 +272,7 @@ RemoteDebugUpdateSection()       // 설정 화면의 Debug 빌드 업데이트 �
 - Mac 앱이 시작한 프로젝트 빌드는 `-allowProvisioningUpdates`를 주지 않는다. 프로필이 없거나 기기가 등록되지 않은 프로젝트는 Xcode에서 한 번 기기용으로 빌드해야 한다. iPhone 앱 자체 설치는 이 옵션을 준다.
 - Xcode 빌드는 DerivedData의 `info.plist`(`WorkspacePath`)와 Xcode의 빌드 위치 설정(기본, 또는 Custom > Relative to Workspace)으로 찾는다. 그 밖의 빌드 위치 설정은 찾지 못한다.
 - Xcode 빌드 감지는 3초마다 `Build/Products/Debug-iphoneos`와 빌드 기록을 보는 방식이라, 빌드가 시작한 순간이 아니라 그 폴더가 바뀐 뒤에 묻는다.
-- 에이전트 명령(`~/Library/Application Support/RemoteDebug/agent/rd`)은 페어링 요청을 보고 거부할 수 있다. 허용은 Mac 앱 화면에서만 한다.
+- 에이전트 명령(`~/Library/Application Support/RemoteDebug/agent/rd`)은 키 없는 앱 페어링 링크 열기(`rd pair-app`)와 페어링 요청 조회·거부를 할 수 있다. 허용은 Mac 앱 화면이나 대리 승인이 허용된 기존 기기에서만 한다.
 - Mac의 **기기** 화면은 기기별 연결 경로(직접·중계)를 보여 주지 않는다. iPhone의 VPN 칸은 그대로 보여 준다.
 - 설치 웹 페이지의 허용 단위는 브라우저가 아니라 iPhone의 tailnet 노드다. 한 번 허용하면 그 iPhone의 모든 앱이 Mac에 닿는다. 끊으려면 Mac의 **기기** 화면에서 그 기기를 제거한다.
 - 설치 웹 페이지는 iPhone의 공식 Tailscale VPN과 tailnet의 HTTPS 인증서가 켜져 있어야 열린다. tailnet 정책이 그 iPhone 노드에서 Mac의 443 포트를 막으면 열리지 않는다([설정 문서의 ACL 설명](docs/setup.md#tailnet-정책acl)).

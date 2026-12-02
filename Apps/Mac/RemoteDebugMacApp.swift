@@ -203,6 +203,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.push = push
             model.onLibraryChanged = { [weak push] builds, files in push?.libraryChanged(builds: builds, resources: files) }
             model.reviewDesk.onNotify = { [weak push] item in push?.sendReview(item) }
+            // 새 페어링 요청은 대리 승인 권한이 있고 알림을 켠 기기에만 알린다(확인 숫자는 알림에 싣지 않는다).
+            model.onPairRequest = { [weak push, weak model] request in
+                push?.sendPairingRequest(request, devices: model?.devices ?? [])
+            }
             projects = ProjectsModel(
                 root: paths.root,
                 hostStatus: { [weak model, weak updatePage] in
@@ -212,6 +216,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openPairing: { [weak model] in
                     guard let model else { return .failure(.init(String(localized: "RemoteDebug가 준비되지 않았습니다."))) }
                     return await model.openPairingForAgent()
+                },
+                // 키 없는 앱 페어링 링크만 연다(OAuth 클라이언트를 넘기지 않는다). 허용은 사람이 한다.
+                openAppPairing: { [weak model] in
+                    guard let model else { throw ProjectsModel.PairingFailure(String(localized: "RemoteDebug가 준비되지 않았습니다.")) }
+                    return try await model.openAppPairingForAgent()
                 },
                 pairingRequests: .init(
                     list: { [weak model] in model?.pairRequestsForAgent ?? [] },

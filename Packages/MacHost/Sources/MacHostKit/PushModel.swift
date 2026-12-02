@@ -149,15 +149,48 @@ public final class PushModel {
         let batch = pending
         pending = PushBatch()
         guard !batch.isEmpty, host.isRunning else { return }
-        let notifications = PushPlanner.notifications(for: batch, hideNames: hideNames)
-        enqueue { [weak self] in await self?.deliver(notifications) }
+        enqueue { [weak self] in
+            guard let self else { return }
+            await self.deliver(makeNotifications: { PushPlanner.notifications(for: batch, hideNames: self.hideNames) })
+        }
     }
 
     /// 검토 요청 알림을 바로 보낸다(묶지 않는다).
     public func sendReview(_ item: ReviewItem) {
         guard isConfigured, host.isRunning else { return }
-        let notification = PushPlanner.reviewNotification(item, hideNames: hideNames)
-        enqueue { [weak self] in await self?.deliver([notification]) }
+        enqueue { [weak self] in
+            guard let self else { return }
+            await self.deliver(makeNotifications: { [PushPlanner.reviewNotification(item, hideNames: self.hideNames)] })
+        }
+    }
+
+    /// 새 페어링 요청을 대리 승인 권한이 있고 알림을 등록한 기기에만 바로 보낸다(issue #1).
+    /// `devices`는 모델의 허용 목록이다. 보낼 기기는 지금 알림 대상(`recipients`) 중 그 목록에서 권한이 켜진 것이다.
+    public func sendPairingRequest(_ request: PairRequestEvent, devices: [DeviceEntry]) {
+        guard isConfigured, host.isRunning else { return }
+        let targets = Self.pairingTargets(recipients: recipients, devices: devices)
+        guard !targets.isEmpty else { return }
+        let ids = Set(targets.map(\.id))
+        enqueue { [weak self] in
+            guard let self, self.isConfigured, self.host.isRunning else { return }
+            // 차례를 기다리는 사이 권한을 거뒀거나 기기를 뺐으면 그 기기에는 보내지 않는다.
+            let fresh = Self.pairingTargets(recipients: self.recipients, devices: self.host.devices).filter { ids.contains($0.id) }
+            guard !fresh.isEmpty else { return }
+            await self.deliver(
+                makeNotifications: { [PushPlanner.pairingNotification(request: request, hideNames: self.hideNames)] },
+                to: fresh,
+                resolveDevice: { device in
+                    // 각 기기에 보내기 직전에 최신 대리 승인 권한과 알림 등록 상태를 다시 확인한다.
+                    Self.pairingTargets(recipients: self.recipients, devices: self.host.devices).first { $0.id == device.id }
+                }
+            )
+        }
+    }
+
+    /// 대리 승인 알림을 받을 기기: 알림 대상 중 `devices`에서도 권한이 켜져 있고 알림을 등록한 기기.
+    nonisolated static func pairingTargets(recipients: [DeviceEntry], devices: [DeviceEntry]) -> [DeviceEntry] {
+        let allowed = Set(devices.filter { $0.canApprovePairing && $0.isPushRegistered }.map(\.id))
+        return recipients.filter { $0.canApprovePairing && $0.isPushRegistered && allowed.contains($0.id) }
     }
 
     /// 시험 알림을 보낸다. 결과는 `lastDelivery`에 남는다.
@@ -166,7 +199,7 @@ public final class PushModel {
             lastDelivery = Delivery(date: now(), text: testUnavailableReason ?? "", failed: true)
             return
         }
-        let task = enqueue { [weak self] in await self?.deliver([PushPlanner.test]) }
+        let task = enqueue { [weak self] in await self?.deliver(makeNotifications: { [PushPlanner.test] }) }
         await task.value
     }
 
@@ -189,24 +222,42 @@ public final class PushModel {
         return task
     }
 
-    private func deliver(_ notifications: [APNsNotification]) async {
-        guard let client, !notifications.isEmpty else { return }
+    /// `only`가 있으면 그 기기에만 보낸다. 없으면 알림 대상 전체(`recipients`).
+    /// `resolveDevice`가 있으면 각 기기에 보내기 직전에 최신 기기 상태를 다시 확인해, 없으면 건너뛴다.
+    private func deliver(
+        makeNotifications: @MainActor () -> [APNsNotification],
+        to only: [DeviceEntry]? = nil,
+        resolveDevice: (@MainActor (DeviceEntry) -> DeviceEntry?)? = nil
+    ) async {
+        guard let client else { return }
         let generation = clientGeneration
-        let targets = recipients
+        let targets = only ?? recipients
         guard !targets.isEmpty else { return }
         isSending = true
         defer { isSending = false }
         var sent = 0
+        var attempted = 0
         var failures: [String] = []
         var removed = 0
         var stopped = false
+        var lastSentNotifications: [APNsNotification] = []
         for device in targets {
             // 보내는 사이 키 설정이 바뀌었으면 들고 있던 클라이언트(예전 키)로 남은 기기에 보내지 않는다.
             guard generation == clientGeneration else {
                 stopped = true
                 break
             }
-            guard let registration = device.push else { continue }
+            let currentDevice: DeviceEntry
+            if let resolveDevice {
+                guard let resolved = resolveDevice(device) else { continue }
+                currentDevice = resolved
+            } else {
+                currentDevice = device
+            }
+            guard let registration = currentDevice.push else { continue }
+            let notifications = makeNotifications()
+            guard !notifications.isEmpty else { continue }
+            attempted += 1
             var deviceFailed = false
             for notification in notifications {
                 // 한 기기에 여러 개를 보내는 사이에도 키 설정이 바뀌었으면 멈춘다.
@@ -219,30 +270,34 @@ public final class PushModel {
                 case .sent:
                     continue
                 case .invalidToken:
-                    await host.removePush(deviceID: device.id, token: registration.token)
+                    await host.removePush(deviceID: currentDevice.id, token: registration.token)
                     removed += 1
                     deviceFailed = true
                 case .rejected(let status, let reason):
                     let code = String(status)
-                    failures.append(reason.isEmpty ? String(localized: "\(device.name): APNs가 거절했습니다(\(code))")
-                                                   : String(localized: "\(device.name): APNs가 거절했습니다(\(code) \(reason))"))
+                    failures.append(reason.isEmpty ? String(localized: "\(currentDevice.name): APNs가 거절했습니다(\(code))")
+                                                   : String(localized: "\(currentDevice.name): APNs가 거절했습니다(\(code) \(reason))"))
                     deviceFailed = true
                 case .networkFailure(let message):
-                    failures.append(String(localized: "\(device.name): APNs에 닿지 못했습니다(\(message))"))
+                    failures.append(String(localized: "\(currentDevice.name): APNs에 닿지 못했습니다(\(message))"))
                     deviceFailed = true
                 }
                 if deviceFailed { break }
             }
-            if !deviceFailed { sent += 1 }
+            if !deviceFailed {
+                sent += 1
+                lastSentNotifications = notifications
+            }
         }
+        guard attempted > 0 || stopped else { return }
         var parts: [String] = []
         if sent > 0 {
             let sentCount = String(sent)
-            if notifications.count == 1 {
-                let body = notifications[0].body
+            if lastSentNotifications.count == 1 {
+                let body = lastSentNotifications[0].body
                 parts.append(String(localized: "‘\(body)’ 알림을 \(sentCount)대에 보냈습니다."))
             } else {
-                let count = String(notifications.count)
+                let count = String(lastSentNotifications.count)
                 parts.append(String(localized: "알림 \(count)개을 \(sentCount)대에 보냈습니다."))
             }
         }
@@ -252,6 +307,6 @@ public final class PushModel {
         }
         parts += failures
         if stopped { parts.append(String(localized: "보내는 중에 키 설정이 바뀌어 나머지 기기에는 보내지 않았습니다.")) }
-        lastDelivery = Delivery(date: now(), text: parts.joined(separator: " "), failed: sent < targets.count)
+        lastDelivery = Delivery(date: now(), text: parts.joined(separator: " "), failed: stopped || sent < attempted)
     }
 }

@@ -81,6 +81,28 @@ public final class ProjectsModel {
     }
 
     public typealias PairingOpener = @MainActor () async -> Result<PairingInfo, PairingFailure>
+    /// 키 없는 앱 페어링 링크를 연다(`pair-app`). 키가 실린 제안은 돌려주지 않고 던진다.
+    public typealias AppPairingOpener = @MainActor @Sendable () async throws -> AgentAppPairingOffer
+
+    /// 에이전트가 연 키 없는 앱 페어링 링크(`pair-app` 응답의 `offer`).
+    public struct AppPairingInfo: Codable, Sendable, Hashable {
+        public static let usage = "RemoteDebug 앱이 이미 설치된 iPhone·iPad용 키 없는 페어링 링크입니다(5분 유효, Tailscale 키 미포함). 대상 기기가 이미 같은 tailnet에 연결돼 있어야 하며, 앱에서 링크를 열거나 붙여넣은 뒤 Mac 앱 또는 대리 승인이 허용된 기존 기기에서 6자리 확인 숫자를 대조해 직접 허용해야 페어링이 완료됩니다."
+        public var link: String
+        public var expiresAt: Date
+        /// 항상 true(Tailscale 키 없음).
+        public var keyless: Bool
+        /// 항상 true(사람이 확인 숫자를 맞춰 본 뒤 허용해야 한다).
+        public var requiresApproval: Bool
+        public var usage: String
+
+        public init(_ offer: AgentAppPairingOffer) {
+            link = offer.link
+            expiresAt = offer.expiresAt
+            keyless = true
+            requiresApproval = true
+            usage = Self.usage
+        }
+    }
 
     /// 허용을 기다리는 페어링 요청(에이전트 `requests` 명령).
     public struct PairRequestInfo: Codable, Sendable, Hashable {
@@ -101,8 +123,7 @@ public final class ProjectsModel {
         }
     }
 
-    /// 에이전트가 페어링 요청을 보고 답하는 통로.
-    /// 에이전트가 페어링 요청을 보는 통로. 목록과 거부만 있다: 허용은 Mac 앱 화면에서만 한다.
+    /// 에이전트가 페어링 요청을 보는 통로. 목록과 거부만 있다: 허용은 Mac 앱이나 대리 승인이 허용된 기존 기기에서만 한다.
     public struct PairingRequests: Sendable {
         public var list: @MainActor () -> [PairRequestInfo]
         /// 거부한 뒤 실패 안내. 성공하면 nil.
@@ -118,7 +139,7 @@ public final class ProjectsModel {
     }
 
     /// 에이전트가 허용하려 할 때의 오류.
-    static let approveInMacApp = "에이전트는 페어링을 허용할 수 없습니다. 사용자에게 RemoteDebug Mac 앱의 페어링 요청에서 직접 허용해 달라고 하세요."
+    static let approveInMacApp = "에이전트는 페어링을 허용할 수 없습니다. 사용자에게 RemoteDebug Mac 앱의 페어링 요청이나 대리 승인이 허용된 기존 기기에서 직접 허용해 달라고 하세요."
 
     /// 에이전트가 iPhone에 파일을 보내는 통로.
     public struct FileSharing: Sendable {
@@ -286,6 +307,7 @@ public final class ProjectsModel {
     @ObservationIgnored private let importDiagnostics: @MainActor (URL) async -> Result<String, DiagnosticsFailure>
     @ObservationIgnored private let hostStatus: @MainActor () -> HostStatus
     @ObservationIgnored private let openPairing: PairingOpener
+    @ObservationIgnored private let openAppPairing: AppPairingOpener?
     @ObservationIgnored private let pairingRequests: PairingRequests
     @ObservationIgnored private let fileSharing: FileSharing
     @ObservationIgnored private let reviewChannel: ReviewChannel
@@ -320,6 +342,7 @@ public final class ProjectsModel {
         scanner: DerivedDataScanner = .fromXcodeSettings(),
         hostStatus: @escaping @MainActor () -> HostStatus = { HostStatus(sharing: false, installPage: nil) },
         openPairing: @escaping PairingOpener = { .failure(PairingFailure(String(localized: "페어링을 열 수 없습니다."))) },
+        openAppPairing: AppPairingOpener? = nil,
         pairingRequests: PairingRequests = .unavailable,
         fileSharing: FileSharing = .unavailable,
         reviewChannel: ReviewChannel = .unavailable,
@@ -345,6 +368,7 @@ public final class ProjectsModel {
         self.scanner = scanner
         self.hostStatus = hostStatus
         self.openPairing = openPairing
+        self.openAppPairing = openAppPairing
         self.pairingRequests = pairingRequests
         self.fileSharing = fileSharing
         self.reviewChannel = reviewChannel
@@ -729,6 +753,8 @@ public final class ProjectsModel {
         var schemes: [String]?
         var report: Report?
         var pairing: PairingInfo?
+        /// `pair-app`이 연 키 없는 앱 페어링 링크.
+        var offer: AppPairingInfo?
         var requests: [PairRequestInfo]?
         var file: ResourceDescriptor?
         var files: [ResourceDescriptor]?
@@ -1038,10 +1064,24 @@ public final class ProjectsModel {
             case .failure(let failure):
                 return AgentResponse(ok: false, error: failure.message)
             }
+        case "pair-app":
+            // 키 없는 링크만 돌려준다. 허용은 사람이 Mac 앱이나 대리 승인 기기에서 확인 숫자를 맞춰 본 뒤에 한다.
+            guard let openAppPairing else { return AgentResponse(ok: false, error: "앱 페어링 링크를 열 수 없습니다.") }
+            do {
+                let offer = try await openAppPairing()
+                guard offer.keyless, AgentAppPairingOffer.isKeyless(link: offer.link) else {
+                    return AgentResponse(ok: false, error: "키 없는 페어링 링크를 만들지 못했습니다.")
+                }
+                return AgentResponse(ok: true, sharing: hostStatus().sharing, offer: AppPairingInfo(offer))
+            } catch is AgentAppPairingOffer.ValidationError {
+                return AgentResponse(ok: false, error: "키 없는 페어링 링크를 만들지 못했습니다.")
+            } catch {
+                return AgentResponse(ok: false, error: "앱 페어링 링크를 만들지 못했습니다. RemoteDebug Mac 앱에서 공유 상태와 오류를 확인해 주세요.")
+            }
         case "requests":
             return AgentResponse(ok: true, requests: pairingRequests.list())
         case "approve":
-            // 허용은 Mac 앱 화면에서만 한다. 통로에 허용이 없으므로 요청 id와 상관없이 같은 오류다.
+            // 허용은 Mac 앱이나 대리 승인이 허용된 기존 기기에서만 한다. 통로에 허용이 없으므로 요청 id와 상관없이 같은 오류다.
             return AgentResponse(ok: false, error: Self.approveInMacApp, requests: pairingRequests.list())
         case "deny":
             // 요청 id는 둘째 줄로 받는다.
@@ -1216,10 +1256,10 @@ enum AgentScript {
         """
         #!/bin/sh
         # RemoteDebug Mac 앱에 명령을 보낸다. 앱이 이 파일을 실행할 때마다 새로 쓴다.
-        # 사용법: rd status | pair | requests | deny <요청 id> | push <파일> [프로젝트] | link <주소> [이름] [프로젝트] | files [프로젝트] | unpush <파일 id> | review <검토 JSON 파일> | reviews [pending|held|done|all] [봇] | review-show <검토 id> | review-withdraw <검토 id> | review-redeliver <검토 id> | connect <경로> | schemes <경로> | build <경로> [스킴] [업데이트 내역|내역 파일] | feedback <경로> [메일] | update-setup <경로> | checklist <번들 ID> [항목 JSON 파일|clear] | reports [feedback|crash] [앱] | report <기록 id> | handled <기록 id> [undo] | issue <기록 id> [confirm] | issues | issue-target <경로>
+        # 사용법: rd status | pair | pair-app | requests | deny <요청 id> | push <파일> [프로젝트] | link <주소> [이름] [프로젝트] | files [프로젝트] | unpush <파일 id> | review <검토 JSON 파일> | reviews [pending|held|done|all] [봇] | review-show <검토 id> | review-withdraw <검토 id> | review-redeliver <검토 id> | connect <경로> | schemes <경로> | build <경로> [스킴] [업데이트 내역|내역 파일] | feedback <경로> [메일] | update-setup <경로> | checklist <번들 ID> [항목 JSON 파일|clear] | reports [feedback|crash] [앱] | report <기록 id> | handled <기록 id> [undo] | issue <기록 id> [confirm] | issues | issue-target <경로>
         dir=\(quoted(agentDir))
         bundle=\(quoted(bundleID))
-        [ $# -ge 1 ] || { echo "사용법: rd status | pair | requests | deny <요청 id> | push <파일> [프로젝트] | link <주소> [이름] [프로젝트] | files [프로젝트] | unpush <파일 id> | review <검토 JSON 파일> | reviews [pending|held|done|all] [봇] | review-show <검토 id> | review-withdraw <검토 id> | review-redeliver <검토 id> | connect <경로> | schemes <경로> | build <경로> [스킴] [업데이트 내역|내역 파일] | feedback <경로> [메일] | update-setup <경로> | checklist <번들 ID> [항목 JSON 파일|clear] | reports [feedback|crash] [앱] | report <기록 id> | handled <기록 id> [undo] | issue <기록 id> [confirm] | issues | issue-target <경로>" >&2; exit 2; }
+        [ $# -ge 1 ] || { echo "사용법: rd status | pair | pair-app | requests | deny <요청 id> | push <파일> [프로젝트] | link <주소> [이름] [프로젝트] | files [프로젝트] | unpush <파일 id> | review <검토 JSON 파일> | reviews [pending|held|done|all] [봇] | review-show <검토 id> | review-withdraw <검토 id> | review-redeliver <검토 id> | connect <경로> | schemes <경로> | build <경로> [스킴] [업데이트 내역|내역 파일] | feedback <경로> [메일] | update-setup <경로> | checklist <번들 ID> [항목 JSON 파일|clear] | reports [feedback|crash] [앱] | report <기록 id> | handled <기록 id> [undo] | issue <기록 id> [confirm] | issues | issue-target <경로>" >&2; exit 2; }
         cmd=$1
         path=${2:-}
         scheme=${3:-}
@@ -1275,6 +1315,7 @@ enum AgentScript {
         \(rd) build \(project) <스킴> <내역>  # 업데이트 내역(글이나 글이 든 파일 경로)을 붙여 게시. iPhone의 빌드 줄에 보인다
         \(rd) schemes \(project)          # 스킴 목록
         \(rd) status                      # 공유 중인지, 설치 페이지 주소, 연결한 프로젝트
+        \(rd) pair-app                    # RemoteDebug 앱이 있는 iPhone·iPad용 키 없는 페어링 링크(5분). 허용은 사람이 6자리 숫자를 맞춰 본 뒤 한다
         \(rd) push <파일> \(project)     # 파일을 iPhone RemoteDebug 앱의 이 프로젝트 구역으로 보낸다(프로젝트를 빼면 공통 구역)
         \(rd) link <주소> <이름> \(project)  # 링크(https://…, 앱스킴://…)를 이 프로젝트 구역으로 보낸다(이름은 ''로 비울 수 있다)
         \(rd) files \(project)           # 이 프로젝트 구역에 보낸 파일·링크(프로젝트를 빼면 전체)

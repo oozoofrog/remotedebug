@@ -20,6 +20,7 @@ extension HostLogic {
             case "crashes": 4 << 20
             case "agentRequest": 32 << 10
             case "push": 4 << 10
+            case "pairRequestDecide": 4 << 10
             case "reviewDecision": 128 << 10
             case "reviewDraft": 128 << 10
             default: 0
@@ -43,6 +44,7 @@ extension HostLogic {
         case ["v1", "agent", "requests"]: name = "agentRequest"; methods = ["POST"]
         case ["v1", "resources"]: name = "resources"
         case ["v1", "reviews"]: name = "reviews"
+        case ["v1", "pair-requests"]: name = "pairRequests"
         case ["v1", "devices", "self", "push-token"]: name = "push"; methods = ["PUT", "DELETE"]
         case ["v1", "pair", "request"] where !direct: name = "pair"; methods = ["POST"]
         case ["v1", "direct", "enroll"] where !direct: name = "enroll"; methods = ["POST"]
@@ -51,7 +53,9 @@ extension HostLogic {
             if path.count == 3 && path[0] == "v1" && path[1] == "resources" { name = "resource"; parameter = path[2] }
             // 검토 요청(addenda U): 두 리스너 모두 받는다.
             else if path.count == 3 && path[0] == "v1" && path[1] == "reviews" { name = "review"; parameter = path[2] }
-            else if path.count == 4 && path[0] == "v1" && path[1] == "reviews" && path[3] == "decision" {
+            else if path.count == 4 && path[0] == "v1" && path[1] == "pair-requests" && path[3] == "decide" {
+                name = "pairRequestDecide"; parameter = path[2]; methods = ["POST"]
+            } else if path.count == 4 && path[0] == "v1" && path[1] == "reviews" && path[3] == "decision" {
                 name = "reviewDecision"; parameter = path[2]; methods = ["POST"]
             } else if path.count == 4 && path[0] == "v1" && path[1] == "reviews" && path[3] == "draft" {
                 name = "reviewDraft"; parameter = path[2]; methods = ["PUT"]
@@ -95,6 +99,9 @@ extension HostLogic {
         let rawPath = String(request.target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
         let direct: Bool
         if case .direct = request.origin { direct = true } else { direct = false }
+        let cleaned = Self.cleanPath(rawPath)
+        let matched = Self.route(cleaned, direct: direct)
+        let isDelegatedPairing = matched?.name == "pairRequests" || matched?.name == "pairRequestDecide"
         var route: Route?
         var peer: HostPeer?
         var agentDevice: DeviceEntry?
@@ -106,9 +113,8 @@ extension HostLogic {
                 case .failure(let response): return response.value
                 }
             } else if case .tailnet(let identity) = request.origin { peer = identity }
-            if let refusal = requestOriginCheck(request, path: hostPercentDecode(rawPath) ?? rawPath) { return refusal }
-            let cleaned = Self.cleanPath(rawPath)
-            route = Self.route(cleaned, direct: direct)
+            if let refusal = requestOriginCheck(request, path: hostPercentDecode(rawPath) ?? rawPath, route: matched) { return refusal }
+            route = matched
             guard let route else { return failure(HostErrors.make("not_found")) }
             let method = request.method == "HEAD" ? "GET" : request.method
             guard route.methods.contains(method) else {
@@ -138,7 +144,7 @@ extension HostLogic {
             }
             return nil
         }
-        if let early { return withProtocol(early) }
+        if let early { return withProtocol(isDelegatedPairing ? withNoStore(early) : early) }
         guard let route, let peer else { return withProtocol(failure(HostErrors.make("internal"))) }
         var body: HostJSON?
         var rawBody = Data()
@@ -157,8 +163,12 @@ extension HostLogic {
                 case "reviewDraft": message = "검토 초안 본문을 읽을 수 없습니다."
                 default: message = "요청 본문이 올바른 JSON이 아닙니다."
                 }
-                return withProtocol(failure(HostErrors.make("bad_request", message)))
+                let response = failure(HostErrors.make("bad_request", message))
+                return withProtocol(isDelegatedPairing ? withNoStore(response) : response)
             }
+        }
+        if route.name == "pairRequests" || route.name == "pairRequestDecide" {
+            return withProtocol(await handleDelegatedPairing(route, peer: peer, rawBody: rawBody))
         }
         var verifiedBuild: UUID?
         if route.name == "createSession" || route.name == "cableInstall" {
@@ -181,9 +191,11 @@ extension HostLogic {
         }
     }
 
-    func requestOriginCheck(_ request: HostRequest, path: String) -> HostResponse? {
-        guard path.hasPrefix("/v1/"), ["POST", "PUT", "DELETE"].contains(request.method) else { return nil }
-        if request.contentLength > 0 {
+    func requestOriginCheck(_ request: HostRequest, path: String, route: Route?) -> HostResponse? {
+        let isMutation = path.hasPrefix("/v1/") && ["POST", "PUT", "DELETE"].contains(request.method)
+        let isSensitiveRead = route?.name == "pairRequests" && (request.method == "GET" || request.method == "HEAD")
+        guard isMutation || isSensitiveRead else { return nil }
+        if isMutation && request.contentLength > 0 {
             let mediaType = (request.header("content-type") ?? "").split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)[0]
                 .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard mediaType == "application/json" else { return failure(HostErrors.make("unsupported_media_type", "요청 본문은 application/json이어야 합니다.")) }
@@ -240,6 +252,13 @@ extension HostLogic {
     func withProtocol(_ response: HostResponse) -> HostResponse {
         var response = response
         response.headers.append(("X-RD-Protocol", "1"))
+        return response
+    }
+
+    func withNoStore(_ response: HostResponse) -> HostResponse {
+        guard !response.headers.contains(where: { $0.name.lowercased() == "cache-control" }) else { return response }
+        var response = response
+        response.headers.append(("Cache-Control", "no-store"))
         return response
     }
 

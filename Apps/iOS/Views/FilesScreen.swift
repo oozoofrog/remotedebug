@@ -47,8 +47,13 @@ struct FilesScreen: View {
     var state: PhoneViewState
     var actions: PhoneActions
     @Environment(\.openURL) private var openURL
+    @Environment(\.horizontalSizeClass) private var sizeClass
     /// "더 보기"로 펼친 칸.
     @State private var expanded: Set<String> = []
+    /// 좁은 화면에서 열린 상세 경로.
+    @State private var path: [FileItem.Route] = []
+    /// 넓은 화면(iPad)에서 오른쪽에 보이는 항목.
+    @State private var selection: FileItem.Route?
 
     private var items: [FileItem] { state.fileItems }
 
@@ -68,85 +73,158 @@ struct FilesScreen: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if state.host == nil {
-                    ContentUnavailableView {
-                        Label("페어링한 Mac 없음", systemImage: "laptopcomputer.slash")
-                    } description: {
-                        Text("빌드 탭에서 Mac과 페어링하면 Mac이 보낸 파일을 받을 수 있습니다.")
-                    }
-                } else {
-                    let downloading = items.filter(\.isDownloading)
-                    if !downloading.isEmpty {
-                        Section("받는 중") {
-                            ForEach(downloading) { item in
-                                NavigationLink(value: FileItem.Route.file(item.id)) { FileListRow(item: item) }
-                            }
-                        }
-                    }
-                    let areas = ResourceDescriptor.areas(state.resources)
-                    if areas.contains(where: { $0.project != nil }) {
-                        // 프로젝트 구역이 있으면 구역마다 한 칸(링크 먼저, 그다음 파일). 받는 중인 파일은 위 칸에 있다.
-                        let sections = areas.compactMap { area -> AreaRows? in
-                            let ids = Set(area.resources.map(\.id))
-                            let rows = AreaRows(area: area, links: area.resources.filter(\.isLink),
-                                                files: items.filter { !$0.isDownloading && ids.contains($0.resource?.id ?? "") })
-                            return rows.links.isEmpty && rows.files.isEmpty ? nil : rows
-                        }
-                        ForEach(sections) { section in
-                            Section {
-                                capped("links:" + section.id, section.links) { linkRow($0) }
-                                capped("files:" + section.id, section.files) { fileRow($0) }
-                            } header: {
-                                Text(section.area.title)
-                            } footer: {
-                                if state.tunnel != .connected, section.id == sections.last?.id {
-                                    Text("받으려면 RemoteDebug VPN을 켜야 합니다.")
-                                }
-                            }
-                        }
-                    } else {
-                        let links = state.resources.filter(\.isLink)
-                        if !links.isEmpty {
-                            Section("링크") {
-                                capped("links", links) { linkRow($0) }
-                            }
-                        }
-                        let fromMac = items.filter { $0.resource != nil && !$0.isDownloading }
-                        Section {
-                            if fromMac.isEmpty && downloading.isEmpty {
-                                Text("Mac 앱의 보낸 파일 화면에 파일을 끌어 놓으면 여기에 나타납니다.")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                            capped("files", fromMac) { fileRow($0) }
-                        } header: {
-                            Text("Mac에서 보낸 파일")
-                        } footer: {
-                            if state.tunnel != .connected {
-                                Text("받으려면 RemoteDebug VPN을 켜야 합니다.")
-                            }
+        Group {
+            if sizeClass == .regular {
+                // iPad: 왼쪽 목록, 오른쪽 상세.
+                NavigationSplitView {
+                    List(selection: $selection) { listContent }
+                        .modifier(FilesListChrome(state: state, actions: actions, listStyle: .sidebar))
+                } detail: {
+                    NavigationStack {
+                        if let selection {
+                            destination(selection)
+                                .id(selection)
+                        } else {
+                            ContentUnavailableView("파일을 고르세요", systemImage: "doc.on.doc",
+                                                   description: Text("왼쪽 목록에서 파일이나 링크를 고르면 여기에 보입니다."))
                         }
                     }
                 }
-                let local = items.filter { $0.resource == nil }
-                if !local.isEmpty {
-                    Section {
-                        capped("local", local) { item in
-                            NavigationLink(value: FileItem.Route.file(item.id)) { FileListRow(item: item) }
-                                .swipeActions {
-                                    Button("지우기", role: .destructive) { actions.deleteReceivedFile(item.name) }
-                                }
-                        }
-                    } header: {
-                        Text("이 iPhone에만 있는 파일")
-                    } footer: {
-                        Text("Mac 목록에서 빠졌거나 파일 앱에서 넣은 파일입니다.")
+            } else {
+                NavigationStack(path: $path) {
+                    List { listContent }
+                        .modifier(FilesListChrome(state: state, actions: actions, listStyle: .insetGrouped))
+                        .navigationDestination(for: FileItem.Route.self) { destination($0) }
+                }
+            }
+        }
+        .onChange(of: path) { _, newPath in
+            guard sizeClass != .regular else { return }
+            let target = newPath.last
+            if selection != target { selection = target }
+        }
+        .onChange(of: selection) { _, newSelection in
+            guard sizeClass == .regular else { return }
+            let expected = newSelection.map { [$0] } ?? []
+            if path != expected { path = expected }
+        }
+        .onChange(of: sizeClass) { _, newClass in
+            // Slide Over·Split View 전환 시 보던 파일·링크를 이어서 보인다.
+            if newClass == .regular {
+                selection = path.last
+            } else {
+                let expected = selection.map { [$0] } ?? []
+                if path != expected { path = expected }
+            }
+        }
+    }
+
+    @ViewBuilder private func destination(_ route: FileItem.Route) -> some View {
+        switch route {
+        case .file(let id):
+            if let item = items.first(where: { $0.id == id }) {
+                FileDetailView(item: item, actions: actions, tunnelConnected: state.tunnel == .connected)
+            } else {
+                ContentUnavailableView("파일이 목록에서 빠졌습니다", systemImage: "doc.questionmark")
+            }
+        case .link(let id):
+            if let link = state.resources.first(where: { $0.id == id }) {
+                LinkDetailView(resource: link)
+            } else {
+                ContentUnavailableView("링크가 목록에서 빠졌습니다", systemImage: "link")
+            }
+        }
+    }
+
+    @ViewBuilder private var listContent: some View {
+        if state.host == nil {
+            ContentUnavailableView {
+                Label("페어링한 Mac 없음", systemImage: "laptopcomputer.slash")
+            } description: {
+                Text("빌드 탭에서 Mac과 페어링하면 Mac이 보낸 파일을 받을 수 있습니다.")
+            }
+        } else {
+            let downloading = items.filter(\.isDownloading)
+            if !downloading.isEmpty {
+                Section("받는 중") {
+                    ForEach(downloading) { item in
+                        NavigationLink(value: FileItem.Route.file(item.id)) { FileListRow(item: item) }
                     }
                 }
             }
-            .listStyle(.insetGrouped)
+            let areas = ResourceDescriptor.areas(state.resources)
+            if areas.contains(where: { $0.project != nil }) {
+                // 프로젝트 구역이 있으면 구역마다 한 칸(링크 먼저, 그다음 파일). 받는 중인 파일은 위 칸에 있다.
+                let sections = areas.compactMap { area -> AreaRows? in
+                    let ids = Set(area.resources.map(\.id))
+                    let rows = AreaRows(area: area, links: area.resources.filter(\.isLink),
+                                        files: items.filter { !$0.isDownloading && ids.contains($0.resource?.id ?? "") })
+                    return rows.links.isEmpty && rows.files.isEmpty ? nil : rows
+                }
+                ForEach(sections) { section in
+                    Section {
+                        capped("links:" + section.id, section.links) { linkRow($0) }
+                        capped("files:" + section.id, section.files) { fileRow($0) }
+                    } header: {
+                        Text(section.area.title)
+                    } footer: {
+                        if state.tunnel != .connected, section.id == sections.last?.id {
+                            Text("받으려면 RemoteDebug VPN을 켜야 합니다.")
+                        }
+                    }
+                }
+            } else {
+                let links = state.resources.filter(\.isLink)
+                if !links.isEmpty {
+                    Section("링크") {
+                        capped("links", links) { linkRow($0) }
+                    }
+                }
+                let fromMac = items.filter { $0.resource != nil && !$0.isDownloading }
+                Section {
+                    if fromMac.isEmpty && downloading.isEmpty {
+                        Text("Mac 앱의 보낸 파일 화면에 파일을 끌어 놓으면 여기에 나타납니다.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    capped("files", fromMac) { fileRow($0) }
+                } header: {
+                    Text("Mac에서 보낸 파일")
+                } footer: {
+                    if state.tunnel != .connected {
+                        Text("받으려면 RemoteDebug VPN을 켜야 합니다.")
+                    }
+                }
+            }
+        }
+        let local = items.filter { $0.resource == nil }
+        if !local.isEmpty {
+            Section {
+                capped("local", local) { item in
+                    NavigationLink(value: FileItem.Route.file(item.id)) { FileListRow(item: item) }
+                        .swipeActions {
+                            Button("지우기", role: .destructive) { actions.deleteReceivedFile(item.name) }
+                        }
+                }
+            } header: {
+                Text("이 iPhone에만 있는 파일")
+            } footer: {
+                Text("Mac 목록에서 빠졌거나 파일 앱에서 넣은 파일입니다.")
+            }
+        }
+    }
+}
+
+/// 파일 목록의 공통 꾸밈: 목록 모양, 당겨서 새로 고침, 제목, 파일 앱 단추.
+private struct FilesListChrome<Style: ListStyle>: ViewModifier {
+    var state: PhoneViewState
+    var actions: PhoneActions
+    var listStyle: Style
+    @Environment(\.openURL) private var openURL
+
+    func body(content: Content) -> some View {
+        content
+            .listStyle(listStyle)
             .refreshable {
                 if state.host != nil { await actions.refresh() }
             }
@@ -162,23 +240,6 @@ struct FilesScreen: View {
                     }
                 }
             }
-            .navigationDestination(for: FileItem.Route.self) { route in
-                switch route {
-                case .file(let id):
-                    if let item = items.first(where: { $0.id == id }) {
-                        FileDetailView(item: item, actions: actions, tunnelConnected: state.tunnel == .connected)
-                    } else {
-                        ContentUnavailableView("파일이 목록에서 빠졌습니다", systemImage: "doc.questionmark")
-                    }
-                case .link(let id):
-                    if let link = state.resources.first(where: { $0.id == id }) {
-                        LinkDetailView(resource: link)
-                    } else {
-                        ContentUnavailableView("링크가 목록에서 빠졌습니다", systemImage: "link")
-                    }
-                }
-            }
-        }
     }
 }
 

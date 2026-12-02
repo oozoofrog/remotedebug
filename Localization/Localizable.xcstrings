@@ -1304,6 +1304,90 @@
         }
       }
     },
+    "%@ 기기가 '%@' 페어링 요청을 거부했습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ denied the pairing request from '%2$@'."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@が「%2$@」のペアリングリクエストを拒否しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 拒绝了“%2$@”的配对请求。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 已拒絕「%2$@」的配對請求。"
+          }
+        }
+      }
+    },
+    "%@ 기기가 '%@' 페어링 요청을 허용했습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ approved the pairing request from '%2$@'."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@が「%2$@」のペアリングリクエストを許可しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 允许了“%2$@”的配对请求。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 已允許「%2$@」的配對請求。"
+          }
+        }
+      }
+    },
+    "%@ 기기가 페어링을 요청했습니다": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ requested pairing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@がペアリングをリクエストしました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 请求配对"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 要求配對"
+          }
+        }
+      }
+    },
     "%@ 기기를 허용 목록에 추가했습니다.": {
       "localizations": {
         "en": {
@@ -1328,6 +1412,62 @@
           "stringUnit": {
             "state": "translated",
             "value": "已將 %@ 裝置加入允許清單。"
+          }
+        }
+      }
+    },
+    "%@ 기기에 페어링 대리 승인을 허락했습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allowed delegated pairing approval for %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@にペアリング代理承認を許可しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已允许 %@ 代理批准配对。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已允許 %@ 代理核准配對。"
+          }
+        }
+      }
+    },
+    "%@ 기기의 페어링 대리 승인을 거두었습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revoked delegated pairing approval for %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@のペアリング代理承認を取り消しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已撤销 %@ 的配对代理批准权限。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已撤銷 %@ 的配對代理核准權限。"
           }
         }
       }
@@ -1866,6 +2006,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "拒絕 %@ 的配對"
+          }
+        }
+      }
+    },
+    "%@ 페어링 대리 승인": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delegated pairing approval for %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@のペアリング代理承認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 的配对代理批准"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 的配對代理核准"
           }
         }
       }
@@ -3142,6 +3310,62 @@
           "stringUnit": {
             "state": "translated",
             "value": "將向 %1$@ 要求配對。此連結可能來自其他 App 或網頁，請僅在它是您親自開啟的 Mac App 中的連結時繼續。在新的 Mac 核准之前，會繼續使用目前的 Mac (%2$@)。"
+          }
+        }
+      }
+    },
+    "%@에 페어링을 요청합니다. 이 링크에는 1회용 Tailscale 인증 키가 포함되어 있어 진행하면 이 기기의 VPN이 연결되거나 바뀔 수 있습니다. 직접 받은 Mac 앱의 링크일 때만 진행하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requesting pairing with %@. This link includes a one-time Tailscale auth key, so continuing may connect or switch this device's VPN. Continue only if it's a link you received directly from the Mac app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@にペアリングをリクエストします。このリンクには1回限りのTailscale認証キーが含まれているため、続けるとこのデバイスのVPNが接続または切り替わることがあります。Macアプリから直接受け取ったリンクである場合のみ続けてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将向 %@ 请求配对。此链接包含一次性 Tailscale 认证密钥，继续操作可能会连接或切换此设备的 VPN。请仅在这是您直接从 Mac App 收到的链接时继续。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將向 %@ 要求配對。此連結包含一次性 Tailscale 驗證金鑰，繼續操作可能會連線或切換此裝置的 VPN。請僅在這是您直接從 Mac App 收到的連結時繼續。"
+          }
+        }
+      }
+    },
+    "%@에 페어링을 요청합니다. 직접 받은 Mac 앱의 링크일 때만 진행하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requesting pairing with %@. Continue only if it's a link you received directly from the Mac app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@にペアリングをリクエストします。Macアプリから直接受け取ったリンクである場合のみ続けてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将向 %@ 请求配对。请仅在这是您直接从 Mac App 收到的链接时继续。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將向 %@ 要求配對。請僅在這是您直接從 Mac App 收到的連結時繼續。"
           }
         }
       }
@@ -6119,6 +6343,34 @@
         }
       }
     },
+    "Mac 앱의 기기 화면에서 이 기기의 페어링 대리 승인을 켜야 요청을 확인할 수 있습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Delegated Pairing Approval for this device on the Mac app's Devices screen to view requests."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macアプリのデバイス画面でこのデバイスのペアリング代理承認をオンにすると、リクエストを確認できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在 Mac App 的“设备”屏幕上为此设备开启“配对代理批准”以查看请求。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請在 Mac App 的「裝置」畫面上為此裝置開啟「配對代理核准」，才能查看請求。"
+          }
+        }
+      }
+    },
     "Mac 앱의 보낸 파일 화면에 파일을 끌어 놓으면 여기에 나타납니다.": {
       "localizations": {
         "en": {
@@ -7909,6 +8161,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mac 的回應與配對流程不符，已停止。請將 Mac App 和此 App 都更新到最新版本。"
+          }
+        }
+      }
+    },
+    "Mac이나 다른 기기에서 받은 페어링 링크를 붙여넣으세요. 직접 받은 링크일 때만 진행하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste the pairing link you received from the Mac or another device. Continue only if you received the link directly."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macや他のデバイスから受け取ったペアリングリンクをペーストしてください。直接受け取ったリンクである場合のみ続けてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请粘贴从 Mac 或其他设备收到的配对链接。仅在这是您直接收到的链接时继续。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請貼上從 Mac 或其他裝置收到的配對連結。僅在這是您直接收到的連結時繼續。"
           }
         }
       }
@@ -13726,6 +14006,34 @@
         }
       }
     },
+    "remotedebug://pair#…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "remotedebug://pair#…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "remotedebug://pair#…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "remotedebug://pair#…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "remotedebug://pair#…"
+          }
+        }
+      }
+    },
     "reviewUrl은 8KiB 이하의 https 주소여야 합니다.": {
       "localizations": {
         "en": {
@@ -16690,6 +16998,34 @@
         }
       }
     },
+    "계정": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アカウント"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账户"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "帳號"
+          }
+        }
+      }
+    },
     "고급": {
       "localizations": {
         "en": {
@@ -19144,6 +19480,34 @@
         }
       }
     },
+    "노드": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Node"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ノード"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "节点"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "節點"
+          }
+        }
+      }
+    },
     "노드 묶음": {
       "localizations": {
         "en": {
@@ -19336,6 +19700,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "已開啟其他 VPN。開啟此 App 的 VPN 後會繼續配對。"
+          }
+        }
+      }
+    },
+    "다른 iPhone·iPad가 이 Mac에 페어링을 요청하면 이 기기에서 허용하거나 거부합니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow or deny pairing requests from other iPhones and iPads to this Mac from this device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "他のiPhoneやiPadがこのMacにペアリングをリクエストしたとき、このデバイスから許可または拒否できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当其他 iPhone 或 iPad 请求与此 Mac 配对时，可在此设备上允许或拒绝。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "當其他 iPhone 或 iPad 要求與此 Mac 配對時，可在此裝置上允許或拒絕。"
           }
         }
       }
@@ -20382,6 +20774,34 @@
         }
       }
     },
+    "대기 중 %lld건": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld pending"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "承認待ち %lld件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待处理 %lld 项"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待處理 %lld 項"
+          }
+        }
+      }
+    },
     "대기 중인 검토가 없습니다.": {
       "extractionState": "stale",
       "localizations": {
@@ -20407,6 +20827,90 @@
           "stringUnit": {
             "state": "translated",
             "value": "沒有待處理的審閱。"
+          }
+        }
+      }
+    },
+    "대기 중인 페어링 요청이 없습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No pending pairing requests."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "承認待ちのペアリングリクエストはありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有待处理的配对请求。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有待處理的配對請求。"
+          }
+        }
+      }
+    },
+    "대리 승인": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delegated Approval"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理承認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理批准"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理核准"
+          }
+        }
+      }
+    },
+    "대리 승인 권한": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delegated Approval Permission"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理承認権限"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理批准权限"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理核准權限"
           }
         }
       }
@@ -21859,6 +22363,62 @@
           "stringUnit": {
             "state": "translated",
             "value": "过期"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已過期"
+          }
+        }
+      }
+    },
+    "만료된 페어링 링크입니다. Mac에서 QR 코드나 링크를 새로 여세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This pairing link has expired. Open a new QR code or link on the Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このペアリングリンクは期限切れです。Macで新しいQRコードまたはリンクを開いてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此配对链接已过期。请在 Mac 上打开新的二维码或链接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此配對連結已過期。請在 Mac 上開啟新的 QR 碼或連結。"
+          }
+        }
+      }
+    },
+    "만료됨": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expired"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "期限切れ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已过期"
           }
         },
         "zh-Hant": {
@@ -25853,6 +26413,74 @@
         }
       }
     },
+    "새 기기 페어링 요청 %lld건": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld new device pairing request"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld new device pairing requests"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいデバイスのペアリングリクエスト %lld件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个新设备配对请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 個新裝置配對請求"
+          }
+        }
+      }
+    },
+    "새 기기 화면의 숫자 6자리와 같을 때만 허용하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow only if it matches the 6-digit number on the new device's screen."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいデバイスの画面に表示された6桁の番号と同じときだけ許可してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅当与新设备屏幕上显示的 6 位数字相同时才允许。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅在與新裝置畫面上顯示的 6 位數字相同時才允許。"
+          }
+        }
+      }
+    },
     "새 내용": {
       "localizations": {
         "en": {
@@ -26197,6 +26825,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "有新的檔案"
+          }
+        }
+      }
+    },
+    "새 페어링 요청이 있습니다": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is a new pairing request"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいペアリングリクエストがあります"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有新的配对请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有新的配對請求"
           }
         }
       }
@@ -27435,6 +28091,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "已複製安裝頁面連結。"
+          }
+        }
+      }
+    },
+    "설치 페이지 요청": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Page Request"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "インストールページからのリクエスト"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装页面请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安裝頁面請求"
           }
         }
       }
@@ -30158,6 +30842,34 @@
         }
       }
     },
+    "앱 QR 요청": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App QR Request"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリQRリクエスト"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App 二维码请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App QR 碼請求"
+          }
+        }
+      }
+    },
     "앱 딥 링크는 그 스킴을 등록한 앱이 설치돼 있어야 열립니다.": {
       "localizations": {
         "en": {
@@ -32512,6 +33224,62 @@
         }
       }
     },
+    "왼쪽 목록에서 파일이나 링크를 고르면 여기에 보입니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a file or link from the list on the left to view it here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左のリストからファイルまたはリンクを選ぶとここに表示されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从左侧列表中选择文件或链接即可在此查看。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從左側列表中選擇檔案或連結即可在此檢視。"
+          }
+        }
+      }
+    },
+    "왼쪽 목록에서 항목을 고르면 여기에 보입니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose an item from the list on the left to view it here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左のリストから項目を選ぶとここに表示されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从左侧列表中选择项目即可在此查看。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從左側列表中選擇項目即可在此檢視。"
+          }
+        }
+      }
+    },
     "요약": {
       "localizations": {
         "en": {
@@ -34792,6 +35560,62 @@
         }
       }
     },
+    "이 기기는 Mac에서 페어링 대리 승인 권한이 꺼져 있습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delegated pairing approval is turned off for this device on the Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスではMacでペアリング代理承認の権限がオフになっています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上已关闭此设备的配对代理批准权限。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上已關閉此裝置的配對代理核准權限。"
+          }
+        }
+      }
+    },
+    "이 기기는 페어링 대리 승인 권한이 없습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device doesn't have permission for delegated pairing approval."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスにはペアリング代理承認の権限がありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此设备没有配对代理批准权限。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此裝置沒有配對代理核准權限。"
+          }
+        }
+      }
+    },
     "이 기기에서는 VPN 확장을 쓸 수 없습니다(시뮬레이터).": {
       "localizations": {
         "en": {
@@ -36030,6 +36854,34 @@
         }
       }
     },
+    "이미 다른 기기에서 처리되었거나 처리 중인 요청입니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request is already being handled or was handled on another device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このリクエストはすでに別のデバイスで処理されたか、処理中です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此请求已在其他设备上处理或正在处理中。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此請求已在其他裝置上處理或正在處理中。"
+          }
+        }
+      }
+    },
     "이미 받은 요청입니다.": {
       "localizations": {
         "en": {
@@ -36138,6 +36990,62 @@
           "stringUnit": {
             "state": "translated",
             "value": "已在執行的 RemoteDebug 正在使用相同的檔案夾。請使用執行中的 App,或結束該 App 後再重新執行。"
+          }
+        }
+      }
+    },
+    "이미 처리 중이거나 처리한 페어링 요청입니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This pairing request is already being handled or has been handled."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このペアリングリクエストはすでに処理中または処理済みです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此配对请求正在处理或已处理。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此配對請求正在處理或已處理。"
+          }
+        }
+      }
+    },
+    "이미 처리되었거나 만료된 요청입니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request has already been handled or has expired."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このリクエストはすでに処理されたか、期限切れです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此请求已处理或已过期。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此請求已處理或已過期。"
           }
         }
       }
@@ -39235,6 +40143,34 @@
         }
       }
     },
+    "제어 서버가 바뀌어 %@ 기기를 허용 목록에 넣지 않았습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The control server changed, so %@ wasn't added to the allow list."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コントロールサーバが変更されたため、%@を許可リストに追加しませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由于控制服务器已更改，未将 %@ 添加到允许列表。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "控制伺服器已變更，因此未將 %@ 加入允許列表。"
+          }
+        }
+      }
+    },
     "제어 서버가 바뀌어 %@ 기기를 허용 목록에 넣지 않았습니다. 지금 서버에서 다시 페어링하세요.": {
       "localizations": {
         "en": {
@@ -42038,6 +42974,34 @@
         }
       }
     },
+    "켜면 이 기기에서 다른 기기의 페어링 요청을 보고 6자리 확인 숫자를 맞춰 본 뒤 허용·거부할 수 있습니다. 끄면 바로 막힙니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When on, this device can view pairing requests from other devices and allow or deny them after matching the 6-digit confirmation number. Turning it off revokes access immediately."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンにすると、このデバイスで他のデバイスのペアリングリクエストを確認し、6桁の確認番号を照合してから許可または拒否できます。オフにするとすぐに無効になります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启后，此设备可查看其他设备的配对请求，并在核对 6 位确认数字后允许或拒绝。关闭后立即生效。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟後，此裝置可查看其他裝置的配對請求，並在核對 6 位確認數字後允許或拒絕。關閉後立即停用。"
+          }
+        }
+      }
+    },
     "켜면 페어링한 iPhone이 Debug 빌드에서 바로 보낸 피드백을 받는 대로 올립니다(프로젝트마다 한 시간에 %lld개까지). 꺼 두면 크래시·피드백 화면의 \"이슈로 등록…\"에서 내용을 확인한 뒤 올립니다. 메일에 붙어 온 진단 파일에서 넣은 기록은 켜 두어도 저절로 올리지 않습니다.": {
       "localizations": {
         "en": {
@@ -43194,6 +44158,34 @@
         }
       }
     },
+    "클립보드에 페어링 링크가 없습니다. 받은 링크를 아래에 붙여넣으세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is no pairing link on the clipboard. Paste the link you received below."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クリップボードにペアリングリンクがありません。受け取ったリンクを下にペーストしてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴板中没有配对链接。请将收到的链接粘贴到下方。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪貼板中沒有配對連結。請將收到的連結貼到下方。"
+          }
+        }
+      }
+    },
     "키 만들어짐": {
       "localizations": {
         "en": {
@@ -43218,6 +44210,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "已建立金鑰"
+          }
+        }
+      }
+    },
+    "키 없는 페어링 링크를 만들지 못해 제안을 닫았습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closed the offer because a keyless pairing link couldn't be created."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キーなしのペアリングリンクを作成できなかったため、オファーを閉じました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能创建无密钥配对链接，已关闭该配对邀请。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法建立無金鑰配對連結，已關閉該配對邀請。"
           }
         }
       }
@@ -44187,6 +45207,34 @@
         }
       }
     },
+    "파일을 고르세요": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a File"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルを選択"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择文件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇檔案"
+          }
+        }
+      }
+    },
     "파일을 보낼 수 없습니다.": {
       "localizations": {
         "en": {
@@ -44833,6 +45881,118 @@
         }
       }
     },
+    "페어링 대리 승인": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delegated Pairing Approval"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング代理承認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对代理批准"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配對代理核准"
+          }
+        }
+      }
+    },
+    "페어링 대리 승인 설정을 적용하지 못했습니다: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't apply the delegated pairing approval setting: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング代理承認の設定を適用できませんでした: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法应用配对代理批准设置：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法套用配對代理核准設定：%@"
+          }
+        }
+      }
+    },
+    "페어링 대리 승인이 꺼져 있습니다": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delegated Pairing Approval Is Off"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング代理承認がオフです"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对代理批准已关闭"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配對代理核准已關閉"
+          }
+        }
+      }
+    },
+    "페어링 링크": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairing Link"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリングリンク"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对链接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配對連結"
+          }
+        }
+      }
+    },
     "페어링 링크 복사": {
       "localizations": {
         "en": {
@@ -44861,6 +46021,34 @@
         }
       }
     },
+    "페어링 링크 붙여넣기": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste Pairing Link"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリングリンクをペースト"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴配对链接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "貼上配對連結"
+          }
+        }
+      }
+    },
     "페어링 링크가 손상되었습니다. Mac에서 QR 코드를 새로 여세요.": {
       "localizations": {
         "en": {
@@ -44885,6 +46073,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "配對連結已損毀。請在 Mac 上重新開啟 QR 碼。"
+          }
+        }
+      }
+    },
+    "페어링 링크를 만들지 못했습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't create a pairing link."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリングリンクを作成できませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法创建配对链接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法建立配對連結。"
           }
         }
       }
@@ -44945,6 +46161,34 @@
         }
       }
     },
+    "페어링 승인 요청": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairing Approval Requests"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング承認リクエスト"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对批准请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配對核准請求"
+          }
+        }
+      }
+    },
     "페어링 요청": {
       "localizations": {
         "en": {
@@ -44973,6 +46217,34 @@
         }
       }
     },
+    "페어링 요청 보기": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View Pairing Request"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリングリクエストを表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看配对请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檢視配對請求"
+          }
+        }
+      }
+    },
     "페어링 요청에 답할 수 없습니다.": {
       "localizations": {
         "en": {
@@ -44997,6 +46269,62 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法回覆配對請求。"
+          }
+        }
+      }
+    },
+    "페어링 요청을 불러오는 중…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading pairing requests…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリングリクエストを読み込み中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在载入配对请求…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在載入配對請求…"
+          }
+        }
+      }
+    },
+    "페어링 요청을 불러오지 못했습니다": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't Load Pairing Requests"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリングリクエストを読み込めませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法载入配对请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法載入配對請求"
           }
         }
       }

@@ -70,6 +70,25 @@ public enum PushPlanner {
         static let reviewTitle = "검토 요청"
         static let reviewRevisionTitle = "검토 요청 (수정본)"
         static let reviewHidden = "새 검토 요청이 있습니다"
+        static let pairingTitle = "페어링 요청"
+        static let pairingBody = "%@ 기기가 페어링을 요청했습니다"
+        static let pairingHidden = "새 페어링 요청이 있습니다"
+    }
+
+    /// 대리 승인할 페어링 요청 알림(issue #1). 묶지 않고 바로 보낸다.
+    /// 6자리 확인 숫자는 절대 싣지 않는다: 승인 기기는 앱 안에서 인증된 TLS 연결로 숫자를 받아 대조한다.
+    /// 이름을 숨겨도 요청 id는 싣는다(앱이 그 요청을 연다. id는 내용을 드러내지 않는다).
+    public static func pairingNotification(request: PairRequestEvent, hideNames: Bool) -> APNsNotification {
+        let threadID = "pairing-\(request.requestId)"
+        if hideNames {
+            return APNsNotification(title: "RemoteDebug", body: String(localized: "새 페어링 요청이 있습니다"), kind: .pairing,
+                                    id: request.requestId, category: .pairing, bodyLocKey: Key.pairingHidden, threadID: threadID)
+        }
+        let trimmed = request.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = String((trimmed.isEmpty ? request.nodeName : trimmed).prefix(80))
+        return APNsNotification(title: String(localized: "페어링 요청"), body: String(localized: "\(name) 기기가 페어링을 요청했습니다"),
+                                kind: .pairing, id: request.requestId, category: .pairing, titleLocKey: Key.pairingTitle,
+                                bodyLocKey: Key.pairingBody, bodyLocArgs: [name], threadID: threadID)
     }
 
     /// 검토 요청 알림(docs/protocol-addenda.md U.7). 묶지 않고 바로 보낸다.

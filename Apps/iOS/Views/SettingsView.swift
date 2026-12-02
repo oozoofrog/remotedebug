@@ -6,8 +6,10 @@ import SwiftUI
 struct SettingsView: View {
     var state: SettingsViewState
     var actions: SettingsActions
+    var onOpenPairRequests: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.pairingApprovalModel) private var pairingModel
     @State private var confirmsForget = false
     @State private var controlURLDraft: String
     @State private var controlURLInvalid = false
@@ -20,9 +22,10 @@ struct SettingsView: View {
     @State private var pushDenied = false
     @State private var savingPush = false
 
-    init(state: SettingsViewState, actions: SettingsActions) {
+    init(state: SettingsViewState, actions: SettingsActions, onOpenPairRequests: @escaping () -> Void = {}) {
         self.state = state
         self.actions = actions
+        self.onOpenPairRequests = onOpenPairRequests
         _controlURLDraft = State(initialValue: state.controlURL)
         _onDemand = State(initialValue: state.onDemand)
         _pushOn = State(initialValue: state.pushEnabled)
@@ -32,6 +35,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 macSection
+                pairRequestsSection
                 if let status = state.pushStatus {
                     pushSection(status)
                 }
@@ -82,6 +86,36 @@ struct SettingsView: View {
             } else {
                 Text("페어링한 Mac이 없습니다.")
                     .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: 페어링 승인
+
+    @ViewBuilder
+    private var pairRequestsSection: some View {
+        if let pairingModel, pairingModel.canApprovePairing || !pairingModel.pendingPairRequests.isEmpty {
+            Section {
+                Button {
+                    onOpenPairRequests()
+                } label: {
+                    LabeledContent {
+                        let count = pairingModel.pendingPairRequests.count
+                        if count > 0 {
+                            Text("\(count)")
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                                .background(.orange, in: Capsule())
+                                .accessibilityLabel("대기 중 \(count)건")
+                        }
+                    } label: {
+                        Label("페어링 승인 요청", systemImage: "person.badge.key")
+                    }
+                }
+            } footer: {
+                Text("다른 iPhone·iPad가 이 Mac에 페어링을 요청하면 이 기기에서 허용하거나 거부합니다.")
             }
         }
     }

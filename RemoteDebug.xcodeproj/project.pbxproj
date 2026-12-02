@@ -157,6 +157,7 @@
 		AA2026120200020000000004 /* ReviewVerificationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000004 /* ReviewVerificationViews.swift */; };
 		AA2026120200020000000005 /* ReviewWebBundleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000005 /* ReviewWebBundleView.swift */; };
 		AA2026120200020000000103 /* VideoOverlayPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000103 /* VideoOverlayPlayer.swift */; };
+		AA2026120200020000000104 /* PendingPairRequestsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000104 /* PendingPairRequestsSheet.swift */; };
 		AA2026120200020000000101 /* MediaStreamLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000101 /* MediaStreamLoader.swift */; };
 		AA2026120200020000000102 /* MediaStreamLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000102 /* MediaStreamLoaderTests.swift */; };
 /* End PBXBuildFile section */
@@ -322,6 +323,7 @@
 		AA2026120200010000000004 /* ReviewVerificationViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewVerificationViews.swift; sourceTree = "<group>"; };
 		AA2026120200010000000005 /* ReviewWebBundleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewWebBundleView.swift; sourceTree = "<group>"; };
 		AA2026120200010000000103 /* VideoOverlayPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoOverlayPlayer.swift; sourceTree = "<group>"; };
+		AA2026120200010000000104 /* PendingPairRequestsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingPairRequestsSheet.swift; sourceTree = "<group>"; };
 		AA2026120200010000000101 /* MediaStreamLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaStreamLoader.swift; sourceTree = "<group>"; };
 		AA2026120200010000000102 /* MediaStreamLoaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaStreamLoaderTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -581,6 +583,7 @@
 				D7D4B37437E0B4AB93FB1D15 /* SettingsView.swift */,
 				E023D39B33997EFA7B1C98FB /* VPNCard.swift */,
 				AA2026120200010000000103 /* VideoOverlayPlayer.swift */,
+				AA2026120200010000000104 /* PendingPairRequestsSheet.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -1125,6 +1128,7 @@
 				A1EB39BA7224506F3CC72821 /* UIKitURLOpener.swift in Sources */,
 				43881793B982FB6B9B5E07D6 /* VPNCard.swift in Sources */,
 				AA2026120200020000000103 /* VideoOverlayPlayer.swift in Sources */,
+				AA2026120200020000000104 /* PendingPairRequestsSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1236,7 +1240,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 75;
+				CURRENT_PROJECT_VERSION = 76;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1335,7 +1339,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(RD_BUNDLE_PREFIX).RemoteDebugPhone.Widgets";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -1358,7 +1362,7 @@
 				PRODUCT_NAME = RemoteDebug;
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(RD_EXTRA_SWIFT_CONDITIONS)";
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -1442,7 +1446,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(RD_BUNDLE_PREFIX).RemoteDebugVPN";
 				PRODUCT_NAME = RemoteDebugVPN;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -1465,7 +1469,7 @@
 				PRODUCT_NAME = RemoteDebug;
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(RD_EXTRA_SWIFT_CONDITIONS)";
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -1527,7 +1531,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(RD_BUNDLE_PREFIX).RemoteDebugVPN";
 				PRODUCT_NAME = RemoteDebugVPN;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -1586,7 +1590,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 75;
+				CURRENT_PROJECT_VERSION = 76;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -1630,7 +1634,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(RD_BUNDLE_PREFIX).RemoteDebugPhone.Widgets";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};

@@ -15,6 +15,8 @@ final class PushNotifications: NSObject {
 
     /// 알림이나 동작 버튼을 눌러 할 일. 화면이 받아 처리하면 `nil`로 돌린다.
     var pendingOpen: PushOpen?
+    /// 누른 페어링 요청 알림(`rd.kind == "pairing"`). 화면이 승인 시트를 열고 `nil`로 돌린다.
+    var pendingPairingOpen: PairingPushOpen?
     /// 받은 기기 토큰(16진수). 받는 쪽이 정해지기 전에 오면 들고 있다.
     @ObservationIgnored private var pendingToken: String?
     /// 기기 토큰을 받을 곳(모델).
@@ -86,6 +88,10 @@ final class PushNotifications: NSObject {
         pendingOpen = open
     }
 
+    fileprivate func openPairing(_ open: PairingPushOpen) {
+        pendingPairingOpen = open
+    }
+
     /// 분류마다 동작 버튼을 등록한다. 모두 앱을 앞으로 가져온다(설치 창과 링크 열기는 앱이 앞에 있어야 한다).
     func registerCategories() {
         func action(_ id: PushActionID, _ title: String) -> UNNotificationAction {
@@ -94,22 +100,34 @@ final class PushNotifications: NSObject {
         func category(_ id: PushCategory, _ actions: [UNNotificationAction]) -> UNNotificationCategory {
             UNNotificationCategory(identifier: id.rawValue, actions: actions, intentIdentifiers: [], options: [])
         }
-        UNUserNotificationCenter.current().setNotificationCategories([
-            category(.build, [action(.install, String(localized: "설치")), action(.show, String(localized: "빌드 목록 보기"))]),
-            category(.link, [action(.openLink, String(localized: "링크 열기")), action(.show, String(localized: "파일 목록 보기"))]),
-            category(.file, [action(.download, String(localized: "받기")), action(.show, String(localized: "파일 목록 보기"))]),
+        // 분류를 빠뜨리지 않도록 모든 분류를 switch로 돈다.
+        let categories = PushCategory.allCases.map { id -> UNNotificationCategory in
+            switch id {
+            case .build:
+                category(.build, [action(.install, String(localized: "설치")), action(.show, String(localized: "빌드 목록 보기"))])
+            case .link:
+                category(.link, [action(.openLink, String(localized: "링크 열기")), action(.show, String(localized: "파일 목록 보기"))])
+            case .file:
+                category(.file, [action(.download, String(localized: "받기")), action(.show, String(localized: "파일 목록 보기"))])
             // 승인·보류는 잠금을 푼 뒤(Face ID·암호) 앱을 열지 않고 보낸다. 수정 요청은 메모가 필요해 앱에서 한다.
-            category(.review, [
-                action(.reviewOpen, String(localized: "검토 열기")),
-                UNNotificationAction(identifier: PushActionID.reviewApprove.rawValue, title: String(localized: "승인"), options: [.authenticationRequired]),
-                UNNotificationAction(identifier: PushActionID.reviewHold.rawValue, title: String(localized: "보류"), options: [.authenticationRequired]),
-            ]),
+            case .review:
+                category(.review, [
+                    action(.reviewOpen, String(localized: "검토 열기")),
+                    UNNotificationAction(identifier: PushActionID.reviewApprove.rawValue, title: String(localized: "승인"), options: [.authenticationRequired]),
+                    UNNotificationAction(identifier: PushActionID.reviewHold.rawValue, title: String(localized: "보류"), options: [.authenticationRequired]),
+                ])
             // 필수 체크리스트·후보 선택이 있는 검토는 잠금 화면 원탭 승인을 빼고 앱에서 확인하도록 유도한다.
-            category(.reviewInspect, [
-                action(.reviewOpen, String(localized: "검토 열기")),
-                UNNotificationAction(identifier: PushActionID.reviewHold.rawValue, title: String(localized: "보류"), options: [.authenticationRequired]),
-            ]),
-        ])
+            case .reviewInspect:
+                category(.reviewInspect, [
+                    action(.reviewOpen, String(localized: "검토 열기")),
+                    UNNotificationAction(identifier: PushActionID.reviewHold.rawValue, title: String(localized: "보류"), options: [.authenticationRequired]),
+                ])
+            // 페어링 허용은 새 기기 화면의 확인 숫자와 견줘야 하므로 잠금 화면에서 바로 허용하지 않고 앱에서 한다.
+            case .pairing:
+                category(.pairing, [action(.show, String(localized: "페어링 요청 보기"))])
+            }
+        }
+        UNUserNotificationCenter.current().setNotificationCategories(Set(categories))
     }
 
     fileprivate func arrivedInForeground() {
@@ -212,10 +230,18 @@ extension PushNotifications: UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let open = PushOpen(userInfo: response.notification.request.content.userInfo, actionIdentifier: response.actionIdentifier)
+        let userInfo = response.notification.request.content.userInfo
+        let pairing = PairingPushOpen(userInfo: userInfo)
+        let open = PushOpen(userInfo: userInfo, actionIdentifier: response.actionIdentifier)
         let notificationID = response.notification.request.identifier
         nonisolated(unsafe) let done = completionHandler
         DispatchQueue.main.async {
+            // 페어링 요청: 승인 시트를 연다.
+            if let pairing {
+                self.openPairing(pairing)
+                done()
+                return
+            }
             // 승인·보류: 앱을 앞으로 가져오지 않는다. 일이 끝난 뒤에 완료 처리기를 부른다.
             if open.action.isBackgroundDecision {
                 self.decideInBackground(open, notificationID: notificationID, done: done)
@@ -224,5 +250,17 @@ extension PushNotifications: UNUserNotificationCenterDelegate {
             self.open(open)
             done()
         }
+    }
+}
+
+/// 페어링 요청 알림(`rd.kind == "pairing"`, issue #1)을 눌러 할 일. `requestID`는 `rd.id`(없을 수 있다).
+struct PairingPushOpen: Equatable, Sendable {
+    var requestID: String?
+
+    /// 페어링 요청 알림이 아니면 `nil`.
+    init?(userInfo: [AnyHashable: Any]) {
+        let rd = userInfo["rd"] as? [AnyHashable: Any]
+        guard rd?["kind"] as? String == "pairing" else { return nil }
+        requestID = (rd?["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 }

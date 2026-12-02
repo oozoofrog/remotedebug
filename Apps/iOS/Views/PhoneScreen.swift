@@ -8,13 +8,32 @@ struct PhoneScreen: View {
     var actions: PhoneActions
     var settings: SettingsViewState?
     var settingsActions: SettingsActions?
+    var showsSettings: Binding<Bool>? = nil
+    var showsPairingSheet: Binding<Bool>? = nil
+    var onModalDismiss: () -> Void = {}
 
-    @State private var showsSettings = false
-    @State private var showsPairingSheet = false
+    @State private var localShowsSettings = false
+    @State private var localShowsPairingSheet = false
+
+    private var settingsPresented: Binding<Bool> {
+        showsSettings ?? $localShowsSettings
+    }
+
+    private var pairingSheetPresented: Binding<Bool> {
+        showsPairingSheet ?? $localShowsPairingSheet
+    }
 
     var body: some View {
         NavigationStack {
             List {
+                if state.pendingPairRequestCount > 0 {
+                    Section {
+                        PendingPairRequestsBanner(count: state.pendingPairRequestCount, open: actions.openPairRequests)
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+
                 if let message = state.lastError {
                     ErrorBanner(message: message, dismiss: actions.clearError)
                 }
@@ -23,7 +42,7 @@ struct PhoneScreen: View {
                     TailnetMismatchSection(phone: mismatch.phone, mac: mismatch.mac, relogin: actions.reloginTunnel)
                 }
 
-                ConnectionSection(state: state, actions: actions, pairAnotherMac: { showsPairingSheet = true })
+                ConnectionSection(state: state, actions: actions, pairAnotherMac: { pairingSheetPresented.wrappedValue = true })
 
                 if state.host != nil {
                     UpdateNoticeSection(pair: state.vpnPair, actions: actions)
@@ -57,24 +76,26 @@ struct PhoneScreen: View {
                 if settings != nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
-                            showsSettings = true
+                            settingsPresented.wrappedValue = true
                         } label: {
                             Label("설정", systemImage: "gearshape")
                         }
                     }
                 }
             }
-            .sheet(isPresented: $showsSettings) {
+            .sheet(isPresented: settingsPresented, onDismiss: onModalDismiss) {
                 if let settings, let settingsActions {
-                    SettingsView(state: settings, actions: settingsActions)
+                    SettingsView(state: settings, actions: settingsActions) {
+                        actions.openPairRequests()
+                    }
                 }
             }
-            .sheet(isPresented: $showsPairingSheet) {
+            .sheet(isPresented: pairingSheetPresented, onDismiss: onModalDismiss) {
                 NavigationStack {
                     Form {
                         Section {
                             PairingForm(handleScanned: actions.handleScanned) {
-                                showsPairingSheet = false
+                                pairingSheetPresented.wrappedValue = false
                             }
                         } footer: {
                             Text("새 Mac이 승인하기 전까지는 지금 Mac을 계속 사용합니다.")
@@ -84,7 +105,7 @@ struct PhoneScreen: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("닫기") { showsPairingSheet = false }
+                            Button("닫기") { pairingSheetPresented.wrappedValue = false }
                         }
                     }
                 }

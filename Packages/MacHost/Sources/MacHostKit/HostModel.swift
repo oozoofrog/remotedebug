@@ -179,6 +179,8 @@ public final class HostModel {
     /// 페어링한 기기가 에이전트 요청을 보냈다.
     @ObservationIgnored public var onAgentRequest: (@MainActor (AgentRequestEvent) -> Void)?
     @ObservationIgnored public var onAgentCancel: (@MainActor (AgentCancelEvent) -> Void)?
+    /// 새 페어링 요청이 왔다(같은 요청을 다시 받으면 부르지 않는다). 앱이 대리 승인 기기에 알림을 보낸다.
+    @ObservationIgnored public var onPairRequest: (@MainActor (PairRequestEvent) -> Void)?
 
     // 기기 목록(코어 호출은 순서대로 하나씩)
     @ObservationIgnored private var deviceTail: Task<Void, Never>?
@@ -512,6 +514,8 @@ public final class HostModel {
         // 저장된 목록을 읽지 못한 채 시작하면 빈 목록으로 IPA를 지우거나 기기 파일을 덮어쓴다. `load`가 남긴 오류를 그대로 보여 준다.
         guard loaded else { return }
         let config = makeConfig(authKey: authKey)
+        // 대리 승인 통로는 코어가 뜨기 전에 붙인다(뜨자마자 온 요청도 이 모델의 단일 결정 경로를 탄다).
+        await core.setDelegatedPairingBridge(delegatedPairingBridge())
         do {
             try await core.start(config)
         } catch {
@@ -742,9 +746,13 @@ public final class HostModel {
             if isRunning { setStatus(s) }
         case .pairRequest(let e):
             pruneExpiredPairRequests()
+            let isNew = !pairRequests.contains { $0.requestId == e.requestId } && !decidedRequestIDs.contains(e.requestId)
             pairRequests.removeAll { $0.requestId == e.requestId }
             rememberName(e.deviceName, for: e.requestId)
-            if e.expiresAt > now() { pairRequests.append(e) }
+            if e.expiresAt > now() {
+                pairRequests.append(e)
+                if isNew { onPairRequest?(e) }
+            }
             // 코드·QR은 한 번만 쓸 수 있다(코어가 이미 닫았다). 더 보여 주지 않고 승인 단계로 넘어간다.
             pairingState = .requestReceived(requestId: e.requestId)
             pairingInvite = nil
@@ -852,6 +860,11 @@ public final class HostModel {
     /// 닫는다: 페어링은 한 번에 하나다. 열기는 한 번에 하나씩 한다: 새로 열면 진행 중인 열기를 취소하고, 그것이 끝난 뒤에 연다.
     /// 늦게 끝난 앞의 열기는 화면 상태를 바꾸지 않는다(연 QR은 닫는다).
     public func beginPairing(_ route: PairingRoute) async {
+        await beginPairing(route, keyless: false)
+    }
+
+    /// `keyless`면 앱용 QR에 Tailscale 키를 싣지 않는다(OAuth 클라이언트를 코어에 넘기지 않는다). 에이전트 경로가 쓴다.
+    private func beginPairing(_ route: PairingRoute, keyless: Bool) async {
         pairingGeneration += 1
         let generation = pairingGeneration
         let previous = pairingTask
@@ -860,7 +873,7 @@ public final class HostModel {
             await previous?.value
             guard let self, self.isCurrentPairing(generation) else { return }
             switch route {
-            case .app: await self.openAppPairing(generation)
+            case .app: await self.openAppPairing(generation, keyless: keyless)
             case .browser: await self.openBrowserPairing(generation)
             }
         }
@@ -897,19 +910,27 @@ public final class HostModel {
         }
     }
 
-    private func openAppPairing(_ generation: Int) async {
+    private func openAppPairing(_ generation: Int, keyless: Bool = false) async {
         guard canOpenPairing() else { return }
         isOpeningInvite = true
         defer { isOpeningInvite = false }
         if case .open = pairingState { pairingState = .idle }
         pairingInvite = nil
-        let client = tailscaleClients.load()
+        // 키 없는 제안은 OAuth 클라이언트를 아예 넘기지 않는다: 코어가 키를 만들 길이 없다.
+        let client = keyless ? nil : tailscaleClients.load()
         pairingKeyState = client == nil ? .off : .creating
         do {
             let invite = try await core.openPairingOffer(PairingInviteRequest(lifetimeSeconds: Self.pairingTTLSeconds, oauthClient: client))
             guard isCurrentPairing(generation), isRunning else {
                 // 그사이 다른 동선을 골랐거나 공유를 멈췄다: 이 QR은 쓰지 않는다.
                 await core.closePairingOffer()
+                return
+            }
+            if keyless, !Self.isKeyless(invite) {
+                // 키 없이 열라고 했는데 키가 실렸다(있어서는 안 되는 일). 제안을 닫고 아무것도 내보내지 않는다.
+                await core.closePairingOffer()
+                pairingKeyState = .off
+                notePairingFailure(String(localized: "키 없는 페어링 링크를 만들지 못해 제안을 닫았습니다."))
                 return
             }
             pairingInvite = invite
@@ -991,6 +1012,30 @@ public final class HostModel {
         return .success(.init(code: code.displayCode, installPage: installPageLink?.absoluteString, expiresAt: code.expiresAt))
     }
 
+    /// 에이전트용: RemoteDebug 앱이 이미 있는 iPhone·iPad의 키 없는 페어링 링크를 연다(5분).
+    /// Tailscale 키를 만들지도 싣지도 않는다(`oauthClient: nil`). 링크를 연 기기는 같은 tailnet에 이미 있어야 하고,
+    /// 허용은 사람이 Mac 앱이나 대리 승인을 허락한 기기에서 6자리 확인 숫자를 맞춰 본 뒤에 한다. 에이전트에는 허용이 없다.
+    /// 제안을 열지 못했거나 키가 실렸으면 던진다(키가 실린 제안은 닫는다).
+    public func openAppPairingForAgent() async throws -> AgentAppPairingOffer {
+        await beginPairing(.app, keyless: true)
+        guard let invite = openInvite else {
+            throw ProjectsModel.PairingFailure(pairingError ?? lastError ?? String(localized: "페어링 링크를 만들지 못했습니다."))
+        }
+        guard Self.isKeyless(invite), let link = invite.link,
+              let offer = try? AgentAppPairingOffer(link: link.absoluteString, expiresAt: invite.expiresAt) else {
+            await closeInviteIfOpen()
+            throw ProjectsModel.PairingFailure(String(localized: "키 없는 페어링 링크를 만들지 못해 제안을 닫았습니다."))
+        }
+        return offer
+    }
+
+    /// 제안에 Tailscale 키가 없다: 키를 싣지 않았고(`authKey`가 `.included`가 아님), 링크가 있으며 링크의 쿼리·조각에 `k`가 없다.
+    nonisolated static func isKeyless(_ invite: PairingInvite) -> Bool {
+        if case .included = invite.authKey { return false }
+        guard let link = invite.link else { return false }
+        return AgentAppPairingOffer.isKeyless(link: link.absoluteString)
+    }
+
     /// 에이전트용: 허용을 기다리는 요청.
     public var pairRequestsForAgent: [ProjectsModel.PairRequestInfo] {
         pendingPairRequests.map {
@@ -1030,19 +1075,34 @@ public final class HostModel {
     private func decide(_ requestId: String, allow: Bool) async {
         if decidingRequestIDs.contains(requestId) || decidedRequestIDs.contains(requestId) { return }
         pairingError = nil
-        if allow, let conflict = deviceScopeConflict {
-            notePairingFailure(conflict.message)
-            return
+        switch await performDecision(requestId, allow: allow) {
+        case .done, .busy: break
+        case .conflict(let message), .failed(let message): notePairingFailure(message)
+        case .notFound: notePairingFailure(String(localized: "처리할 페어링 요청이 없습니다."))
+        case .expired: notePairingFailure(String(localized: "페어링 요청이 만료됐습니다. iPhone에서 다시 요청하세요."))
         }
-        guard let request = pairRequests.first(where: { $0.requestId == requestId }) else {
-            notePairingFailure(String(localized: "처리할 페어링 요청이 없습니다."))
-            return
-        }
+    }
+
+    /// 결정 한 번의 결과. Mac 화면과 대리 승인이 같은 검사(한 번만 결정, 만료, 제어 서버 충돌)를 거친다.
+    private enum DecisionResult {
+        case done(PairingOutcome.Kind, PairRequestEvent)
+        /// 이미 결정 중이거나 결정했다.
+        case busy
+        case conflict(String)
+        case notFound
+        case expired
+        case failed(String)
+    }
+
+    /// 요청 하나를 코어에 결정한다. 같은 요청은 한 번만 코어에 간다(`decidingRequestIDs`·`decidedRequestIDs`).
+    private func performDecision(_ requestId: String, allow: Bool) async -> DecisionResult {
+        if decidingRequestIDs.contains(requestId) || decidedRequestIDs.contains(requestId) { return .busy }
+        if allow, let conflict = deviceScopeConflict { return .conflict(conflict.message) }
+        guard let request = pairRequests.first(where: { $0.requestId == requestId }) else { return .notFound }
         guard request.expiresAt > now() else {
             pairRequests.removeAll { $0.requestId == requestId }
             pruneExpiredPairRequests()
-            notePairingFailure(String(localized: "페어링 요청이 만료됐습니다. iPhone에서 다시 요청하세요."))
-            return
+            return .expired
         }
         decidingRequestIDs.insert(requestId)
         defer { decidingRequestIDs.remove(requestId) }
@@ -1057,8 +1117,87 @@ public final class HostModel {
             var kind: PairingOutcome.Kind = allow ? .allowed : .denied
             if allow, let device, !storeApprovedDevice(device, approvedBy: approvingControlURL) { kind = .notAdded }
             lastPairingOutcome = PairingOutcome(requestId: requestId, kind: kind)
+            return .done(kind, request)
         } catch {
-            notePairingFailure(String(localized: "페어링 요청을 처리하지 못했습니다: \(Self.message(for: error))"))
+            return .failed(String(localized: "페어링 요청을 처리하지 못했습니다: \(Self.message(for: error))"))
+        }
+    }
+
+    // MARK: 대리 승인(issue #1)
+
+    /// 코어에 넘길 대리 승인 통로. 이 모델을 약하게 잡는다.
+    func delegatedPairingBridge() -> DelegatedPairingBridge {
+        DelegatedPairingBridge(
+            pendingRequests: { [weak self] requester in await self?.delegatedPendingRequests(for: requester) },
+            decide: { [weak self] requestId, approve, approver in
+                guard let self else { return .failed(String(localized: "RemoteDebug가 준비되지 않았습니다.")) }
+                return await self.decideFromTrustedDevice(requestId: requestId, approve: approve, approver: approver)
+            })
+    }
+
+    /// 대리 승인 기기에 보일 대기 요청: 만료되지 않았고 결정 중이 아닌 것. 앱 QR 요청은 6자리 확인 숫자를,
+    /// Safari 설치 페이지 요청은 확인 숫자 없이 싣는다(승인 기기는 인증된 TLS 연결로만 받는다).
+    /// 요청 시점에 `devices`(현재 제어 서버 활성 목록)를 다시 확인해 없거나 권한이 꺼져 있으면 nil을 돌려준다.
+    public func delegatedPendingRequests(for requester: DeviceEntry) -> [PendingPairingRequest]? {
+        guard let current = activeDevices.first(where: { $0.id == requester.id && $0.nodeStableId == requester.nodeStableId }),
+              current.canApprovePairing else {
+            return nil
+        }
+        return pendingPairRequests
+            .filter { !decidingRequestIDs.contains($0.requestId) && !decidedRequestIDs.contains($0.requestId) }
+            .map {
+                PendingPairingRequest(requestId: $0.requestId, deviceName: $0.deviceName, nodeName: $0.nodeName, loginName: $0.loginName,
+                                      expiresAt: $0.expiresAt, confirmationCode: $0.confirmationCode)
+            }
+    }
+
+    /// 이미 페어링한 기기(`approver`)가 요청에 답한다. Mac 화면의 허용·거부와 같은 결정 경로를 탄다.
+    /// 승인자는 지금 허용 목록에 있고 대리 승인 권한이 켜져 있어야 한다(코어가 이미 확인했어도 다시 본다).
+    public func decideFromTrustedDevice(requestId: String, approve: Bool, approver: DeviceEntry) async -> DelegatedPairingOutcome {
+        guard let current = activeDevices.first(where: { $0.id == approver.id && $0.nodeStableId == approver.nodeStableId }),
+              current.canApprovePairing else {
+            return .conflict(String(localized: "이 기기는 페어링 대리 승인 권한이 없습니다."))
+        }
+        switch await performDecision(requestId, allow: approve) {
+        case .done(let kind, let request):
+            let name = request.deviceName.isEmpty ? request.nodeName : request.deviceName
+            let text = approve
+                ? String(localized: "\(current.name) 기기가 '\(name)' 페어링 요청을 허용했습니다.")
+                : String(localized: "\(current.name) 기기가 '\(name)' 페어링 요청을 거부했습니다.")
+            appendActivity(.pairingDelegated(current), text)
+            if kind == .notAdded {
+                return .conflict(String(localized: "제어 서버가 바뀌어 \(name) 기기를 허용 목록에 넣지 않았습니다."))
+            }
+            return .decided(approvedByDeviceId: current.id)
+        case .busy: return .conflict(String(localized: "이미 처리 중이거나 처리한 페어링 요청입니다."))
+        case .conflict(let message): return .conflict(message)
+        case .notFound: return .notFound
+        case .expired: return .expired
+        case .failed(let message): return .failed(message)
+        }
+    }
+
+    /// 기기의 대리 승인 권한을 켜거나 끈다. 파일에 먼저 저장하고 성공했을 때만 목록·활동에 반영하며, 공유 중이면 코어에 적용한다.
+    public func setCanApprovePairing(_ allowed: Bool, for device: DeviceEntry) async {
+        guard let i = devices.firstIndex(where: { $0.id == device.id }), devices[i].canApprovePairing != allowed else { return }
+        var updatedDevices = devices
+        updatedDevices[i].canApprovePairing = allowed
+        guard saveDevices(updatedDevices) else { return }
+        devices = updatedDevices
+        let changed = updatedDevices[i]
+        appendActivity(.pairingPermission(changed), allowed
+            ? String(localized: "\(changed.name) 기기에 페어링 대리 승인을 허락했습니다.")
+            : String(localized: "\(changed.name) 기기의 페어링 대리 승인을 거두었습니다."))
+        do {
+            try await serialDevices { [weak self] in
+                guard let self, self.coreStarted, self.deviceScopeConflict == nil else { return }
+                // 코어가 그 기기를 모르면(또는 지원하지 않으면) 목록 전체를 다시 보내 맞춘다.
+                if try await self.core.setCanApprovePairing(allowed, for: changed.id) == nil {
+                    try await self.core.setDevices(self.activeDevices)
+                }
+            }
+        } catch {
+            lastError = String(localized: "페어링 대리 승인 설정을 적용하지 못했습니다: \(Self.message(for: error))")
         }
     }
 
@@ -1270,11 +1409,14 @@ public final class HostModel {
         saveDevices()
     }
 
-    private func saveDevices() {
+    @discardableResult
+    private func saveDevices(_ list: [DeviceEntry]? = nil) -> Bool {
         do {
-            try deviceStore.save(StoredDeviceList(controlURL: deviceControlURL, devices: devices))
+            try deviceStore.save(StoredDeviceList(controlURL: deviceControlURL, devices: list ?? devices))
+            return true
         } catch {
             lastError = String(localized: "기기 목록을 저장하지 못했습니다: \(Self.message(for: error))")
+            return false
         }
     }
 
@@ -1516,6 +1658,56 @@ public struct DeviceScopeConflict: Sendable, Hashable {
 }
 
 /// 끝난 페어링 요청의 결과.
+/// 에이전트가 연 키 없는 앱 페어링 링크(`pair-app`). Tailscale 키가 없고, 허용은 사람이 확인 숫자를 맞춰 본 뒤에 한다.
+/// 링크는 에이전트 응답에만 싣는다(사용자가 iPhone·iPad에서 열거나 붙여넣는다). 로그·`dump`에는 가린다.
+public struct AgentAppPairingOffer: Sendable, Equatable, CustomStringConvertible, CustomReflectable {
+    public enum ValidationError: Error, Equatable, Sendable {
+        case notKeyless
+    }
+
+    public let link: String
+    public let expiresAt: Date
+    /// 항상 true. 키가 실린 링크로는 이 값을 만들 수 없다.
+    public let keyless: Bool
+
+    public init(link: String, expiresAt: Date) throws {
+        guard Self.isKeyless(link: link) else { throw ValidationError.notKeyless }
+        self.link = link
+        self.expiresAt = expiresAt
+        self.keyless = true
+    }
+
+    /// 링크가 유효하고 쿼리·조각(`#…`) 어디에도 Tailscale 키 매개변수(`k`)가 없다.
+    public static func isKeyless(link: String) -> Bool {
+        guard !link.isEmpty,
+              let parts = URLComponents(string: link),
+              let scheme = parts.scheme, !scheme.isEmpty else {
+            return false
+        }
+        if containsKeyParameter(inPercentEncodedPairs: parts.percentEncodedQuery) { return false }
+        if containsKeyParameter(inPercentEncodedPairs: parts.percentEncodedFragment) { return false }
+        return true
+    }
+
+    private static func containsKeyParameter(inPercentEncodedPairs raw: String?) -> Bool {
+        guard let raw, !raw.isEmpty else { return false }
+        for pair in raw.split(whereSeparator: { $0 == "&" || $0 == ";" }) {
+            let namePart = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first ?? pair
+            guard let decoded = String(namePart).removingPercentEncoding else { return true }
+            if decoded.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "k" { return true }
+        }
+        return false
+    }
+
+    public var description: String {
+        "AgentAppPairingOffer(link: <가림>, expiresAt: \(RDTimestamp.string(expiresAt)), keyless: \(keyless))"
+    }
+
+    public var customMirror: Mirror {
+        Mirror(self, children: ["link": "<가림>", "expiresAt": expiresAt, "keyless": keyless])
+    }
+}
+
 public struct PairingOutcome: Sendable, Hashable {
     public enum Kind: Sendable, Hashable {
         case allowed

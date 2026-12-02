@@ -117,6 +117,7 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
     var cableInstalls: Set<String> = []
     var agentBoard = Data(#"{"enabled":false,"projects":[],"agents":[],"requests":[]}"#.utf8)
     var agentEnabled = false
+    var delegatedPairingHandler: (any DelegatedPairingHandler)?
 
     public init(options: Options) throws {
         self.options = options
@@ -190,9 +191,11 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
             request.state = allow ? .approved : .denied
             var device: DeviceEntry?
             if allow {
-                let entry = DeviceEntry(id: devices[request.peer.stableID]?.id ?? HostIDs.newID("d_"), name: request.name,
+                let existing = devices[request.peer.stableID]
+                let entry = DeviceEntry(id: existing?.id ?? HostIDs.newID("d_"), name: request.name,
                                         nodeStableId: request.peer.stableID, nodeName: request.peer.nodeName,
-                                        loginName: request.peer.loginName, pairedAt: options.now())
+                                        loginName: request.peer.loginName, pairedAt: options.now(),
+                                        canApprovePairing: existing?.canApprovePairing ?? false)
                 devices[entry.nodeStableId] = entry
                 deviceWireDates.removeValue(forKey: entry.nodeStableId)
                 device = entry

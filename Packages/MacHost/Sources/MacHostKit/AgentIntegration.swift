@@ -85,7 +85,8 @@ public struct AgentMCPServer: Sendable {
 
     static var tools: [[String: Any]] { [
         tool("remotedebug_status", "RemoteDebug Mac 앱의 상태: 공유 중인지, iPhone용 설치 페이지 주소, 연결한 프로젝트 목록. 프로젝트의 published는 그 프로젝트에서 가장 최근에 게시한 앱의 버전과 빌드 번호다(빌드 전에 번호를 올릴 때 본다).", path: false, scheme: false),
-        tool("remotedebug_pairing_code", "RemoteDebug 앱이 아직 없는 iPhone용: Safari 설치 페이지에 넣을 8자 페어링 코드를 새로 연다(5분). 코드가 든 설치 페이지 링크(installPage)를 돌려준다. 사용자는 iPhone의 Tailscale 앱을 Mac과 같은 tailnet에 연결하고 그 링크를 Safari로 연 뒤, 페이지에서 RemoteDebug 앱을 설치한다. 앱이 이미 있는 iPhone은 이 코드를 쓰지 않는다: 사용자에게 Mac 앱의 'iPhone 페어링…'에서 'RemoteDebug 앱이 있는 iPhone'을 골라 QR로 페어링해 달라고 한다(그 QR은 에이전트에 주지 않는다). 허용은 Mac 화면에서 사용자가 누른다.", path: false, scheme: false),
+        tool("remotedebug_pairing_code", "RemoteDebug 앱이 아직 없는 iPhone용: Safari 설치 페이지에 넣을 8자 페어링 코드를 새로 연다(5분). 코드가 든 설치 페이지 링크(installPage)를 돌려준다. 사용자는 iPhone의 Tailscale 앱을 Mac과 같은 tailnet에 연결하고 그 링크를 Safari로 연 뒤, 페이지에서 RemoteDebug 앱을 설치한다. 앱이 이미 있는 iPhone·iPad는 이 코드 대신 remotedebug_pairing_offer의 키 없는 링크를 쓰거나 Mac 앱의 'iPhone 페어링…'에서 QR로 페어링한다. 허용은 Mac 화면에서 사용자가 누른다.", path: false, scheme: false),
+        tool("remotedebug_pairing_offer", "RemoteDebug 앱이 이미 설치된 iPhone·iPad용: 키 없는 페어링 링크를 새로 연다(5분). Tailscale 인증 키는 만들지도 싣지도 않는다(keyless: true). 대상 기기는 이미 Mac과 같은 tailnet에 연결돼 있어야 한다. 사용자가 그 기기의 RemoteDebug 앱에서 링크를 열거나 붙여넣으면 요청이 오고, 사람이 Mac 앱이나 대리 승인이 허용된 기존 기기에서 6자리 확인 숫자를 대조해 직접 허용해야 페어링이 끝난다(requiresApproval: true). 에이전트는 허용할 수 없다.", path: false, scheme: false),
         tool("remotedebug_pair_requests", "Mac의 허용을 기다리는 iPhone 페어링 요청 목록(요청 id, iPhone이 보낸 이름, tailnet 노드 이름, 로그인, 만료 시각). 요청은 2분 뒤 만료된다.", path: false, scheme: false),
         [
             "name": "remotedebug_pair_decide",
@@ -425,7 +426,7 @@ public struct AgentMCPServer: Sendable {
                 let ok = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["ok"] as? Bool ?? false
                 return result(["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]], "isError": !ok])
             }
-            let commands = ["remotedebug_files": "files", "remotedebug_status": "status", "remotedebug_pairing_code": "pair", "remotedebug_pair_requests": "requests", "remotedebug_schemes": "schemes", "remotedebug_build": "build"]
+            let commands = ["remotedebug_files": "files", "remotedebug_status": "status", "remotedebug_pairing_code": "pair", "remotedebug_pairing_offer": "pair-app", "remotedebug_pair_requests": "requests", "remotedebug_schemes": "schemes", "remotedebug_build": "build"]
             guard let command = commands[name] else {
                 return Self.encode(["jsonrpc": "2.0", "id": id, "error": ["code": -32602, "message": "Unknown tool: \(name)"]])
             }
@@ -589,7 +590,8 @@ extension AgentScript {
         - `remotedebug_update_setup`: `project_path`. 앱의 Debug 빌드에서 업데이트 정보를 확인하고 RemoteDebug 앱으로 설치하는 라이브러리(`RemoteDebugUpdate`)를 붙일 때 넣을 코드와 할 일
         - `remotedebug_feedback_checklist`: `bundle_id`, `items`(선택), `clear`(선택). 사용자가 Debug 빌드의 피드백 화면에서 확인할 것과 고를 답을 남긴다. 답은 `remotedebug_crash_logs`의 피드백 원문 끝에 온다
         - `remotedebug_feedback_issue`: `id`(기록 id), `confirm`(선택), `project_path`(선택). 받은 피드백을 그 앱의 GitHub 저장소에 이슈로 올린다. `id`만 주면 올라갈 내용만 보고, `confirm: true`여야 올린다. 인자 없이 부르면 올린 목록, `project_path`만 주면 그 프로젝트의 이슈 저장소와 자동 등록 상태(읽기만. 정하는 것은 사용자가 Mac 앱에서 한다)
-        - `remotedebug_pairing_code`: RemoteDebug 앱이 아직 없는 iPhone용 설치 페이지 코드와 그 페이지 링크. 앱이 있는 iPhone은 사용자에게 Mac 앱의 'iPhone 페어링…' > 'RemoteDebug 앱이 있는 iPhone'의 QR로 페어링해 달라고 한다.
+        - `remotedebug_pairing_code`: RemoteDebug 앱이 아직 없는 iPhone용 설치 페이지 코드와 그 페이지 링크.
+        - `remotedebug_pairing_offer`: RemoteDebug 앱이 이미 있는 iPhone·iPad용 키 없는 페어링 링크(5분, Tailscale 키 없음). 대상 기기가 이미 같은 tailnet에 있어야 한다. 사용자가 앱에서 링크를 열거나 붙여넣은 뒤, Mac 앱이나 대리 승인이 허용된 기존 기기에서 6자리 확인 숫자를 맞춰 보고 직접 허용한다.
         - `remotedebug_pair_requests`, `remotedebug_pair_decide`: 허용을 기다리는 요청을 보고 거부할 수 있다. 허용은 할 수 없다: 사용자에게 RemoteDebug Mac 앱 화면에서 허용해 달라고 한다.
         - `remotedebug_device_logs`: iPhone 앱이 보낸 진단 로그. iPhone에서 설치·업데이트·연결이 안 될 때 먼저 본다.
         - `remotedebug_import_diagnostics`: `file_path`에 메일에서 받은 `.afdiag`의 Mac 절대 경로를 준다. Mac 앱이 복호화하고 기록 id를 돌려준다. 그 id로 `remotedebug_crash_logs`에서 원문을 읽는다. 예전 키의 이전은 사용자가 Mac 앱의 크래시·피드백 화면에서 한다.

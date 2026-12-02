@@ -6,8 +6,8 @@ import Testing
 
 let otherTestToken = String(repeating: "abcd0123", count: 8)
 
-func pushDevice(_ n: Int, token: String?, environment: String = "development") -> DeviceEntry {
-    var d = sampleDevice(n)
+func pushDevice(_ n: Int, token: String?, environment: String = "development", canApprovePairing: Bool = false) -> DeviceEntry {
+    var d = sampleDevice(n, canApprovePairing: canApprovePairing)
     if let token { d.push = PushRegistration(token: token, bundleId: "com.oozoofrog.app.RemoteDebugPhone", environment: environment) }
     return d
 }

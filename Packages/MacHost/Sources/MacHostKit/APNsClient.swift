@@ -10,6 +10,8 @@ public struct APNsNotification: Sendable, Hashable {
         case test
         /// 검토 요청(addenda U.7).
         case review
+        /// 대리 승인할 페어링 요청(issue #1). 대리 승인 권한이 있는 기기에만 보낸다.
+        case pairing
     }
 
     /// 키를 못 찾을 때 보이는 제목. Mac의 언어로 만든다.

@@ -75,9 +75,10 @@ func sampleDescriptor(bundleId: String, name: String = "Sample", now: Date = Dat
     )
 }
 
-func sampleDevice(_ n: Int) -> DeviceEntry {
+func sampleDevice(_ n: Int, canApprovePairing: Bool = false) -> DeviceEntry {
     DeviceEntry(id: "d_\(n)", name: "iPhone \(n)", nodeStableId: "nStable\(n)", nodeName: "rd-phone-\(n)",
-                loginName: "user@example.com", pairedAt: Date(timeIntervalSince1970: 1_800_000_000))
+                loginName: "user@example.com", pairedAt: Date(timeIntervalSince1970: 1_800_000_000),
+                canApprovePairing: canApprovePairing)
 }
 
 /// 조건이 참이 될 때까지 짧게 양보한다(최대 약 2초).
@@ -143,6 +144,8 @@ final class FakeHostCore: HostCore {
         case closeOffer
         case decide(String, Bool)
         case logOut
+        /// 대리 승인 권한을 바꿨다(기기 id, 값).
+        case setCanApprove(String, Bool)
     }
 
     struct State {
@@ -179,6 +182,16 @@ final class FakeHostCore: HostCore {
         /// `openPairingOffer`가 낼 키 결과(클라이언트를 받았을 때). nil이면 제안을 열지 못해 던진다.
         var offerKey: PairingInvite.AuthKey? = .included(expires: Date(timeIntervalSince1970: 1_794_478_500))
         var offerLockEnabled = false
+        /// 클라이언트 없이 열어도 낼 키 결과(있어서는 안 되는 일을 흉내 낸다). nil이면 `.none`.
+        var offerKeyWithoutClient: PairingInvite.AuthKey?
+        /// 제안 링크를 이 값으로 바꾼다(시험용).
+        var offerLinkOverride: URL?
+        /// 모델이 붙인 대리 승인 통로.
+        var delegatedBridge: DelegatedPairingBridge?
+        /// `setCanApprovePairing`이 돌려줄 기기가 없는 것처럼 군다(목록 전체로 맞추는지 본다).
+        var canApproveUnknown = false
+        /// `setCanApprovePairing` 호출마다 하나씩 꺼내 그 문이 열릴 때까지 멈춘다.
+        var canApproveGates: [Gate] = []
         /// `openPairingOffer` 호출마다 하나씩 꺼내 그 문이 열릴 때까지 멈춘다(키를 만드는 시간).
         var offerGates: [Gate] = []
         var continuation: AsyncStream<CoreEvent>.Continuation?
@@ -401,14 +414,32 @@ final class FakeHostCore: HostCore {
             throw APIErrorBody(code: "pairing_unavailable", message: "QR 페어링을 준비하지 못했습니다.")
         }
         record(.offerOpened)
-        let authKey: PairingInvite.AuthKey = request.oauthClient == nil ? .none : key
+        let authKey: PairingInvite.AuthKey = request.oauthClient == nil ? (state.withLock { $0.offerKeyWithoutClient } ?? .none) : key
         let carriesKey = if case .included = authKey { true } else { false }
-        return PairingInvite(link: carriesKey ? nil : URL(string: "remotedebug://pair#v=1&h=rd-mac-test.example.ts.net&p=4747&s=FAKE&e=1")!,
+        let link = state.withLock { $0.offerLinkOverride } ?? URL(string: "remotedebug://pair#v=1&h=rd-mac-test.example.ts.net&p=4747&s=FAKE&e=1")!
+        return PairingInvite(link: carriesKey && state.withLock({ $0.offerLinkOverride }) == nil ? nil : link,
                              qrImage: nil, expiresAt: Date().addingTimeInterval(Double(request.lifetimeSeconds)),
                              authKey: authKey, tailnetLockEnabled: state.withLock { $0.offerLockEnabled })
     }
 
     func closePairingOffer() async { record(.closeOffer) }
+
+    func setDelegatedPairingBridge(_ bridge: DelegatedPairingBridge?) async {
+        state.withLock { $0.delegatedBridge = bridge }
+    }
+
+    var delegatedBridge: DelegatedPairingBridge? { state.withLock { $0.delegatedBridge } }
+
+    func setCanApprovePairing(_ allowed: Bool, for deviceID: String) async throws -> DeviceEntry? {
+        record(.setCanApprove(deviceID, allowed))
+        let gate = state.withLock { $0.canApproveGates.isEmpty ? nil : $0.canApproveGates.removeFirst() }
+        if let gate { await gate.wait() }
+        if state.withLock({ $0.canApproveUnknown }) { return nil }
+        var device = sampleDevice(0)
+        device.id = deviceID
+        device.canApprovePairing = allowed
+        return device
+    }
 
     func events() -> AsyncStream<CoreEvent> {
         let (stream, continuation) = AsyncStream.makeStream(of: CoreEvent.self)

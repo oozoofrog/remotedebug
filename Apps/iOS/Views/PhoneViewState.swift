@@ -57,6 +57,8 @@ struct PhoneViewState {
     var confirmationCode: String?
     /// 업데이트 앱과 지금 VPN을 켠 쪽.
     var vpnPair = VPNPairState()
+    /// 이 기기가 허용·거부할 수 있는 다른 기기의 페어링 요청 수(issue #1).
+    var pendingPairRequestCount = 0
 }
 
 /// 사용자에게 시작 여부를 묻는 페어링. `fromLink`는 앱 밖에서 배달된 링크(아니면 다른 Mac으로 바꾸는 경우).
@@ -110,6 +112,7 @@ extension PhoneViewState {
         self.confirmationCode = model.confirmationCode
         self.agentBoard = model.agentBoard
         self.agentError = model.agentError
+        self.pendingPairRequestCount = model.pendingPairRequests.count
         self.vpnPair.hasNewerStoreBuild = SelfUpdate.candidate(in: model.builds, bundleID: Bundle.main.bundleIdentifier, installedAt: installedAt) != nil
     }
 
@@ -173,6 +176,8 @@ struct PhoneActions {
     /// 요청을 Mac의 에이전트에 보낸다. 실패하면 안내 문구를 돌려준다.
     var sendAgentRequest: @MainActor @Sendable (AgentSubmission) async -> String? = { _ in nil }
     var cancelAgentRequest: @MainActor @Sendable (_ id: String) async -> Void = { _ in }
+    /// 페어링 승인 요청 시트를 연다.
+    var openPairRequests: () -> Void = {}
 
     var installActions: InstallActions {
         InstallActions(install: install, clearInstall: clearInstall, reopenInstaller: reopenInstaller, cancelInstall: cancelInstall)

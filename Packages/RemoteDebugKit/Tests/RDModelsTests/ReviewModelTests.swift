@@ -64,7 +64,7 @@ import Testing
     }
 
     @Test func pushCategoryIncludesReview() {
-        #expect(PushCategory.allCases.map(\.rawValue) == ["rd.build", "rd.link", "rd.file", "rd.review", "rd.review.inspect"])
+        #expect(PushCategory.allCases.map(\.rawValue) == ["rd.build", "rd.link", "rd.file", "rd.review", "rd.review.inspect", "rd.pairing"])
     }
 
     @Test func specAcceptsCamelAndSnakeCase() throws {

@@ -67,13 +67,13 @@ public enum HostErrors {
     public static func status(_ error: APIErrorBody) -> Int {
         switch error.error.code {
         case "bad_request": 400
-        case "not_paired", "pair_code_invalid", "token_invalid", "agent_disabled", "origin_not_allowed", "node_login_mismatch": 403
+        case "not_paired", "pair_code_invalid", "token_invalid", "agent_disabled", "origin_not_allowed", "node_login_mismatch", "forbidden": 403
         case "unsupported_media_type": 415
         case "not_found", "build_not_found", "resource_not_found", "direct_off", "review_not_found": 404
         case "method_not_allowed": 405
         case "build_changed", "cable_required", "cable_device_mismatch", "cable_busy",
-             "review_changed", "review_closed", "verification_incomplete", "draft_conflict": 409
-        case "session_expired": 410
+             "review_changed", "review_closed", "verification_incomplete", "draft_conflict", "conflict": 409
+        case "session_expired", "expired": 410
         case "not_debug_build": 422
         case "too_many_attempts": 429
         default: 500
