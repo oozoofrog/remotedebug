@@ -195,6 +195,9 @@ struct DeviceRow: View {
                         .font(.callout)
                         .help("켜면 이 기기에서 다른 기기의 페어링 요청을 보고 6자리 확인 숫자를 맞춰 본 뒤 허용·거부할 수 있습니다. 끄면 바로 막힙니다.")
                         .accessibilityLabel("\(device.name) 페어링 대리 승인")
+                    Text("새 기기 초대 QR 발급과 페어링 요청 승인을 허용합니다.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             Spacer()

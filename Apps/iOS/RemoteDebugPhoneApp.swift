@@ -118,6 +118,12 @@ enum PhoneTab: Hashable {
     case builds, files, reviews, agent
 }
 
+/// 지금 모달이 닫힌 뒤 이어서 열 시트.
+enum NextModalSheet: Equatable {
+    case pairRequests
+    case inviteDevice
+}
+
 /// `ClientModel`·`TunnelController`를 화면 값과 동작으로 잇는다.
 struct RootView: View {
     let services: AppServices
@@ -138,8 +144,10 @@ struct RootView: View {
     /// 빌드 탭의 설정·다른 Mac 페어링 시트. 페어링 승인 시트와 겹치지 않도록 여기서 조율한다.
     @State private var showsSettings = false
     @State private var showsPairingSheet = false
-    /// 모달이 닫힌 뒤 페어링 승인 시트를 이어서 열어야 하는지.
-    @State private var openPairRequestsAfterDismiss = false
+    /// 새 기기 초대(QR) 시트.
+    @State private var showsInviteDevice = false
+    /// 지금 떠 있는 모달이 닫힌 뒤 이어서 열 시트. 마지막 요청 하나만 남긴다.
+    @State private var nextSheetAfterDismiss: NextModalSheet?
 
     private var model: ClientModel { services.model }
     private var tunnel: TunnelController { services.tunnel }
@@ -269,10 +277,13 @@ struct RootView: View {
         }
         .onChange(of: hasBlockingAlert) { _, blocking in
             guard !blocking else { return }
-            Task { @MainActor in presentPendingPairRequestsIfReady() }
+            Task { @MainActor in presentPendingModalIfReady() }
         }
-        .sheet(isPresented: $showsPairRequests) {
-            PendingPairRequestsSheet(model: model)
+        .sheet(isPresented: $showsPairRequests, onDismiss: presentPendingModalIfReady) {
+            PendingPairRequestsSheet(model: model, onOpenInvite: { requestOpenInviteDevice() })
+        }
+        .sheet(isPresented: $showsInviteDevice, onDismiss: presentPendingModalIfReady) {
+            InviteDeviceSheet(model: model)
         }
         .onChange(of: pairingActive, initial: true) { _, active in
             // 확인 숫자를 Mac 화면과 견주는 동안 화면이 꺼지면 앱이 백그라운드로 가 페어링이 끊긴다.
@@ -434,36 +445,56 @@ struct RootView: View {
             settingsActions: settingsActions,
             showsSettings: $showsSettings,
             showsPairingSheet: $showsPairingSheet,
-            onModalDismiss: presentPendingPairRequestsIfReady
+            onModalDismiss: presentPendingModalIfReady
         )
         .environment(\.crashPanel, CrashPanel(state: settings, actions: settingsActions))
     }
 
     /// 페어링 승인 시트를 열도록 요청한다. 다른 시트가 열려 있으면 먼저 닫고 닫힌 뒤 연다.
     private func requestOpenPairRequests() {
-        if showsPairRequests {
+        if showsPairRequests || showsInviteDevice {
             Task { await model.refreshPairRequests() }
             return
         }
         if hasBlockingSheet {
-            openPairRequestsAfterDismiss = true
+            nextSheetAfterDismiss = .pairRequests
             showsSettings = false
             showsPairingSheet = false
             return
         }
         if hasBlockingAlert {
-            openPairRequestsAfterDismiss = true
+            nextSheetAfterDismiss = .pairRequests
             return
         }
+        nextSheetAfterDismiss = nil
         showsPairRequests = true
+    }
+
+    /// 새 기기 초대 시트를 열도록 요청한다. 설정·페어링 승인 시트가 열려 있으면 먼저 닫고, 닫힌 뒤(`onDismiss`) 연다.
+    private func requestOpenInviteDevice() {
+        guard !showsInviteDevice else { return }
+        if hasBlockingSheet || showsPairRequests {
+            nextSheetAfterDismiss = .inviteDevice
+            showsSettings = false
+            showsPairingSheet = false
+            showsPairRequests = false
+            return
+        }
+        if hasBlockingAlert {
+            nextSheetAfterDismiss = .inviteDevice
+            return
+        }
+        nextSheetAfterDismiss = nil
+        showsInviteDevice = true
     }
 
     /// 페어링 요청 알림을 처리한다. 다른 모달이 떠 있으면 소비하지 않고 닫히기를 기다린다.
     private func consumePendingPairingOpenIfReady() {
         guard PushNotifications.shared.pendingPairingOpen != nil else { return }
-        if showsPairRequests {
+        if showsPairRequests || showsInviteDevice {
+            // 초대 시트도 대기 중인 요청을 QR 아래에 보여 준다. 목록만 다시 받는다.
             PushNotifications.shared.pendingPairingOpen = nil
-            openPairRequestsAfterDismiss = false
+            nextSheetAfterDismiss = nil
             model.log(.info, "push", "페어링 요청 알림 열림")
             Task { await model.refreshPairRequests() }
             return
@@ -475,21 +506,25 @@ struct RootView: View {
         }
         guard !hasBlockingAlert else { return }
         PushNotifications.shared.pendingPairingOpen = nil
-        openPairRequestsAfterDismiss = false
+        // 알림을 누른 것이 가장 최근 의도다. 이전에 미뤄 둔 시트는 버린다.
+        nextSheetAfterDismiss = nil
         model.log(.info, "push", "페어링 요청 알림 열림")
         showsPairRequests = true
     }
 
-    /// 다른 모달·알림이 닫힌 뒤 대기 중이던 페어링 승인 시트를 연다.
-    private func presentPendingPairRequestsIfReady() {
-        guard !hasBlockingSheet, !hasBlockingAlert else { return }
+    /// 다른 모달·알림이 닫힌 뒤 대기 중이던 페어링 승인 시트나 새 기기 초대 시트를 연다.
+    private func presentPendingModalIfReady() {
+        guard !hasBlockingSheet, !hasBlockingAlert, !showsPairRequests, !showsInviteDevice else { return }
         if PushNotifications.shared.pendingPairingOpen != nil {
             consumePendingPairingOpenIfReady()
             return
         }
-        guard openPairRequestsAfterDismiss else { return }
-        openPairRequestsAfterDismiss = false
-        showsPairRequests = true
+        guard let next = nextSheetAfterDismiss else { return }
+        nextSheetAfterDismiss = nil
+        switch next {
+        case .pairRequests: showsPairRequests = true
+        case .inviteDevice: showsInviteDevice = true
+        }
     }
 
     /// RemoteDebug 앱에 대한 피드백을 크래시·피드백 기록에 더한다. Mac과 연결돼 있으면 바로 보낸다.
@@ -665,7 +700,8 @@ struct RootView: View {
             refreshAgent: { await model.refreshAgent() },
             sendAgentRequest: { await model.sendAgentRequest($0) },
             cancelAgentRequest: { await model.cancelAgentRequest($0) },
-            openPairRequests: { requestOpenPairRequests() }
+            openPairRequests: { requestOpenPairRequests() },
+            openInviteDevice: { requestOpenInviteDevice() }
         )
     }
 }

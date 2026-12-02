@@ -7,6 +7,11 @@ import Testing
 @MainActor
 @Suite struct DelegatedPairingClientTests {
     private let listPath = "/v1/pair-requests"
+    private let offerPath = "/v1/pair-offers"
+    private func keylessLink(base: String = PairingLinkBase.customScheme) -> String {
+        let secret = String(repeating: "A", count: 43)
+        return "\(base)#v=1&h=mac.example.ts.net&p=4747&s=\(secret)&e=\(Int(t0.timeIntervalSince1970))"
+    }
 
     private func pairingRequest(_ id: String, expiresIn: TimeInterval = 3_600) -> PendingPairingRequest {
         PendingPairingRequest(requestId: id, deviceName: "iPad", nodeName: "ipad", loginName: "tester",
@@ -21,6 +26,10 @@ import Testing
 
     private func decisionReply(_ id: String, _ decision: String) -> Reply {
         .json(#"{"ok":true,"requestId":"\#(id)","decision":"\#(decision)"}"#)
+    }
+
+    private func offerReply(_ response: DelegatedPairingOfferResponse) throws -> Reply {
+        .json(String(decoding: try RDJSON.encoder().encode(response), as: UTF8.self))
     }
 
     @Test func listSendsAuthenticatedDirectGET() async throws {
@@ -51,6 +60,114 @@ import Testing
         expectDirectHeaders(request, path: path, method: "POST")
         #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
         #expect(request.jsonBody as? [String: String] == ["decision": decision])
+    }
+
+    @Test func offerSendsAuthenticatedDirectPOSTWithEmptyJSONObject() async throws {
+        let transport = FakeTransport()
+        let api = try directAPI(transport: transport)
+        let offer = DelegatedPairingOfferResponse(link: keylessLink(), expiresAt: t0, issuedByDeviceId: "d_inviter")
+        transport.on("POST", offerPath, try offerReply(offer))
+
+        let response = try await api.openPairOffer()
+
+        #expect(response == offer)
+        let request = try #require(transport.requests.first)
+        expectDirectHeaders(request, path: offerPath, method: "POST")
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        #expect(request.httpBody == Data("{}".utf8))
+    }
+
+    @Test(arguments: [PairingLinkBase.customScheme, "https://invite.example.com/pair"])
+    func modelReturnsKeylessOffer(_ base: String) async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        let offer = DelegatedPairingOfferResponse(link: keylessLink(base: base), expiresAt: t0)
+        h.transport.on("POST", offerPath, try offerReply(offer))
+
+        let response = try await h.model.openDelegatedPairOffer()
+
+        #expect(response == offer)
+        #expect(h.transport.count("POST", offerPath) == 1)
+    }
+
+    @Test func modelRejectsOfferWhenHostReportsFailure() async throws {
+        try await expectRejectedOffer(DelegatedPairingOfferResponse(ok: false, link: keylessLink(), expiresAt: t0))
+    }
+
+    @Test(arguments: [
+        "not-a-url#secret-offer",
+        "http://invite.example.com/pair#secret-offer",
+        "https:///pair#secret-offer",
+        "https://name@invite.example.com/pair#secret-offer",
+        "https://invite.example.com/pair",
+        "https://invite.example.com/pair#",
+        "remotedebug://pair",
+        "remotedebug://pair#",
+        "remotedebug://settings#secret-offer",
+        "remotedebug://pair/other#secret-offer",
+        "remotedebug://pair#v=1&s=secret-offer%zz",
+    ])
+    func modelRejectsMalformedPairingOffer(_ link: String) async throws {
+        try await expectRejectedOffer(DelegatedPairingOfferResponse(link: link, expiresAt: t0))
+    }
+
+    @Test(arguments: [
+        (false, "remotedebug://pair#v=1&s=secret-offer"),
+        (true, "remotedebug://pair?k=secret-offer#v=1"),
+        (true, "remotedebug://pair#v=1&k=secret-offer"),
+        (true, "remotedebug://pair?%4B=secret-offer#v=1"),
+        (true, "remotedebug://pair#v=1&%6b=secret-offer"),
+        (true, "remotedebug://pair#v=1;K=secret-offer"),
+        (true, "remotedebug://pair#v=1&s=secret-offer&K"),
+    ])
+    func modelRejectsNonKeylessOfferWithoutEchoingLink(_ keyless: Bool, _ link: String) async throws {
+        let offer = DelegatedPairingOfferResponse(link: link, expiresAt: t0, keyless: keyless)
+        try await expectRejectedOffer(offer)
+    }
+
+    @Test(arguments: ["forbidden", "not_paired"])
+    func forbiddenOfferClearsStateAndInvalidatesInFlightList(_ code: String) async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        let item = pairingRequest("req_active")
+        h.transport.on("GET", listPath, try listReply([item]))
+        h.transport.on("POST", offerPath, .error(code, status: 403))
+        await h.model.refreshPairRequests()
+        #expect(h.model.pendingPairRequests == [item])
+        #expect(h.model.canApprovePairing)
+        h.transport.hold("GET", listPath)
+        let refresh = Task { await h.model.refreshPairRequests() }
+        await h.waitUntil { h.transport.waiting("GET", listPath) == 1 }
+        #expect(h.transport.waiting("GET", listPath) == 1)
+
+        await expectOfferApprovalDisabled(h.model)
+        #expect(h.model.pendingPairRequests.isEmpty)
+        #expect(!h.model.canApprovePairing)
+
+        h.transport.release("GET", listPath)
+        await refresh.value
+        #expect(h.model.pendingPairRequests.isEmpty)
+        #expect(!h.model.canApprovePairing)
+        #expect(!h.model.isLoadingPairRequests)
+    }
+
+    @Test func directNotPairedOfferClearsStateWithoutRetryingOverVPN() async throws {
+        let h = DirectHarness(tunnel: .connected)
+        #expect(h.model.loadSavedHost())
+        let transport = h.serveMac()
+        let item = pairingRequest("req_active")
+        transport.on("GET", listPath, try listReply([item]))
+        transport.on("POST", offerPath, .error("not_paired", status: 403))
+        await h.model.refreshPairRequests()
+        #expect(h.model.pendingPairRequests == [item])
+        #expect(h.model.canApprovePairing)
+
+        await expectOfferApprovalDisabled(h.model)
+
+        #expect(h.model.pendingPairRequests.isEmpty)
+        #expect(!h.model.canApprovePairing)
+        #expect(transport.count("POST", offerPath) == 1)
+        #expect(h.tailnet.count("POST", offerPath) == 0)
     }
 
     @Test func refreshShowsOnlyActiveRequests() async throws {
@@ -102,6 +219,64 @@ import Testing
         #expect(h.model.canApprovePairing)
         #expect(h.model.decidingPairRequestID == nil)
         #expect(h.transport.requests.last?.jsonBody as? [String: String] == ["decision": decision])
+    }
+
+    @Test func decisionOutcomeConfirmsServerDecision() async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        let item = pairingRequest("req_active")
+        h.transport.on("GET", listPath, try listReply([item]))
+        h.transport.on("POST", "\(listPath)/\(item.requestId)/decide", decisionReply(item.requestId, "approve"))
+        await h.model.refreshPairRequests()
+
+        #expect(await h.model.decidePairRequestOutcome(item, approve: true) == .decided)
+        #expect(h.model.pendingPairRequests.isEmpty)
+    }
+
+    @Test func decisionOutcomeIgnoresConcurrentDecisionAndLateSuccessAfterForgettingHost() async {
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        let item = pairingRequest("req_active")
+        let path = "\(listPath)/\(item.requestId)/decide"
+        h.transport.on("POST", path, decisionReply(item.requestId, "approve"))
+        h.transport.hold("POST", path)
+        let decision = Task { await h.model.decidePairRequestOutcome(item, approve: true) }
+        await h.waitUntil { h.transport.waiting("POST", path) == 1 }
+        #expect(h.transport.waiting("POST", path) == 1)
+
+        var duplicateOutcome: PairDecisionOutcome?
+        let duplicate = Task { duplicateOutcome = await h.model.decidePairRequestOutcome(item, approve: false) }
+        await h.waitUntil { duplicateOutcome != nil || h.transport.waiting("POST", path) == 2 }
+        #expect(duplicateOutcome == .ignored)
+
+        await h.model.forgetHost()
+        h.transport.release("POST", path)
+        await duplicate.value
+        #expect(await decision.value == .ignored)
+        #expect(h.transport.count("POST", path) == 1)
+        #expect(h.model.decidingPairRequestID == nil)
+    }
+
+    @Test(arguments: [
+        (Reply.fail(.notConnectedToInternet), HostAPIError.connectionFailed("").userMessage),
+        (.error("internal", status: 500), "Mac 앱에서 오류가 났습니다. 잠시 뒤 다시 시도하세요."),
+        (.json(#"{"ok":true,"requestId":"req_active","decision":"approve"}"#, status: 201),
+         HostAPIError.invalidResponse(status: 201, "").userMessage),
+        (.json(#"{"ok":false,"requestId":"req_active","decision":"approve"}"#), HostAPIError.invalidResponse(status: 200, "").userMessage),
+        (.json(#"{"ok":true,"requestId":"req_other","decision":"approve"}"#), HostAPIError.invalidResponse(status: 200, "").userMessage),
+        (.json(#"{"ok":true,"requestId":"req_active","decision":"deny"}"#), HostAPIError.invalidResponse(status: 200, "").userMessage),
+    ])
+    func decisionOutcomeReportsFailures(_ reply: Reply, _ message: String) async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        let item = pairingRequest("req_active")
+        h.transport.on("GET", listPath, try listReply([item]))
+        h.transport.on("POST", "\(listPath)/\(item.requestId)/decide", reply)
+        await h.model.refreshPairRequests()
+
+        #expect(await h.model.decidePairRequestOutcome(item, approve: true) == .failed(message))
+        #expect(h.model.pendingPairRequests == [item])
+        #expect(h.model.decidingPairRequestID == nil)
     }
 
     @Test(arguments: [
@@ -268,6 +443,30 @@ import Testing
     private func directAPI(transport: FakeTransport) throws -> HostAPI {
         try #require(HostAPI(direct: DirectEndpoint(host: "192.168.0.10", port: 49152), authorization: "RD-Device test-device-token",
                              transport: transport, client: ClientInfo(osVersion: "26.1", appVersion: "0.1.0")))
+    }
+
+    private func expectRejectedOffer(_ offer: DelegatedPairingOfferResponse) async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        h.transport.on("POST", offerPath, try offerReply(offer))
+
+        do {
+            _ = try await h.model.openDelegatedPairOffer()
+            Issue.record("Expected the model to reject the offer")
+        } catch {
+            #expect(error.localizedDescription == "Mac에서 안전한 페어링 초대 링크를 받지 못했습니다.")
+            #expect(!String(reflecting: error).contains(offer.link))
+            #expect(!String(reflecting: error).contains("secret-offer"))
+        }
+    }
+
+    private func expectOfferApprovalDisabled(_ model: ClientModel) async {
+        do {
+            _ = try await model.openDelegatedPairOffer()
+            Issue.record("Expected the model to report disabled pairing approval")
+        } catch {
+            #expect(error.localizedDescription == "이 기기는 Mac에서 페어링 대리 승인 권한이 꺼져 있습니다.")
+        }
     }
 
     private func expectDirectHeaders(_ request: URLRequest, path: String, method: String) {

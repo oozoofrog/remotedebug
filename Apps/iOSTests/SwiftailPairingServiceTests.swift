@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 import PhoneClientKit
 import RDModels
@@ -223,5 +224,115 @@ import Testing
         }
         #expect(invalidMsg == PairingOfferIssue.notAnOffer.userMessage)
         #expect(!invalidMsg.contains(secret))
+    }
+}
+
+/// 정해진 결과를 돌려주고 받은 안내 문구를 남기는 가짜 본인 확인.
+private actor FakeOwnerAuthenticator: DeviceOwnerAuthenticating {
+    let outcome: OwnerAuthOutcome
+    private(set) var reasons: [String] = []
+
+    init(_ outcome: OwnerAuthOutcome) { self.outcome = outcome }
+
+    func authenticate(reason: String) async -> OwnerAuthOutcome {
+        reasons.append(reason)
+        return outcome
+    }
+}
+
+extension SwiftailPairingServiceTests {
+    /// 페어링 대리 승인 관문: 허용은 본인 확인을 거치고, 거부는 바로 보낸다.
+    @MainActor
+    @Suite("DelegatedApprovalGate") struct DelegatedApprovalGateTests {
+        private let request = PendingPairingRequest(
+            requestId: "req-1", deviceName: "iPad Pro", nodeName: "ipad-pro", loginName: "owner@example.com",
+            expiresAt: Date().addingTimeInterval(300), confirmationCode: "482915"
+        )
+
+        @Test func 본인_확인을_통과하면_허용을_보낸다() async {
+            let authenticator = FakeOwnerAuthenticator(.authenticated)
+            var performed: [Bool] = []
+            let message = await DelegatedApprovalGate.decide(request: request, approve: true, authenticator: authenticator) { sent, approve in
+                #expect(sent == request)
+                performed.append(approve)
+                return nil
+            }
+            #expect(message == nil)
+            #expect(performed == [true])
+            let reasons = await authenticator.reasons
+            #expect(reasons.count == 1)
+            #expect(reasons.first?.contains("iPad Pro") == true)
+        }
+
+        @Test func 허용_결과의_오류를_그대로_돌려준다() async {
+            let message = await DelegatedApprovalGate.decide(
+                request: request, approve: true, authenticator: FakeOwnerAuthenticator(.authenticated)
+            ) { _, _ in "이미 처리되었거나 만료된 요청입니다." }
+            #expect(message == "이미 처리되었거나 만료된 요청입니다.")
+        }
+
+        @Test func 본인_확인을_취소하면_보내지_않고_안내도_없다() async {
+            let authenticator = FakeOwnerAuthenticator(.cancelled)
+            var performed = false
+            let message = await DelegatedApprovalGate.decide(request: request, approve: true, authenticator: authenticator) { _, _ in
+                performed = true
+                return nil
+            }
+            #expect(message == nil)
+            #expect(!performed)
+            #expect(await authenticator.reasons.count == 1)
+        }
+
+        @Test func 본인_확인을_할_수_없으면_보내지_않고_안내를_돌려준다() async {
+            let authenticator = FakeOwnerAuthenticator(.unavailable("기기 암호가 없습니다."))
+            var performed = false
+            let message = await DelegatedApprovalGate.decide(request: request, approve: true, authenticator: authenticator) { _, _ in
+                performed = true
+                return nil
+            }
+            #expect(message == "기기 암호가 없습니다.")
+            #expect(!performed)
+        }
+
+        @Test func 거부는_본인_확인_없이_바로_보낸다() async {
+            let authenticator = FakeOwnerAuthenticator(.unavailable("묻지 않아야 한다"))
+            var performed: [Bool] = []
+            let message = await DelegatedApprovalGate.decide(request: request, approve: false, authenticator: authenticator) { _, approve in
+                performed.append(approve)
+                return nil
+            }
+            #expect(message == nil)
+            #expect(performed == [false])
+            #expect(await authenticator.reasons.isEmpty)
+        }
+    }
+
+    /// 새 기기 초대 QR 그림.
+    @Suite("PairingQRCode") struct PairingQRCodeTests {
+        @Test func 키_없는_링크로_정사각형_QR을_만든다() throws {
+            // Mac이 대리 승인용으로 돌려주는 링크와 같은 모양(`k=` 없음).
+            let link = "remotedebug://pair#v=1&h=rd-mac-ab12cd34.example-tailnet.ts.net&p=7443"
+                + "&s=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&e=1794390000"
+            let image = try #require(PairingQRCode.makeImage(from: link))
+            #expect(image.width == image.height)
+            #expect(image.width > 0)
+            #expect(image.width % PairingQRCode.moduleScale == 0)
+        }
+
+        @Test func 만든_QR을_읽으면_원래_링크가_나온다() throws {
+            let link = "remotedebug://pair#v=1&h=rd-mac-ab12cd34.example-tailnet.ts.net&p=7443"
+                + "&s=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&e=1794390000"
+            let image = try #require(PairingQRCode.makeImage(from: link))
+            let detector = try #require(CIDetector(
+                ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]
+            ))
+            let features = detector.features(in: CIImage(cgImage: image)).compactMap { $0 as? CIQRCodeFeature }
+            #expect(features.count == 1)
+            #expect(features.first?.messageString == link)
+        }
+
+        @Test func 빈_글자는_QR을_만들지_않는다() {
+            #expect(PairingQRCode.makeImage(from: "") == nil)
+        }
     }
 }

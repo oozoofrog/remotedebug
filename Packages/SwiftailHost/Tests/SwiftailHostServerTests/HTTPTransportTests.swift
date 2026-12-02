@@ -89,7 +89,8 @@ struct HTTPTransportTests {
         defer { server.close() }
         let big = try await RawClient(port: server.port)
         await big.send("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1001\r\n\r\n")
-        #expect(try #require(await big.response()).status == 413)
+        let tooBig = try #require(await big.response())
+        #expect(tooBig.status == 413 && tooBig.headers["cache-control"] == "no-store")
         let chunked = try await RawClient(port: server.port)
         await chunked.send("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
         let response = try #require(await chunked.response())

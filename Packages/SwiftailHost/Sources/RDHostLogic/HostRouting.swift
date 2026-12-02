@@ -21,6 +21,7 @@ extension HostLogic {
             case "agentRequest": 32 << 10
             case "push": 4 << 10
             case "pairRequestDecide": 4 << 10
+            case "pairOffers": 4 << 10
             case "reviewDecision": 128 << 10
             case "reviewDraft": 128 << 10
             default: 0
@@ -45,6 +46,7 @@ extension HostLogic {
         case ["v1", "resources"]: name = "resources"
         case ["v1", "reviews"]: name = "reviews"
         case ["v1", "pair-requests"]: name = "pairRequests"
+        case ["v1", "pair-offers"]: name = "pairOffers"; methods = ["POST"]
         case ["v1", "devices", "self", "push-token"]: name = "push"; methods = ["PUT", "DELETE"]
         case ["v1", "pair", "request"] where !direct: name = "pair"; methods = ["POST"]
         case ["v1", "direct", "enroll"] where !direct: name = "enroll"; methods = ["POST"]
@@ -101,10 +103,11 @@ extension HostLogic {
         if case .direct = request.origin { direct = true } else { direct = false }
         let cleaned = Self.cleanPath(rawPath)
         let matched = Self.route(cleaned, direct: direct)
-        let isDelegatedPairing = matched?.name == "pairRequests" || matched?.name == "pairRequestDecide"
+        let isDelegatedPairing = matched?.name == "pairRequests" || matched?.name == "pairRequestDecide" || matched?.name == "pairOffers"
         var route: Route?
         var peer: HostPeer?
         var agentDevice: DeviceEntry?
+        var callerStableID = ""
         let early: HostResponse? = locked {
             if !direct, let page = pageResponse(request, rawPath: rawPath) { return page }
             if case .direct(let ip, _) = request.origin {
@@ -130,6 +133,7 @@ extension HostLogic {
                                     body: .bytes(Array(("<a href=\"" + escaped + "\">Moved Permanently</a>.\n\n").utf8)))
             }
             guard let identity = peer, !identity.stableID.isEmpty else { return deny("not_paired", peer: nil, path: rawPath) }
+            callerStableID = identity.stableID
             if !route.acceptsUnknownNode && devices[identity.stableID] == nil {
                 // addenda S: 기기 항목에 묶은 노드면 그 기기의 신원으로 처리한다. 직접 연결은 이미 토큰의 기기 신원이다.
                 guard case .tailnet = request.origin, let device = linkedDevice(identity.stableID) else {
@@ -148,7 +152,8 @@ extension HostLogic {
         guard let route, let peer else { return withProtocol(failure(HostErrors.make("internal"))) }
         var body: HostJSON?
         var rawBody = Data()
-        if route.bodyLimit > 0 && !(route.name == "push" && request.method == "DELETE") {
+        if route.bodyLimit > 0 && !(route.name == "push" && request.method == "DELETE")
+            && !(route.name == "pairOffers" && request.contentLength == 0) {
             do {
                 let parsed = try await readJSONWithRaw(request, limit: route.bodyLimit, singleValue: route.name == "push")
                 body = parsed.json
@@ -167,8 +172,8 @@ extension HostLogic {
                 return withProtocol(isDelegatedPairing ? withNoStore(response) : response)
             }
         }
-        if route.name == "pairRequests" || route.name == "pairRequestDecide" {
-            return withProtocol(await handleDelegatedPairing(route, peer: peer, rawBody: rawBody))
+        if isDelegatedPairing {
+            return withProtocol(await handleDelegatedPairing(route, peer: peer, rawBody: rawBody, request: request, callerStableID: callerStableID))
         }
         var verifiedBuild: UUID?
         if route.name == "createSession" || route.name == "cableInstall" {

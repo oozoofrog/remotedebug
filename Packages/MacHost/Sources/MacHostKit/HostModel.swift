@@ -82,6 +82,8 @@ public final class HostModel {
     public private(set) var isOpeningInvite = false
     /// 코드·QR 열기의 세대. 새로 열 때마다 올린다. 앞 세대의 열기가 늦게 끝나면 결과를 버린다.
     @ObservationIgnored private var pairingGeneration = 0
+    /// 앱 페어링 제안을 하나 열 때마다 1씩 오른다. 내가 연 제안이 아직 열린 제안인지 가린다(다른 동선이 연 제안은 닫지 않는다).
+    @ObservationIgnored private var offerGeneration: UInt64 = 0
     @ObservationIgnored private var pairingTask: Task<Void, Never>?
     /// 키체인에 Tailscale OAuth 클라이언트가 있다.
     public private(set) var hasTailscaleClient = false
@@ -933,6 +935,7 @@ public final class HostModel {
                 notePairingFailure(String(localized: "키 없는 페어링 링크를 만들지 못해 제안을 닫았습니다."))
                 return
             }
+            offerGeneration &+= 1
             pairingInvite = invite
             pairingState = .offerOpen(expiresAt: invite.expiresAt)
             switch invite.authKey {
@@ -1017,16 +1020,29 @@ public final class HostModel {
     /// 허용은 사람이 Mac 앱이나 대리 승인을 허락한 기기에서 6자리 확인 숫자를 맞춰 본 뒤에 한다. 에이전트에는 허용이 없다.
     /// 제안을 열지 못했거나 키가 실렸으면 던진다(키가 실린 제안은 닫는다).
     public func openAppPairingForAgent() async throws -> AgentAppPairingOffer {
+        try await openKeylessAppOffer().offer
+    }
+
+    /// 키 없는 앱 페어링 제안을 열고, 그 제안의 세대(`offerGeneration`)를 함께 돌려준다.
+    /// 제안과 세대는 같은 시점에 읽는다(사이에 await가 없다).
+    private func openKeylessAppOffer() async throws -> (offer: AgentAppPairingOffer, generation: UInt64) {
         await beginPairing(.app, keyless: true)
         guard let invite = openInvite else {
             throw ProjectsModel.PairingFailure(pairingError ?? lastError ?? String(localized: "페어링 링크를 만들지 못했습니다."))
         }
+        let generation = offerGeneration
         guard Self.isKeyless(invite), let link = invite.link,
               let offer = try? AgentAppPairingOffer(link: link.absoluteString, expiresAt: invite.expiresAt) else {
             await closeInviteIfOpen()
             throw ProjectsModel.PairingFailure(String(localized: "키 없는 페어링 링크를 만들지 못해 제안을 닫았습니다."))
         }
-        return offer
+        return (offer, generation)
+    }
+
+    /// `generation`의 제안이 아직 열린 제안일 때만 닫는다. 그사이 Mac 화면이나 다른 기기가 새 제안을 열었으면 그대로 둔다.
+    private func closeOffer(ifGeneration generation: UInt64) async {
+        guard offerGeneration == generation else { return }
+        await closeInviteIfOpen()
     }
 
     /// 제안에 Tailscale 키가 없다: 키를 싣지 않았고(`authKey`가 `.included`가 아님), 링크가 있으며 링크의 쿼리·조각에 `k`가 없다.
@@ -1132,7 +1148,42 @@ public final class HostModel {
             decide: { [weak self] requestId, approve, approver in
                 guard let self else { return .failed(String(localized: "RemoteDebug가 준비되지 않았습니다.")) }
                 return await self.decideFromTrustedDevice(requestId: requestId, approve: approve, approver: approver)
+            },
+            openOffer: { [weak self] requester in
+                guard let self else { return .failed(String(localized: "RemoteDebug가 준비되지 않았습니다.")) }
+                return await self.openPairingOfferFromTrustedDevice(requester: requester)
             })
+    }
+
+    /// 지금 허용 목록에 있고 대리 승인 권한이 켜진 기기. 코어가 넘긴 값의 권한은 믿지 않고 모델 목록으로 다시 본다.
+    private func currentDelegate(_ device: DeviceEntry) -> DeviceEntry? {
+        guard let current = activeDevices.first(where: { $0.id == device.id && $0.nodeStableId == device.nodeStableId }),
+              current.canApprovePairing else { return nil }
+        return current
+    }
+
+    /// 대리 승인 권한이 있는 기기(`requester`)가 새 기기용 앱 페어링 QR을 연다(5분).
+    /// 에이전트 경로와 같은 키 없는 제안만 연다(`oauthClient: nil`, `AgentAppPairingOffer`로 확인). 새 기기의 허용은 따로 한다.
+    /// 활동에는 연 기기만 남기고 링크는 남기지 않는다.
+    public func openPairingOfferFromTrustedDevice(requester: DeviceEntry) async -> DelegatedPairingOfferOutcome {
+        guard let current = currentDelegate(requester) else { return .forbidden }
+        guard isRunning else { return .notRunning(String(localized: "Mac이 공유 중일 때만 페어링 초대를 열 수 있습니다.")) }
+        let offer: AgentAppPairingOffer
+        let generation: UInt64
+        do {
+            (offer, generation) = try await openKeylessAppOffer()
+        } catch let failure as ProjectsModel.PairingFailure {
+            return .failed(failure.message)
+        } catch {
+            return .failed(String(localized: "페어링 초대를 열지 못했습니다."))
+        }
+        // 제안을 여는 사이에 권한을 거뒀으면 이 호출이 연 제안만 닫는다.
+        guard currentDelegate(requester) != nil else {
+            await closeOffer(ifGeneration: generation)
+            return .forbidden
+        }
+        appendActivity(.pairingOfferDelegated(current), String(localized: "\(current.name) 기기가 새 기기 페어링 QR을 열었습니다."))
+        return .opened(link: offer.link, expiresAt: offer.expiresAt, issuedByDeviceId: current.id)
     }
 
     /// 대리 승인 기기에 보일 대기 요청: 만료되지 않았고 결정 중이 아닌 것. 앱 QR 요청은 6자리 확인 숫자를,

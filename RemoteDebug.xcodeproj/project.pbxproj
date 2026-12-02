@@ -158,6 +158,8 @@
 		AA2026120200020000000005 /* ReviewWebBundleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000005 /* ReviewWebBundleView.swift */; };
 		AA2026120200020000000103 /* VideoOverlayPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000103 /* VideoOverlayPlayer.swift */; };
 		AA2026120200020000000104 /* PendingPairRequestsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000104 /* PendingPairRequestsSheet.swift */; };
+		AA2026120200020000000105 /* DeviceOwnerAuthenticator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000105 /* DeviceOwnerAuthenticator.swift */; };
+		AA2026120200020000000106 /* InviteDeviceSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000106 /* InviteDeviceSheet.swift */; };
 		AA2026120200020000000101 /* MediaStreamLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000101 /* MediaStreamLoader.swift */; };
 		AA2026120200020000000102 /* MediaStreamLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000102 /* MediaStreamLoaderTests.swift */; };
 /* End PBXBuildFile section */
@@ -324,6 +326,8 @@
 		AA2026120200010000000005 /* ReviewWebBundleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewWebBundleView.swift; sourceTree = "<group>"; };
 		AA2026120200010000000103 /* VideoOverlayPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoOverlayPlayer.swift; sourceTree = "<group>"; };
 		AA2026120200010000000104 /* PendingPairRequestsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingPairRequestsSheet.swift; sourceTree = "<group>"; };
+		AA2026120200010000000105 /* DeviceOwnerAuthenticator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceOwnerAuthenticator.swift; sourceTree = "<group>"; };
+		AA2026120200010000000106 /* InviteDeviceSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InviteDeviceSheet.swift; sourceTree = "<group>"; };
 		AA2026120200010000000101 /* MediaStreamLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaStreamLoader.swift; sourceTree = "<group>"; };
 		AA2026120200010000000102 /* MediaStreamLoaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaStreamLoaderTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -555,6 +559,7 @@
 				B4CC36468C904DC634124174 /* TunnelSettingsStore.swift */,
 				AE9D5558103C1007D0E6A294 /* TunnelStateMapping.swift */,
 				264F8AB931A36543C2D41A6A /* UIKitURLOpener.swift */,
+				AA2026120200010000000105 /* DeviceOwnerAuthenticator.swift */,
 			);
 			path = Adapters;
 			sourceTree = "<group>";
@@ -584,6 +589,7 @@
 				E023D39B33997EFA7B1C98FB /* VPNCard.swift */,
 				AA2026120200010000000103 /* VideoOverlayPlayer.swift */,
 				AA2026120200010000000104 /* PendingPairRequestsSheet.swift */,
+				AA2026120200010000000106 /* InviteDeviceSheet.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -1129,6 +1135,8 @@
 				43881793B982FB6B9B5E07D6 /* VPNCard.swift in Sources */,
 				AA2026120200020000000103 /* VideoOverlayPlayer.swift in Sources */,
 				AA2026120200020000000104 /* PendingPairRequestsSheet.swift in Sources */,
+				AA2026120200020000000105 /* DeviceOwnerAuthenticator.swift in Sources */,
+				AA2026120200020000000106 /* InviteDeviceSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1240,7 +1248,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 76;
+				CURRENT_PROJECT_VERSION = 77;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1590,7 +1598,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 76;
+				CURRENT_PROJECT_VERSION = 77;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;

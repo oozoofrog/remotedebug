@@ -240,7 +240,7 @@ enum ResponseWriter {
 
     /// 전송이 만든 오류 응답(본문 없음)을 보내고 닫는다.
     static func sendError(_ connection: NWConnection, status: Int, watchdog: Watchdog) async {
-        guard await ConnectionIO.send(connection, head(status: status, headers: [], contentLength: 0, keepAlive: false)) else { return }
+        guard await ConnectionIO.send(connection, head(status: status, headers: [("Cache-Control", "no-store")], contentLength: 0, keepAlive: false)) else { return }
         await closeGracefully(connection, watchdog: watchdog)
     }
 

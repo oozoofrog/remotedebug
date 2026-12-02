@@ -7,6 +7,7 @@ struct SettingsView: View {
     var state: SettingsViewState
     var actions: SettingsActions
     var onOpenPairRequests: () -> Void
+    var onOpenInviteDevice: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.pairingApprovalModel) private var pairingModel
@@ -22,10 +23,12 @@ struct SettingsView: View {
     @State private var pushDenied = false
     @State private var savingPush = false
 
-    init(state: SettingsViewState, actions: SettingsActions, onOpenPairRequests: @escaping () -> Void = {}) {
+    init(state: SettingsViewState, actions: SettingsActions, onOpenPairRequests: @escaping () -> Void = {},
+         onOpenInviteDevice: @escaping () -> Void = {}) {
         self.state = state
         self.actions = actions
         self.onOpenPairRequests = onOpenPairRequests
+        self.onOpenInviteDevice = onOpenInviteDevice
         _controlURLDraft = State(initialValue: state.controlURL)
         _onDemand = State(initialValue: state.onDemand)
         _pushOn = State(initialValue: state.pushEnabled)
@@ -112,6 +115,13 @@ struct SettingsView: View {
                         }
                     } label: {
                         Label("페어링 승인 요청", systemImage: "person.badge.key")
+                    }
+                }
+                if pairingModel.canApprovePairing {
+                    Button {
+                        onOpenInviteDevice()
+                    } label: {
+                        Label("새 기기 페어링 초대 (QR)", systemImage: "qrcode")
                     }
                 }
             } footer: {

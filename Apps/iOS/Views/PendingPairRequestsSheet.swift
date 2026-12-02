@@ -10,12 +10,19 @@ extension EnvironmentValues {
 /// 다른 기기가 보낸 페어링 요청을 이 기기에서 허용하거나 거부한다(issue #1).
 struct PendingPairRequestsSheet: View {
     let model: ClientModel
+    /// 새 기기 초대(QR) 시트를 연다. `nil`이면 초대 단추를 숨긴다.
+    var onOpenInvite: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.ownerAuthenticator) private var ownerAuthenticator
     /// 마지막 승인·거부 실패 안내. 403·404·409·410으로 행이 즉시 사라져도 시트 위쪽에 남는다.
     @State private var decisionError: String?
     /// 시트가 열리고 첫 목록 조회를 시작·완료했는지. 첫 프레임에 빈 화면이 잠깐 뜨지 않게 한다.
     @State private var hasAttemptedInitialLoad = false
+    /// 허용 전 본인 확인 창이 떠 있는지. 그동안 다른 결정을 막는다.
+    @State private var isAuthenticating = false
+
+    private var canOpenInvite: Bool { model.canApprovePairing && onOpenInvite != nil }
 
     private var isLoadingInitial: Bool {
         (model.isLoadingPairRequests || !hasAttemptedInitialLoad) && model.pendingPairRequests.isEmpty
@@ -60,6 +67,13 @@ struct PendingPairRequestsSheet: View {
                     ContentUnavailableView {
                         Label("대기 중인 페어링 요청이 없습니다.", systemImage: "person.badge.shield.checkmark")
                     } actions: {
+                        if canOpenInvite, let onOpenInvite {
+                            Button(action: onOpenInvite) {
+                                Label("새 기기 초대", systemImage: "qrcode")
+                                    .frame(minHeight: 44)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
                         Button {
                             Task { await refresh() }
                         } label: {
@@ -74,7 +88,7 @@ struct PendingPairRequestsSheet: View {
                             PendingPairRequestRow(
                                 request: request,
                                 deciding: model.decidingPairRequestID == request.requestId,
-                                busy: model.decidingPairRequestID != nil
+                                busy: model.decidingPairRequestID != nil || isAuthenticating
                             ) { approve in
                                 Task { await decide(request, approve: approve) }
                             }
@@ -92,6 +106,13 @@ struct PendingPairRequestsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("닫기") { dismiss() }
+                }
+                if canOpenInvite, let onOpenInvite {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: onOpenInvite) {
+                            Label("새 기기 초대", systemImage: "qrcode")
+                        }
+                    }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -143,15 +164,22 @@ struct PendingPairRequestsSheet: View {
     }
 
     private func decide(_ request: PendingPairingRequest, approve: Bool) async {
+        guard !isAuthenticating else { return }
         decisionError = nil
-        if let message = await model.decidePairRequest(request, approve: approve) {
-            decisionError = message
+        isAuthenticating = approve
+        defer { isAuthenticating = false }
+        let message = await DelegatedApprovalGate.decide(
+            request: request, approve: approve, authenticator: ownerAuthenticator
+        ) { request, approve in
+            isAuthenticating = false
+            return await model.decidePairRequest(request, approve: approve)
         }
+        if let message { decisionError = message }
     }
 }
 
 /// 시트 상단에 고정되는 오류 배너. 행이 제거되거나 목록이 비어도 보인다.
-private struct SheetErrorBanner: View {
+struct SheetErrorBanner: View {
     var message: String
     var retryTitle: String?
     var retryDisabled = false
@@ -195,7 +223,7 @@ private struct SheetErrorBanner: View {
 }
 
 /// 요청 한 건: 기기·노드·계정, 남은 시간, 확인 숫자, 허용·거부.
-private struct PendingPairRequestRow: View {
+struct PendingPairRequestRow: View {
     var request: PendingPairingRequest
     var deciding: Bool
     var busy: Bool

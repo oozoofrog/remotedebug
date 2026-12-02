@@ -1140,4 +1140,13 @@ struct DelegatedPairingAdapter: DelegatedPairingHandler {
         case .failed(let message): .failed(message)
         }
     }
+
+    func openPairingOffer(for requester: DeviceEntry) async -> DelegatedPairingOfferResult {
+        switch await bridge.openOffer(requester) {
+        case .opened(let link, let expiresAt, let id): .opened(link: link, expiresAt: expiresAt, issuedByDeviceId: id)
+        case .forbidden: .forbidden
+        case .notRunning(let message): .notRunning(message)
+        case .failed(let message): .failed(message)
+        }
+    }
 }

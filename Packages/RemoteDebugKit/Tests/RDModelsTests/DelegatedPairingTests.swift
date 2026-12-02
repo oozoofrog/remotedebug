@@ -54,5 +54,13 @@ import Testing
         #expect(try roundTrip(ok) == ok)
         let deny = PairDecisionResponse(ok: true, requestId: "r1", decision: "deny")
         #expect(try roundTrip(deny) == deny)
+        let offer = DelegatedPairingOfferResponse(
+            link: "remotedebug://pair#v=1&h=mac.ts.net&p=4747&s=secretToken123&e=1800000000",
+            expiresAt: expires,
+            keyless: true,
+            issuedByDeviceId: "d_1"
+        )
+        #expect(try roundTrip(offer) == offer)
+        #expect(!String(describing: offer).contains("secretToken123"))
     }
 }

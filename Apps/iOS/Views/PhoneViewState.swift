@@ -178,6 +178,8 @@ struct PhoneActions {
     var cancelAgentRequest: @MainActor @Sendable (_ id: String) async -> Void = { _ in }
     /// 페어링 승인 요청 시트를 연다.
     var openPairRequests: () -> Void = {}
+    /// 새 기기 초대(QR) 시트를 연다.
+    var openInviteDevice: () -> Void = {}
 
     var installActions: InstallActions {
         InstallActions(install: install, clearInstall: clearInstall, reopenInstaller: reopenInstaller, cancelInstall: cancelInstall)

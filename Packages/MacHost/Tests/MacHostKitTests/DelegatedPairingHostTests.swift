@@ -408,6 +408,123 @@ struct DelegatedPairingHostTests {
         #expect(seen.withLock { $0 } == ["pr_app"])
         await h.model.shutdown()
     }
+
+    // MARK: 대리 초대(POST /v1/pair-offers)
+
+    func openOfferCalls(_ h: Harness) -> Int {
+        h.core.calls.filter { if case .openOffer = $0 { true } else { false } }.count
+    }
+
+    func hasOfferActivity(_ h: Harness) -> Bool {
+        h.model.activity.contains { if case .pairingOfferDelegated = $0.kind { true } else { false } }
+    }
+
+    @Test func trustedDeviceOpensKeylessOfferWithAuditThatOmitsTheLink() async throws {
+        let issuer = sampleDevice(2, canApprovePairing: true)
+        let h = try makeHarness("delegate-offer", devices: [issuer], tokens: MemoryTailscaleClientStore(Self.client))
+        await h.model.start()
+        let bridge = try #require(h.core.delegatedBridge)
+
+        let outcome = await bridge.openOffer(issuer)
+        guard case .opened(let link, let expiresAt, let issuedBy) = outcome else { Issue.record("제안을 열지 못했습니다: \(outcome)"); return }
+        #expect(issuedBy == issuer.id)
+        #expect(expiresAt > Date())
+        // 키체인에 클라이언트가 있어도 키 없는 제안만 연다(`oauthClient: nil`).
+        #expect(h.core.calls.contains(.openOffer(HostModel.pairingTTLSeconds, false)))
+        #expect(!h.core.calls.contains(.openOffer(HostModel.pairingTTLSeconds, true)))
+        #expect(!(try parameterNames(link)).contains { $0.lowercased() == "k" })
+        #expect(h.model.pairingKeyState == .off)
+        // 활동에는 연 기기만 남고 링크·비밀은 남지 않는다.
+        let entry = try #require(h.model.activity.first)
+        #expect(entry.kind == .pairingOfferDelegated(issuer))
+        #expect(entry.text == "\(issuer.name) 기기가 새 기기 페어링 QR을 열었습니다.")
+        #expect(!h.model.activity.contains { $0.text.contains(link) || $0.text.contains("s=FAKE") })
+        await h.model.shutdown()
+    }
+
+    @Test func defaultRevokedOrUnknownDeviceIsForbiddenWithoutOpeningAnOffer() async throws {
+        let defaultDevice = sampleDevice(2)
+        let issuer = sampleDevice(3, canApprovePairing: true)
+        let h = try makeHarness("delegate-offer-forbidden", devices: [defaultDevice, issuer])
+        await h.model.start()
+        let bridge = try #require(h.core.delegatedBridge)
+
+        #expect(await bridge.openOffer(defaultDevice) == .forbidden)
+        // 코어가 권한이 켜진 값을 넘겨도 모델의 지금 목록으로 다시 본다.
+        var claimed = defaultDevice
+        claimed.canApprovePairing = true
+        #expect(await bridge.openOffer(claimed) == .forbidden)
+        #expect(await h.model.openPairingOfferFromTrustedDevice(requester: sampleDevice(7, canApprovePairing: true)) == .forbidden)
+
+        // 권한을 거두면 바로 막힌다.
+        await h.model.setCanApprovePairing(false, for: issuer)
+        #expect(await bridge.openOffer(issuer) == .forbidden)
+
+        #expect(openOfferCalls(h) == 0)
+        #expect(h.model.openInvite == nil)
+        #expect(!hasOfferActivity(h))
+        await h.model.shutdown()
+    }
+
+    @Test func offerOutcomeRedactsTheLinkInDescriptionAndDump() {
+        let link = "remotedebug://pair#v=1&h=rd-mac-test.example.ts.net&p=4747&s=SECRET-OFFER&e=1"
+        let outcome = DelegatedPairingOfferOutcome.opened(link: link, expiresAt: Date(timeIntervalSince1970: 1_800_000_000), issuedByDeviceId: "d_2")
+        var dumped = ""
+        dump(outcome, to: &dumped)
+        for text in [String(describing: outcome), "\(outcome)", String(reflecting: outcome), dumped] {
+            #expect(!text.contains(link) && !text.contains("SECRET-OFFER") && !text.contains("remotedebug://"), "\(text)")
+            #expect(text.contains("<redacted>") && text.contains("d_2"), "\(text)")
+        }
+    }
+
+    @Test func permissionRevokedWhileTheOfferOpensClosesThatOfferAndIsForbidden() async throws {
+        let issuer = sampleDevice(2, canApprovePairing: true)
+        let h = try makeHarness("delegate-offer-midflight", devices: [issuer])
+        await h.model.start()
+        let gate = Gate()
+        h.core.state.withLock { $0.offerGates = [gate] }
+
+        // 코어가 제안을 여는 동안 권한을 거둔다.
+        let opening = Task { await h.model.openPairingOfferFromTrustedDevice(requester: issuer) }
+        #expect(await eventually { await gate.arrivals == 1 })
+        await h.model.setCanApprovePairing(false, for: issuer)
+        #expect(!h.core.calls.contains(.closeOffer))
+        await gate.open()
+
+        #expect(await opening.value == .forbidden)
+        #expect(h.core.calls.contains(.offerOpened) && h.core.calls.contains(.closeOffer))
+        #expect(h.model.openInvite == nil && h.model.pairingInvite == nil)
+        #expect(!hasOfferActivity(h))
+        await h.model.shutdown()
+    }
+
+    @Test func offerIsRefusedWhileTheHostIsNotSharing() async throws {
+        let issuer = sampleDevice(2, canApprovePairing: true)
+        let h = try makeHarness("delegate-offer-stopped", devices: [issuer])
+        await h.model.start()
+        let bridge = try #require(h.core.delegatedBridge)
+        await h.model.stop()
+
+        #expect(await bridge.openOffer(issuer) == .notRunning("Mac이 공유 중일 때만 페어링 초대를 열 수 있습니다."))
+        #expect(openOfferCalls(h) == 0)
+        #expect(!hasOfferActivity(h))
+        await h.model.shutdown()
+    }
+
+    @Test func offerCarryingAnAuthKeyIsClosedAndFailsWithoutLeakingTheLink() async throws {
+        let issuer = sampleDevice(2, canApprovePairing: true)
+        let h = try makeHarness("delegate-offer-key", devices: [issuer])
+        h.core.state.withLock { $0.offerKeyWithoutClient = .included(expires: Date().addingTimeInterval(300)) }
+        await h.model.start()
+
+        let outcome = await h.model.openPairingOfferFromTrustedDevice(requester: issuer)
+        guard case .failed(let message) = outcome else { Issue.record("키가 실린 제안을 돌려줬습니다: \(outcome)"); return }
+        #expect(!message.contains("tskey") && !message.contains("s=FAKE") && !message.contains("remotedebug://"))
+        #expect(h.core.calls.contains(.closeOffer))
+        #expect(h.model.openInvite == nil && h.model.pairingInvite == nil)
+        #expect(!hasOfferActivity(h))
+        await h.model.shutdown()
+    }
 }
 
 /// 대리 승인 알림의 문구와 받는 기기.

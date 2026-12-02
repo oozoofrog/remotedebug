@@ -9,6 +9,19 @@ private final class StubHandler: DelegatedPairingHandler, @unchecked Sendable {
     private var _result: DelegatedPairingDecisionResult = .decided(approvedByDeviceId: "d_1")
     private var _listCalls: [String] = []
     private var _calls: [(String, Bool, String)] = []
+    private var _offer: DelegatedPairingOfferResult = .failed("unset")
+    private var _offerCalls: [String] = []
+    var onOffer: (@Sendable () -> Void)?
+    var offer: DelegatedPairingOfferResult {
+        get { lock.withLock { _offer } }
+        set { lock.withLock { _offer = newValue } }
+    }
+    var offerCalls: [String] { lock.withLock { _offerCalls } }
+    func openPairingOffer(for requester: DeviceEntry) async -> DelegatedPairingOfferResult {
+        let hook = lock.withLock { _offerCalls.append(requester.id); return onOffer }
+        hook?()
+        return lock.withLock { _offer }
+    }
     var requests: [PendingPairingRequest]? {
         get { lock.withLock { _requests } }
         set { lock.withLock { _requests = newValue } }
@@ -294,5 +307,181 @@ private func decideBody(_ decision: String) -> String { #"{"decision":"\#(decisi
             #expect(admitted.id == expectedID)
             #expect(admitted.canApprovePairing == expectedCanApprove)
         }
+    }
+
+    // MARK: POST /v1/pair-offers
+
+    private static let goodLink = "remotedebug://pair?host=rd-mac-1.example.ts.net&offer=abc123"
+
+    @Test func offerUnpairedNodeIsDenied() async throws {
+        let fixture = try approverFixture()
+        let handler = StubHandler(requests: [])
+        fixture.host.setDelegatedPairingHandler(handler)
+        let stranger = HostOrigin.tailnet(HostPeer(stableID: "n_stranger", nodeName: "x", loginName: ""))
+        let response = await fixture.request("POST", "/v1/pair-offers", origin: stranger)
+        #expect(response.status == 403)
+        #expect(try errorCode(response) == "not_paired")
+        #expect(header(response, "Cache-Control") == "no-store")
+        #expect(handler.offerCalls.isEmpty)
+    }
+
+    @Test func offerNonApproverIsForbiddenBeforeHandler() async throws {
+        let fixture = try HostFixture(paired: false)
+        var device = fixture.device()
+        device.canApprovePairing = false
+        try fixture.host.setDevices([device])
+        let handler = StubHandler(requests: [])
+        handler.offer = .opened(link: Self.goodLink, expiresAt: fixture.clock.now(), issuedByDeviceId: "d_1")
+        fixture.host.setDelegatedPairingHandler(handler)
+        let response = await fixture.request("POST", "/v1/pair-offers")
+        #expect(response.status == 403)
+        #expect(try errorCode(response) == "forbidden")
+        #expect(header(response, "Cache-Control") == "no-store")
+        #expect(!String(decoding: try responseData(response), as: UTF8.self).contains("offer=abc123"))
+        #expect(handler.offerCalls.isEmpty)
+    }
+
+    @Test func offerCrossOriginRejectedBeforeHandler() async throws {
+        let fixture = try approverFixture()
+        let handler = StubHandler(requests: [])
+        fixture.host.setDelegatedPairingHandler(handler)
+        for supplied in [[("origin", "https://evil.example")], [("sec-fetch-site", "cross-site")]] {
+            let response = await fixture.request("POST", "/v1/pair-offers", headers: supplied)
+            #expect(response.status == 403)
+            #expect(try errorCode(response) == "origin_not_allowed")
+            #expect(header(response, "Cache-Control") == "no-store")
+        }
+        #expect(handler.offerCalls.isEmpty)
+    }
+
+    @Test func offerApproverGetsKeylessLinkOnTailnetAndDirect() async throws {
+        let fixture = try approverFixture(direct: true)
+        let enrollment = try await fixture.enroll()
+        let expires = fixture.clock.now().addingTimeInterval(300)
+        let handler = StubHandler(requests: [])
+        handler.offer = .opened(link: Self.goodLink, expiresAt: expires, issuedByDeviceId: "d_1")
+        fixture.host.setDelegatedPairingHandler(handler)
+
+        let direct = await fixture.request("POST", "/v1/pair-offers", body: "{}",
+            headers: [("authorization", auth(enrollment)), ("host", "192.168.0.2:49152")], origin: .direct(remoteIP: "192.168.0.5"))
+        #expect(direct.status == 200)
+        #expect(header(direct, "Cache-Control") == "no-store")
+        let body: DelegatedPairingOfferResponse = try decode(direct)
+        #expect(body.ok && body.keyless && body.link == Self.goodLink && body.issuedByDeviceId == "d_1")
+        #expect(abs(body.expiresAt.timeIntervalSince(expires)) < 1)
+        #expect(handler.offerCalls == ["d_1"])
+
+        let tailnet = try approverFixture()
+        tailnet.host.setDelegatedPairingHandler(handler)
+        let viaTailnet = await tailnet.request("POST", "/v1/pair-offers")
+        #expect(viaTailnet.status == 200)
+        #expect(header(viaTailnet, "Cache-Control") == "no-store")
+        #expect(try decode(viaTailnet, as: DelegatedPairingOfferResponse.self).link == Self.goodLink)
+        #expect(handler.offerCalls == ["d_1", "d_1"])
+    }
+
+    @Test func offerWithoutHandlerIsInternal() async throws {
+        let fixture = try approverFixture()
+        let response = await fixture.request("POST", "/v1/pair-offers")
+        #expect(response.status == 500)
+        #expect(try errorCode(response) == "internal")
+        #expect(header(response, "Cache-Control") == "no-store")
+    }
+
+    @Test func offerRejectsLinksCarryingAKey() async throws {
+        let fixture = try approverFixture()
+        let handler = StubHandler(requests: [])
+        fixture.host.setDelegatedPairingHandler(handler)
+        let leaks = [
+            "remotedebug://pair?host=h&k=tskey-auth-SECRET",
+            "remotedebug://pair?host=h&K=tskey-auth-SECRET",
+            "remotedebug://pair?host=h&%6b=tskey-auth-SECRET",
+            "remotedebug://pair?host=h#k=tskey-auth-SECRET",
+            "remotedebug://pair?host=h#a=1&%4B=tskey-auth-SECRET",
+            "remotedebug://pair?host=h&bad=%zz",
+            "no-scheme-link"
+        ]
+        for link in leaks {
+            handler.offer = .opened(link: link, expiresAt: fixture.clock.now(), issuedByDeviceId: "d_1")
+            let response = await fixture.request("POST", "/v1/pair-offers")
+            #expect(response.status == 500, Comment(rawValue: link))
+            #expect(try errorCode(response) == "internal")
+            #expect(header(response, "Cache-Control") == "no-store")
+            let text = String(decoding: try responseData(response), as: UTF8.self)
+            #expect(!text.contains("SECRET") && !text.contains("remotedebug://"))
+        }
+    }
+
+    @Test func offerHandlerResultsMapToStatuses() async throws {
+        let fixture = try approverFixture()
+        let handler = StubHandler(requests: [])
+        fixture.host.setDelegatedPairingHandler(handler)
+        let cases: [(DelegatedPairingOfferResult, Int, String)] = [
+            (.forbidden, 403, "forbidden"), (.notRunning("터널이 꺼져 있습니다."), 409, "conflict"),
+            (.failed("저장 실패"), 500, "internal")
+        ]
+        for (result, status, code) in cases {
+            handler.offer = result
+            let response = await fixture.request("POST", "/v1/pair-offers")
+            #expect(response.status == status)
+            #expect(try errorCode(response) == code)
+            #expect(header(response, "Cache-Control") == "no-store")
+        }
+    }
+
+    @Test func offerResultDescriptionAndDumpRedactLink() {
+        let result = DelegatedPairingOfferResult.opened(link: "remotedebug://pair?offer=SECRETLINK", expiresAt: Date(timeIntervalSince1970: 0), issuedByDeviceId: "d_1")
+        var dumped = ""
+        dump(result, to: &dumped)
+        for text in [String(describing: result), "\(result)", dumped] {
+            #expect(!text.contains("SECRETLINK") && !text.contains("remotedebug://"))
+            #expect(text.contains("<redacted>") || text.contains("opened"))
+        }
+        #expect(String(describing: result).contains("<redacted>"))
+    }
+
+    @Test func offerMessageWithLinkIsReplaced() async throws {
+        let fixture = try approverFixture()
+        let handler = StubHandler(requests: [])
+        fixture.host.setDelegatedPairingHandler(handler)
+        handler.offer = .failed("실패 remotedebug://pair?offer=SECRETLINK")
+        let response = await fixture.request("POST", "/v1/pair-offers")
+        #expect(response.status == 500)
+        #expect(!String(decoding: try responseData(response), as: UTF8.self).contains("SECRETLINK"))
+    }
+
+    @Test func offerRevokedMidFlightIsForbiddenAndLeaksNoLink() async throws {
+        // 권한 회수
+        let revoked = try approverFixture()
+        let handler = StubHandler(requests: [])
+        handler.offer = .opened(link: Self.goodLink, expiresAt: revoked.clock.now(), issuedByDeviceId: "d_1")
+        handler.onOffer = { [host = revoked.host] in _ = host.setCanApprovePairing(false, for: "d_1") }
+        revoked.host.setDelegatedPairingHandler(handler)
+        let first = await revoked.request("POST", "/v1/pair-offers")
+        #expect(first.status == 403)
+        #expect(try errorCode(first) == "forbidden")
+        #expect(header(first, "Cache-Control") == "no-store")
+        #expect(!String(decoding: try responseData(first), as: UTF8.self).contains("offer=abc123"))
+
+        // 묶은 노드 해제
+        let linkedPeer = HostPeer(stableID: "n_linked", nodeName: "rd-linked", loginName: "")
+        let fixture = try HostFixture(paired: false)
+        var device = fixture.device()
+        device.canApprovePairing = true
+        device.linkedNodes = [LinkedNode(nodeStableId: linkedPeer.stableID, nodeName: linkedPeer.nodeName, loginName: "", linkedAt: fixture.clock.now())]
+        try fixture.host.setDevices([device])
+        let unlinked: DeviceEntry = { var copy = device; copy.linkedNodes = []; return copy }()
+        let linkedHandler = StubHandler(requests: [])
+        linkedHandler.offer = .opened(link: Self.goodLink, expiresAt: fixture.clock.now(), issuedByDeviceId: "d_1")
+        fixture.host.setDelegatedPairingHandler(linkedHandler)
+        let ok = await fixture.request("POST", "/v1/pair-offers", origin: .tailnet(linkedPeer))
+        #expect(ok.status == 200)
+        linkedHandler.onOffer = { [host = fixture.host] in
+            try? host.setDevices([unlinked])
+        }
+        let gone = await fixture.request("POST", "/v1/pair-offers", origin: .tailnet(linkedPeer))
+        #expect(gone.status == 403)
+        #expect(header(gone, "Cache-Control") == "no-store")
+        #expect(!String(decoding: try responseData(gone), as: UTF8.self).contains("offer=abc123"))
     }
 }

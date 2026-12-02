@@ -163,10 +163,14 @@ public struct HostAPI: Sendable {
         try await call("GET", ["v1", "pair-requests"], expect: PairRequestsResponse.self)
     }
 
+    public func openPairOffer() async throws -> DelegatedPairingOfferResponse {
+        try await call("POST", ["v1", "pair-offers"], body: [String: String](), expect: DelegatedPairingOfferResponse.self)
+    }
+
     public func decidePairRequest(id: String, approve: Bool) async throws -> PairDecisionResponse {
         let body = PairDecisionBody(decision: approve ? "approve" : "deny")
         return try await call("POST", ["v1", "pair-requests", Self.checkedID(id), "decide"],
-                              body: body, expect: PairDecisionResponse.self)
+                              body: body, expect: PairDecisionResponse.self, expectedSuccessStatus: 200)
     }
 
     public func createSession(buildID: String) async throws -> SessionResponse {
@@ -478,14 +482,16 @@ public struct HostAPI: Sendable {
         try await call(method, path, bodyData: nil, timeout: timeouts.request, expect: expect)
     }
 
-    private func call<B: Encodable, T: Decodable>(_ method: String, _ path: [String], body: B, expect: T.Type) async throws -> T {
+    private func call<B: Encodable, T: Decodable>(_ method: String, _ path: [String], body: B, expect: T.Type,
+                                                expectedSuccessStatus: Int? = nil) async throws -> T {
         let data = try RDJSON.encoder().encode(body)
-        return try await call(method, path, bodyData: data, timeout: timeouts.request, expect: expect)
+        return try await call(method, path, bodyData: data, timeout: timeouts.request, expect: expect,
+                              expectedSuccessStatus: expectedSuccessStatus)
     }
 
     /// `authorization`은 이 요청 하나에만 싣는 `Authorization` 값이다(노드 묶기). 직접 연결의 값이 있으면 그것을 쓴다.
     private func call<T: Decodable>(_ method: String, _ path: [String], bodyData: Data?, timeout: TimeInterval, expect: T.Type,
-                                    authorization requestAuthorization: String? = nil) async throws -> T {
+                                    authorization requestAuthorization: String? = nil, expectedSuccessStatus: Int? = nil) async throws -> T {
         var url = baseURL
         for component in path { url.append(path: component, directoryHint: .notDirectory) }
         var request = URLRequest(url: url)
@@ -506,6 +512,9 @@ public struct HostAPI: Sendable {
                 throw HostAPIError(status: response.statusCode, code: body.error.code, message: body.error.message)
             }
             throw HostAPIError.invalidResponse(status: response.statusCode, "undecodable error body")
+        }
+        if let expectedSuccessStatus, response.statusCode != expectedSuccessStatus {
+            throw HostAPIError.invalidResponse(status: response.statusCode, "expected HTTP \(expectedSuccessStatus)")
         }
         do {
             return try RDJSON.decoder().decode(T.self, from: data)

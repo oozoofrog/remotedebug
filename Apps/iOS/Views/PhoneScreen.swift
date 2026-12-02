@@ -85,9 +85,12 @@ struct PhoneScreen: View {
             }
             .sheet(isPresented: settingsPresented, onDismiss: onModalDismiss) {
                 if let settings, let settingsActions {
-                    SettingsView(state: settings, actions: settingsActions) {
-                        actions.openPairRequests()
-                    }
+                    SettingsView(
+                        state: settings,
+                        actions: settingsActions,
+                        onOpenPairRequests: actions.openPairRequests,
+                        onOpenInviteDevice: actions.openInviteDevice
+                    )
                 }
             }
             .sheet(isPresented: pairingSheetPresented, onDismiss: onModalDismiss) {

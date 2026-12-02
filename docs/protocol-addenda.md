@@ -1348,9 +1348,10 @@ RemoteDebug 앱이 이미 설치돼 있고 Mac과 같은 tailnet에 연결된 iP
 - `DeviceEntry`에 선택 불리언 필드 `canApprovePairing`을 더한다. 기본값은 `false`(fail-closed)이며 `true`일 때만 JSON에 키를 기록한다. 키가 없거나 형식이 맞지 않으면 `false`로 읽는다.
 - Mac 앱 **기기** 화면의 각 기기 줄에 있는 **페어링 대리 승인** 스위치로만 켜고 끈다. 변경 시 먼저 `devices.json`에 저장하고 성공했을 때만 메모리 목록·활동 기록(**대리 승인 권한**)에 반영하며, 공유 중이면 코어(`HostCore.setCanApprovePairing` 또는 `setDevices`)에 즉시 반영한다.
 - 같은 tailnet 노드(`nodeStableId`)를 다시 페어링하면(설치 페이지 코드, 앱 QR·링크 모두) 기존 기기 항목의 `canApprovePairing` 값을 이어받는다. 기기를 허용 목록에서 제거하면 권한도 함께 사라진다.
-- 즉시 철회: 스위치를 끄거나 기기를 제거하면 그 즉시 권한이 막힌다. 호스트와 모델은 대기 목록 생성 시점(`GET /v1/pair-requests`), 결정 실행 시점(`POST /v1/pair-requests/{id}/decide`), 그리고 APNs 알림 발신 직전마다 현재 활성 허용 목록의 `canApprovePairing`을 다시 확인한다.
+- 권한의 범위: `canApprovePairing`은 (1) 키 없는 초대 QR 제안을 여는 `POST /v1/pair-offers`와 (2) 대기 요청 확인·허용·거부(`GET /v1/pair-requests`, `POST /v1/pair-requests/{id}/decide`)를 모두 허가한다. 하나만 따로 허가하는 설정은 없다.
+- 즉시 철회: 스위치를 끄거나 기기를 제거하면 그 즉시 권한이 막힌다. 호스트와 모델은 대기 목록 생성 시점(`GET /v1/pair-requests`), 결정 실행 시점(`POST /v1/pair-requests/{id}/decide`), 그리고 APNs 알림 발신 직전마다 현재 활성 허용 목록의 `canApprovePairing`을 다시 확인한다. 초대 QR 제안을 연 뒤에 권한이 철회되면 호스트는 열려 있던 제안을 닫고 `403 forbidden`을 돌려준다(링크는 반환하지 않는다).
 
-### V.3 대리 승인 API (`GET /v1/pair-requests`, `POST /v1/pair-requests/{id}/decide`)
+### V.3 대리 승인 API (`POST /v1/pair-offers`, `GET /v1/pair-requests`, `POST /v1/pair-requests/{id}/decide`)
 
 tailnet 리스너와 직접 연결 리스너(O절) 양쪽에서 받으며, 허용 목록에 있는 인증된 기기만 부를 수 있다(허용 목록 밖이면 `403 not_paired`와 `denied` 이벤트).
 
@@ -1358,6 +1359,32 @@ tailnet 리스너와 직접 연결 리스너(O절) 양쪽에서 받으며, 허�
   - 두 경로의 모든 응답(조기 인증·출처 오류, 잘못된 JSON 포함)에 `Cache-Control: no-store`와 `X-RD-Protocol: 1`을 붙인다.
   - 브라우저 교차 출처 요청을 막는 `Origin` 검사(`403 origin_not_allowed`)는 상태를 바꾸는 `POST /v1/pair-requests/{id}/decide`뿐 아니라 민감한 6자리 확인 숫자를 반환하는 `GET`·`HEAD /v1/pair-requests`에도 적용한다.
   - `POST /v1/pair-requests/{id}/decide` 본문은 4 KiB 이하 JSON(`Content-Type: application/json`)이어야 한다.
+  - `POST /v1/pair-offers`도 같은 규칙을 따른다. 전송 계층 오류(잘못된 요청 줄·헤더, 본문 크기 초과, 잘못된 JSON)를 포함한 모든 응답에 `Cache-Control: no-store`를 붙이고, `Origin` 검사(`403 origin_not_allowed`)를 적용한다.
+- `POST /v1/pair-offers` (신뢰 기기가 새 기기용 키 없는 초대 QR 링크를 연다):
+  - 인증: tailnet 리스너와 직접 연결 리스너(O절) 양쪽에서 `Authorization: RD-Device <토큰>`으로 인증한 허용 목록 기기만 부를 수 있다.
+  - 요청 본문: 빈 JSON 객체 `{}`(`Content-Type: application/json`).
+  - 링크를 돌려주기 전에 호스트는 호출 기기의 `canApprovePairing`과 제안 링크 상태를 실시간으로 다시 확인한다. 그 사이에 권한이 철회됐거나 제안이 닫혔으면 링크 없이 오류를 돌려주고 열었던 제안을 닫는다.
+  - 키 없음 보장: V.1과 같이 `authKey`가 비어 있고 링크의 쿼리·조각 어디에도 `k` 매개변수가 없을 때만 응답한다. 어긋나면 제안을 닫고 `500 internal`을 돌려준다.
+  - 성공 시 `200`:
+
+```json
+{
+  "ok": true,
+  "link": "remotedebug://pair#v=1&h=rd-mac-ab12cd34.example-tailnet.ts.net&p=4747&s=…&e=1796200000",
+  "expiresAt": "2026-12-02T10:05:00Z",
+  "keyless": true,
+  "issuedByDeviceId": "d_9c2e41b7"
+}
+```
+
+  - 오류 코드:
+    - `403 not_paired`: 허용 목록에 없는 기기.
+    - `403 origin_not_allowed`: 허용되지 않은 교차 출처 `Origin` 헤더.
+    - `403 forbidden`: 호출 기기에 `canApprovePairing` 권한이 없거나 응답 전에 철회됨.
+    - `409 conflict`: 호스트가 공유 중이 아니거나 제안을 열 수 없는 상태.
+    - `500 internal`: 제안 생성 또는 키 없음 검증 중 내부 오류.
+  - 승인 경계: 이 응답은 사람이 승인하기 전에는 아무 기기도 허용하지 않는다. 새 기기가 링크로 요청을 보내면 V.1과 같이 6자리 확인 숫자를 대조해 사람이 허용해야 한다.
+  - iOS·iPadOS 앱 동작: **새 기기 초대** 화면(`InviteDeviceSheet`)이 이 API로 받은 링크를 QR로 보여 주고, 남은 시간과 요청 도착을 주기적으로 갱신한다. 만료되면 **QR 만료됨**을 표시하고 **새 QR 만들기**로 다시 연다.
 - `GET /v1/pair-requests` (`HEAD` 지원):
   - 호출한 기기에 `canApprovePairing`이 꺼져 있거나 실시간 활성 목록 확인을 통과하지 못하면 `200 {"requests":[],"canApprove":false}`를 돌려주며 대기 요청과 확인 숫자를 노출하지 않는다.
   - 권한이 켜져 있으면 만료되지 않았고 처리 중이 아닌 요청 목록을 돌려준다:
@@ -1383,6 +1410,7 @@ tailnet 리스너와 직접 연결 리스너(O절) 양쪽에서 받으며, 허�
 - `POST /v1/pair-requests/{id}/decide`:
   - `{id}`는 1~128바이트의 `A-Z a-z 0-9 _ -`만 받는다.
   - 요청 본문: `{"decision":"approve"}` 또는 `{"decision":"deny"}`.
+  - iOS·iPadOS 앱 동작: `approve`는 보내기 전에 기기 소유자 인증(Face ID / Touch ID / 기기 암호)을 먼저 요구한다. 인증이 실패하거나 취소되면 요청을 보내지 않는다. `deny`는 인증 없이 바로 보낸다. 이 인증은 앱 쪽 확인이며 호스트 API 규칙은 바뀌지 않는다.
   - 성공 시 Mac 화면과 같은 단일 결정 경로(중복 결정 방지, 만료·제어 서버 일치 확인, 활동 기록 **대리 승인**)를 거쳐 `200`을 돌려준다:
 
 ```json
@@ -1427,6 +1455,7 @@ tailnet 리스너와 직접 연결 리스너(O절) 양쪽에서 받으며, 허�
 }
 ```
 
+- `InviteDeviceSheet`가 이미 열려 있을 때 `.pairing` 푸시가 도착하면 앱은 시트를 바꾸지 않고, 시트 안의 대기 요청 목록만 새로 읽는다.
 - 6자리 확인 숫자는 APNs 페이로드에 절대 싣지 않는다(Apple 서버를 거치지 않는다). 알림을 누르거나 **페어링 요청 보기** 버튼을 누르면 앱이 열려 인증된 TLS 연결로 `GET /v1/pair-requests`를 호출해 확인 숫자를 받아 표시한다.
 - "알림에 이름을 넣지 않기"(`hideNames`)를 따른다: 켜져 있으면 제목 `RemoteDebug`, 본문 `새 페어링 요청이 있습니다`(`loc-key`, `loc-args` 없음)로 보내고 요청자 기기 이름을 싣지 않는다(`rd.id`와 `category: "rd.pairing"`은 유지한다).
 

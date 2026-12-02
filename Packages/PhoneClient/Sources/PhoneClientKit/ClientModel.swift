@@ -3,6 +3,12 @@ import Observation
 import RDModels
 import RDPackaging
 
+public enum PairDecisionOutcome: Sendable, Equatable {
+    case decided
+    case ignored
+    case failed(String)
+}
+
 /// 설치 전송 진행(`InstallState.transferring`).
 public struct InstallProgress: Equatable, Sendable {
     /// Mac이 지금까지 보낸 서로 다른 IPA 바이트 수(`size`를 넘지 않는다, docs/protocol-addenda.md C.2).
@@ -747,6 +753,67 @@ public final class ClientModel {
 
     // MARK: 페어링 대리 승인
 
+    public func openDelegatedPairOffer() async throws -> DelegatedPairingOfferResponse {
+        guard let current = host else { throw DelegatedPairOfferError.noHost }
+        let generation = hostGeneration
+        let response = try await viaHost(current, tunnel: { [self] in
+            guard generation == hostGeneration else { return false }
+            return await connectedForTransfer()
+        }) { api in
+            guard generation == hostGeneration else { throw CancellationError() }
+            do {
+                return try await api.openPairOffer()
+            } catch let error as HostAPIError where error.status == 403 {
+                // 이 요청의 403은 viaHost의 토큰 재등록 전에 처리한다.
+                guard generation == hostGeneration else { throw CancellationError() }
+                clearPairingApproval()
+                throw DelegatedPairOfferError.approvalDisabled
+            }
+        }
+        guard generation == hostGeneration else { throw CancellationError() }
+        guard response.ok, response.keyless, Self.isKeylessPairOfferLink(response.link) else {
+            throw DelegatedPairOfferError.invalidLink
+        }
+        return response
+    }
+
+    private static func isKeylessPairOfferLink(_ link: String) -> Bool {
+        guard let parts = URLComponents(string: link, encodingInvalidCharacters: false),
+              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+              let fragment = parts.percentEncodedFragment, !fragment.isEmpty,
+              PairingInput.isCustomSchemeAddress(link) || PairingInput.isHTTPSAddress(link)
+        else { return false }
+
+        for section in [parts.percentEncodedQuery ?? "", fragment] {
+            for pair in section.split(whereSeparator: { "&?;".contains($0) }) {
+                let rawName = pair.prefix { $0 != "=" }
+                guard let name = rawName.replacingOccurrences(of: "+", with: " ").removingPercentEncoding else { return false }
+                if name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "k" { return false }
+            }
+        }
+        return true
+    }
+
+    private enum DelegatedPairOfferError: LocalizedError {
+        case noHost, approvalDisabled, invalidLink
+
+        var errorDescription: String? {
+            switch self {
+            case .noHost: String(localized: "페어링한 Mac이 없습니다.")
+            case .approvalDisabled: String(localized: "이 기기는 Mac에서 페어링 대리 승인 권한이 꺼져 있습니다.")
+            case .invalidLink: String(localized: "Mac에서 안전한 페어링 초대 링크를 받지 못했습니다.")
+            }
+        }
+    }
+
+    private func clearPairingApproval() {
+        // 앞서 시작한 목록 조회가 이전 권한과 요청을 되살리지 않게 한다.
+        pairRequestRefreshGeneration &+= 1
+        canApprovePairing = false
+        pendingPairRequests = []
+        pairRequestsError = nil
+    }
+
     public func refreshPairRequests() async {
         guard let current = host else { return }
         let generation = hostGeneration
@@ -788,56 +855,63 @@ public final class ClientModel {
     }
 
     public func decidePairRequest(_ request: PendingPairingRequest, approve: Bool) async -> String? {
-        guard decidingPairRequestID == nil else { return nil }
-        guard let current = host else { return String(localized: "페어링한 Mac이 없습니다.") }
+        switch await decidePairRequestOutcome(request, approve: approve) {
+        case .decided, .ignored: nil
+        case .failed(let message): message
+        }
+    }
+
+    public func decidePairRequestOutcome(_ request: PendingPairingRequest, approve: Bool) async -> PairDecisionOutcome {
+        guard decidingPairRequestID == nil else { return .ignored }
+        guard let current = host else { return .failed(String(localized: "페어링한 Mac이 없습니다.")) }
         let generation = hostGeneration
         decidingPairRequestID = request.requestId
         defer {
             if generation == hostGeneration { decidingPairRequestID = nil }
         }
 
-        let message: String?
+        let outcome: PairDecisionOutcome
         do {
-            _ = try await viaHost(current, tunnel: { [self] in
+            try await viaHost(current, tunnel: { [self] in
                 guard generation == hostGeneration else { return false }
                 return await connectedForTransfer()
             }) { api in
                 guard generation == hostGeneration else { throw CancellationError() }
-                return try await api.decidePairRequest(id: request.requestId, approve: approve)
+                let response = try await api.decidePairRequest(id: request.requestId, approve: approve)
+                guard response.ok, response.requestId == request.requestId, response.decision == (approve ? "approve" : "deny") else {
+                    throw HostAPIError.invalidResponse(status: 200, "unexpected pairing decision")
+                }
             }
-            message = nil
+            outcome = .decided
         } catch {
-            guard generation == hostGeneration else { return nil }
+            guard generation == hostGeneration else { return .ignored }
             let apiError = error as? HostAPIError
             switch apiError?.status {
             case 404, 410:
-                message = String(localized: "이미 처리되었거나 만료된 요청입니다.")
+                outcome = .failed(String(localized: "이미 처리되었거나 만료된 요청입니다."))
             case 409:
                 await refreshPairRequests()
-                guard generation == hostGeneration else { return nil }
+                guard generation == hostGeneration else { return .ignored }
                 let serverMessage = apiError?.code == HostAPIError.invalidResponseCode
                     ? ""
                     : (apiError?.message.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
-                return serverMessage.isEmpty
+                return .failed(serverMessage.isEmpty
                     ? String(localized: "이미 다른 기기에서 처리되었거나 처리 중인 요청입니다.")
-                    : serverMessage
+                    : serverMessage)
             case 403:
-                pairRequestRefreshGeneration &+= 1
-                canApprovePairing = false
-                pendingPairRequests = []
-                pairRequestsError = nil
-                return String(localized: "이 기기는 Mac에서 페어링 대리 승인 권한이 꺼져 있습니다.")
+                clearPairingApproval()
+                return .failed(DelegatedPairOfferError.approvalDisabled.localizedDescription)
             default:
-                if error is VPNNotConnected { return String(localized: "VPN을 켠 뒤 다시 보내세요.") }
-                return Self.message(for: error)
+                if error is VPNNotConnected { return .failed(String(localized: "VPN을 켠 뒤 다시 보내세요.")) }
+                return .failed(Self.message(for: error))
             }
         }
 
-        guard generation == hostGeneration else { return nil }
+        guard generation == hostGeneration else { return .ignored }
         // 이미 처리한 요청을 앞서 시작한 목록 조회가 다시 표시하지 않게 한다.
         pairRequestRefreshGeneration &+= 1
         pendingPairRequests.removeAll { $0.requestId == request.requestId }
-        return message
+        return outcome
     }
 
     // MARK: 빌드 목록

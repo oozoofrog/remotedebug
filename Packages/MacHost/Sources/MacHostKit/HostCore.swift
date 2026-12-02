@@ -101,6 +101,39 @@ public enum DelegatedPairingOutcome: Sendable, Equatable {
     case failed(String)
 }
 
+/// 대리 초대(`POST /v1/pair-offers`)의 결과. RDHostLogic `DelegatedPairingOfferResult`와 같은 모양이다.
+/// `opened`의 링크는 요청한 기기의 응답에만 싣는다. 로그·활동에는 남기지 않는다.
+public enum DelegatedPairingOfferOutcome: Sendable, Equatable {
+    case opened(link: String, expiresAt: Date, issuedByDeviceId: String)
+    /// 요청한 기기가 허용 목록에 없거나 대리 승인 권한이 꺼져 있다.
+    case forbidden
+    case notRunning(String)
+    case failed(String)
+}
+
+/// 문자열 보간·`dump`에서 링크(제안 비밀)를 가린다.
+extension DelegatedPairingOfferOutcome: CustomStringConvertible, CustomReflectable {
+    public var description: String {
+        switch self {
+        case .opened(_, let expiresAt, let id):
+            "opened(link: <redacted>, expiresAt: \(RDTimestamp.string(expiresAt)), issuedByDeviceId: \(id))"
+        case .forbidden: "forbidden"
+        case .notRunning(let message): "notRunning(\(message))"
+        case .failed(let message): "failed(\(message))"
+        }
+    }
+
+    public var customMirror: Mirror {
+        switch self {
+        case .opened(_, let expiresAt, let id):
+            Mirror(self, children: ["link": "<redacted>", "expiresAt": expiresAt, "issuedByDeviceId": id], displayStyle: .enum)
+        case .forbidden: Mirror(self, children: [:], displayStyle: .enum)
+        case .notRunning(let message): Mirror(self, children: ["notRunning": message], displayStyle: .enum)
+        case .failed(let message): Mirror(self, children: ["failed": message], displayStyle: .enum)
+        }
+    }
+}
+
 /// 대리 승인 통로. 모델이 만들어 코어에 넘긴다. 승인 대기 목록과 결정은 Mac 화면과 같은 모델 상태를 쓴다.
 public struct DelegatedPairingBridge: Sendable {
     /// 승인을 기다리는 요청(만료되지 않은 것). 앱 QR 요청은 6자리 확인 숫자를 싣는다.
@@ -108,11 +141,15 @@ public struct DelegatedPairingBridge: Sendable {
     public var pendingRequests: @Sendable (_ requester: DeviceEntry) async -> [PendingPairingRequest]?
     /// 승인자 기기가 요청에 답한다.
     public var decide: @Sendable (_ requestId: String, _ approve: Bool, _ approver: DeviceEntry) async -> DelegatedPairingOutcome
+    /// 승인 권한이 있는 기기가 새 기기용 키 없는 앱 페어링 제안을 연다.
+    public let openOffer: @Sendable (_ requester: DeviceEntry) async -> DelegatedPairingOfferOutcome
 
     public init(pendingRequests: @escaping @Sendable (_ requester: DeviceEntry) async -> [PendingPairingRequest]?,
-                decide: @escaping @Sendable (_ requestId: String, _ approve: Bool, _ approver: DeviceEntry) async -> DelegatedPairingOutcome) {
+                decide: @escaping @Sendable (_ requestId: String, _ approve: Bool, _ approver: DeviceEntry) async -> DelegatedPairingOutcome,
+                openOffer: @escaping @Sendable (_ requester: DeviceEntry) async -> DelegatedPairingOfferOutcome = { _ in .forbidden }) {
         self.pendingRequests = pendingRequests
         self.decide = decide
+        self.openOffer = openOffer
     }
 }
 

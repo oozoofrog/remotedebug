@@ -1360,6 +1360,34 @@
         }
       }
     },
+    "%@ 기기가 새 기기 페어링 QR을 열었습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ opened a pairing QR for a new device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@が新しいデバイスのペアリングQRを開きました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已打开新设备的配对二维码。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已開啟新裝置的配對 QR 碼。"
+          }
+        }
+      }
+    },
     "%@ 기기가 페어링을 요청했습니다": {
       "localizations": {
         "en": {
@@ -4579,6 +4607,34 @@
         }
       }
     },
+    "'%@' 페어링을 허용했습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allowed pairing for '%@'."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "'%@'のペアリングを許可しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已允许“%@”配对。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已允許「%@」配對。"
+          }
+        }
+      }
+    },
     "'프로젝트 추가…'로 Xcode 프로젝트를 고르거나 이 창에 끌어 놓으면 Debug 기기용으로 빌드해 게시합니다. iPhone 앱의 빌드 목록에서 설치를 누르면 됩니다.": {
       "localizations": {
         "en": {
@@ -6371,6 +6427,34 @@
         }
       }
     },
+    "Mac 앱의 기기 화면에서 이 기기의 페어링 대리 승인을 켜야 초대 QR을 만들 수 있습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To create an invite QR, turn on delegated pairing approval for this device in the Devices screen of the Mac app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "招待QRを作成するには、Macアプリのデバイス 画面でこのデバイスのペアリング代理承認をオンにしてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要生成邀请二维码，请在 Mac 应用的设备页面中为此设备开启配对代理批准。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要產生邀請 QR 碼，請在 Mac App 的裝置畫面中為此裝置開啟配對代理核准。"
+          }
+        }
+      }
+    },
     "Mac 앱의 보낸 파일 화면에 파일을 끌어 놓으면 여기에 나타납니다.": {
       "localizations": {
         "en": {
@@ -7464,6 +7548,34 @@
         }
       }
     },
+    "Mac에서 안전한 페어링 초대 링크를 받지 못했습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not get a secure pairing invite link from the Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macから安全なペアリング招待リンクを取得できませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能从 Mac 获取安全的配对邀请链接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能從 Mac 取得安全的配對邀請連結。"
+          }
+        }
+      }
+    },
     "Mac에서 알 수 없는 응답을 받았습니다. 잠시 뒤 다시 시도하세요.": {
       "localizations": {
         "en": {
@@ -7941,6 +8053,34 @@
         }
       }
     },
+    "Mac이 공유 중일 때만 페어링 초대를 열 수 있습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can open a pairing invite only while the Mac is sharing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング招待は、Macが共有中のときだけ開けます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有 Mac 正在共享时才能打开配对邀请。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有 Mac 正在共享時才能開啟配對邀請。"
+          }
+        }
+      }
+    },
     "Mac이 빌드를 모두 보냈습니다. 설치 진행은 홈 화면의 앱 아이콘에서 확인하세요.": {
       "localizations": {
         "en": {
@@ -8413,6 +8553,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "Payload/ 下必須剛好有一個 .app (目前 %@ 個)"
+          }
+        }
+      }
+    },
+    "QR 만료됨": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QR expired"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QRの有効期限切れ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "二维码已过期"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QR 碼已過期"
           }
         }
       }
@@ -10268,6 +10436,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "含有 Tailscale 金鑰的 QR 碼無法拷貝為連結。請用 iPhone 上 RemoteDebug App 內的相機掃描。"
+          }
+        }
+      }
+    },
+    "Tailscale 키가 없는 안전한 링크입니다. 승인 전에는 연결되지 않습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This secure link contains no Tailscale key. The device does not connect until you approve it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscaleキーを含まない安全なリンクです。承認するまで接続されません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此安全链接不含 Tailscale 密钥。批准前不会连接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此安全連結不含 Tailscale 金鑰。核准前不會連線。"
           }
         }
       }
@@ -18488,6 +18684,34 @@
         }
       }
     },
+    "기기 암호 또는 Face ID가 설정된 기기에서만 대리 승인할 수 있습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delegated approval requires a device with a passcode or Face ID set up."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理承認は、パスコードまたはFace IDが設定されているデバイスでのみ行えます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有设置了设备密码或 Face ID 的设备才能代理批准。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有設定了裝置密碼或 Face ID 的裝置才能代理核准。"
+          }
+        }
+      }
+    },
     "기기 이름 %@. RemoteDebug 앱과 같은 tailnet 기기로 연결합니다.": {
       "localizations": {
         "en": {
@@ -20911,6 +21135,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "代理核准權限"
+          }
+        }
+      }
+    },
+    "대리 초대": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delegated invite"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理招待"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理邀请"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理邀請"
           }
         }
       }
@@ -24640,6 +24892,34 @@
         }
       }
     },
+    "본인 확인을 완료하지 못했습니다. 다시 시도하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not verify your identity. Try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本人確認を完了できませんでした。もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能完成身份验证。请重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能完成身分驗證。請再試一次。"
+          }
+        }
+      }
+    },
     "봇에 전달": {
       "localizations": {
         "en": {
@@ -26413,6 +26693,118 @@
         }
       }
     },
+    "새 기기 '%@'의 페어링을 허용합니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow pairing for the new device '%@'."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいデバイス'%@'のペアリングを許可します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许新设备“%@”配对。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許新裝置「%@」配對。"
+          }
+        }
+      }
+    },
+    "새 기기 초대": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invite a new device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいデバイスを招待"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "邀请新设备"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "邀請新裝置"
+          }
+        }
+      }
+    },
+    "새 기기 초대 QR 발급과 페어링 요청 승인을 허용합니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allows creating invite QR codes for new devices and approving pairing requests."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいデバイスの招待QRの発行とペアリングリクエストの承認を許可します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许生成新设备邀请二维码并批准配对请求。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許產生新裝置邀請 QR 碼並核准配對請求。"
+          }
+        }
+      }
+    },
+    "새 기기 페어링 QR 코드": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairing QR code for a new device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいデバイスのペアリングQRコード"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新设备配对二维码"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新裝置配對 QR 碼"
+          }
+        }
+      }
+    },
     "새 기기 페어링 요청 %lld건": {
       "localizations": {
         "en": {
@@ -26453,6 +26845,34 @@
         }
       }
     },
+    "새 기기 페어링 초대 (QR)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invite a new device (QR)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいデバイスのペアリング招待 (QR)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新设备配对邀请（二维码）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新裝置配對邀請（QR 碼）"
+          }
+        }
+      }
+    },
     "새 기기 화면의 숫자 6자리와 같을 때만 허용하세요.": {
       "localizations": {
         "en": {
@@ -26477,6 +26897,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "僅在與新裝置畫面上顯示的 6 位數字相同時才允許。"
+          }
+        }
+      }
+    },
+    "새 기기(iPad·iPhone)의 RemoteDebug 앱으로 이 QR을 스캔하세요. 같은 tailnet에 연결되어 있어야 합니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan this QR with the RemoteDebug app on the new device (iPad or iPhone). It must be connected to the same tailnet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいデバイス(iPad・iPhone)のRemoteDebugアプリでこのQRをスキャンしてください。同じtailnetに接続されている必要があります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请用新设备（iPad 或 iPhone）上的 RemoteDebug 应用扫描此二维码。该设备必须连接到同一个 tailnet。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請用新裝置（iPad 或 iPhone）上的 RemoteDebug App 掃描此 QR 碼。該裝置必須連線到同一個 tailnet。"
           }
         }
       }
@@ -34961,6 +35409,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "此 OAuth 用戶端的 tailnet 中沒有此 Mac(%@)。請填入在 Mac 所登入 tailnet 中建立的用戶端。尚未儲存。"
+          }
+        }
+      }
+    },
+    "이 QR로 새 기기를 허용했습니다. 다른 기기를 초대하려면 새 QR 만들기를 누르세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A new device was allowed with this QR. To invite another device, tap Create new QR."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このQRで新しいデバイスを許可しました。別のデバイスを招待するには「新しいQRを作成」をタップしてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已通过此二维码允许新设备。要邀请其他设备，请点按“生成新二维码”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已透過此 QR 碼允許新裝置。要邀請其他裝置，請點一下「產生新 QR 碼」。"
           }
         }
       }
@@ -45712,6 +46188,62 @@
         }
       }
     },
+    "페어링 QR을 만드는 중…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Creating pairing QR…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリングQRを作成中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在生成配对二维码…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在產生配對 QR 碼…"
+          }
+        }
+      }
+    },
+    "페어링 QR을 만들지 못했습니다": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not create the pairing QR"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリングQRを作成できませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能生成配对二维码"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能產生配對 QR 碼"
+          }
+        }
+      }
+    },
     "페어링 QR을 만들지 못했습니다.": {
       "localizations": {
         "en": {
@@ -45736,6 +46268,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法產生配對 QR 碼。"
+          }
+        }
+      }
+    },
+    "페어링 QR을 만들지 못했습니다. 다시 시도하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not create the pairing QR. Try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリングQRを作成できませんでした。もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能生成配对二维码。请重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能產生配對 QR 碼。請再試一次。"
           }
         }
       }
@@ -46437,6 +46997,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "會清除配對資訊並關閉 VPN。若要再次使用，必須在 Mac 上以新代碼配對。"
+          }
+        }
+      }
+    },
+    "페어링 초대를 열지 못했습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not open the pairing invite."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング招待を開けませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能打开配对邀请。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能開啟配對邀請。"
           }
         }
       }
