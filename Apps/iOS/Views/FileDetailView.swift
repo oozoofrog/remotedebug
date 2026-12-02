@@ -1,4 +1,4 @@
-import AVKit
+import AVFoundation
 import PDFKit
 import PhoneClientKit
 import QuickLook
@@ -19,10 +19,14 @@ struct FileDetailView: View {
     @State private var quickLook: URL?
     @State private var confirmsDelete = false
     @State private var copied: String?
-    /// 스트리밍 재생. 지연 생성되는 List 칸이 아니라 이 화면이 들고 있어 칸이 화면 밖으로 스크롤돼도 이어진다.
-    @State private var streamPlayback = MediaPlayback()
-    @State private var streamFullScreen = false
-    @State private var streamKey: String?
+    /// 오디오·동영상 재생(스트리밍 또는 받은 파일). 지연 생성되는 List 칸이 아니라 이 화면이 들고 있어
+    /// 칸이 화면 밖으로 스크롤돼도 이어진다.
+    @State private var playback = MediaPlayback()
+    @State private var isFullScreen = false
+    /// 재생을 준비한 `mediaKey`.
+    @State private var playbackKey: String?
+    /// 진행 중인 다시 시도(Mac 목록 새로 받기 → 다시 연결). 화면을 떠나거나 파일이 바뀌면 취소한다.
+    @State private var retryTask: Task<Void, Never>?
 
     /// 받지 않은 오디오·동영상이면 스트리밍할 대상.
     private var streamResource: ResourceDescriptor? {
@@ -31,7 +35,23 @@ struct FileDetailView: View {
         return resource
     }
 
-    private var streamResourceKey: String? { streamResource.map { "\($0.id)#\($0.sha256)" } }
+    /// 받아 둔 오디오·동영상 파일.
+    private var localMediaURL: URL? {
+        guard let received = item.received, item.download != .downloading,
+              let type = item.type, type.conforms(to: .audiovisualContent) else { return nil }
+        return received.url
+    }
+
+    /// 재생할 대상. 바뀌면 재생을 새로 준비한다.
+    private var mediaKey: String? {
+        if let resource = streamResource { return Self.streamKey(id: resource.id, sha256: resource.sha256) }
+        if let url = localMediaURL { return "local#\(url.path)#\(item.received?.sha256 ?? "")" }
+        return nil
+    }
+
+    private static func streamKey(id: String, sha256: String) -> String {
+        "stream#\(id)#\(sha256.lowercased())"
+    }
 
     var body: some View {
         List {
@@ -43,15 +63,15 @@ struct FileDetailView: View {
                 Section("미리보기") {
                     StreamingMediaPreview(
                         resource: resource,
-                        playback: streamPlayback,
-                        isFullScreen: $streamFullScreen,
-                        retry: retryStream
+                        playback: playback,
+                        isFullScreen: $isFullScreen,
+                        retry: retryPlayback
                     )
                 }
             }
             if let file = item.received?.url, item.download != .downloading {
                 Section("미리보기") {
-                    FilePreview(url: file, type: item.type)
+                    FilePreview(url: file, type: item.type, playback: playback, isFullScreen: $isFullScreen, retry: retryPlayback)
                 }
             }
             infoSection
@@ -69,40 +89,70 @@ struct FileDetailView: View {
         } message: {
             Text(item.resource == nil ? "이 파일은 Mac 목록에 없어 다시 받을 수 없습니다." : "Mac 목록에 남아 있어 다시 받을 수 있습니다.")
         }
-        .task(id: streamResourceKey) {
+        .task(id: mediaKey) {
             // 전체 화면에서 돌아올 때는 재생을 그대로 이어 간다. 받기를 마쳤거나 파일이 바뀌면 멈추거나 새로 연결한다.
-            guard streamKey != streamResourceKey || (streamResourceKey != nil && streamPlayback.player == nil) else { return }
-            streamFullScreen = false
-            startStream()
+            guard playbackKey != mediaKey || (mediaKey != nil && playback.player == nil) else { return }
+            startPlayback()
         }
         .onDisappear {
             // 전체 화면 덮개를 띄울 때도 불린다. 그때는 재생과 스트림을 그대로 둔다.
             // 덮개가 열린 채 이 화면이 빠지면 `MediaPlayback`의 deinit이 재생을 멈추고 임대를 놓는다.
-            guard !streamFullScreen else { return }
-            streamPlayback.stop()
-            streamKey = nil
+            guard !isFullScreen else { return }
+            retryTask?.cancel()
+            retryTask = nil
+            playback.stop()
+            playbackKey = nil
         }
-        .fullScreenCover(isPresented: $streamFullScreen) {
-            MediaFullScreenPlayer(playback: streamPlayback, title: item.name, showsCaptions: .constant(false)) {
-                streamFullScreen = false
+        .onChange(of: item.id) {
+            retryTask?.cancel()
+            retryTask = nil
+        }
+        .fullScreenCover(isPresented: $isFullScreen) {
+            MediaFullScreenPlayer(
+                playback: playback,
+                title: item.name,
+                source: playback.source ?? .local,
+                showsCaptions: .constant(false),
+                retry: retryPlayback,
+                onClose: { isFullScreen = false }
+            )
+        }
+    }
+
+    /// 지금 `mediaKey`로 재생을 준비한다. 다른 대상으로 바뀌었을 때만 전체 화면을 닫는다.
+    /// 같은 대상을 다시 시도할 때는 전체 화면을 그대로 두고 새 재생을 붙인다.
+    private func startPlayback() {
+        let previousKey = playbackKey
+        playbackKey = mediaKey
+        let isSameTarget = previousKey == mediaKey
+        if let resource = streamResource, let streamModel {
+            if !isSameTarget { isFullScreen = false }
+            playback.stream(MediaStreamLoader.make(model: streamModel, target: .resource(resource)))
+        } else if let url = localMediaURL {
+            // 스트리밍하던 것과 같은 파일(id와 SHA-256이 같다)을 다 받았으면 위치와 재생 상태를 이어 저장된 파일로 바꾼다.
+            if playback.source == .streaming, let resource = item.resource, let sha256 = item.received?.sha256,
+               previousKey == Self.streamKey(id: resource.id, sha256: sha256) {
+                playback.switchToLocal(url)
+            } else {
+                if !isSameTarget { isFullScreen = false }
+                playback.playLocal(url)
             }
+        } else {
+            isFullScreen = false
+            playback.stop()
         }
     }
 
-    private func startStream() {
-        streamKey = streamResourceKey
-        guard let resource = streamResource, let streamModel else {
-            streamPlayback.stop()
-            return
-        }
-        streamPlayback.stream(MediaStreamLoader.make(model: streamModel, target: .resource(resource)))
-    }
-
-    /// 실패 뒤 다시 시도: Mac 목록을 새로 받아(파일이 바뀌었을 수 있다) 다시 연결한다.
-    private func retryStream() {
-        Task {
-            await actions.refresh()
-            startStream()
+    /// 실패 뒤 다시 시도. 스트리밍이면 Mac 목록을 새로 받아(파일이 바뀌었을 수 있다) 다시 연결한다.
+    /// 새로 받는 사이에 대상이 바뀌면 `.task(id: mediaKey)`가 새로 준비하므로 여기서는 그만둔다.
+    private func retryPlayback() {
+        retryTask?.cancel()
+        let key = mediaKey
+        let refreshes = streamResource != nil
+        retryTask = Task {
+            if refreshes { await actions.refresh() }
+            guard !Task.isCancelled, mediaKey == key else { return }
+            startPlayback()
         }
     }
 
@@ -340,12 +390,15 @@ private struct FileThumbnail: View {
 private struct FilePreview: View {
     var url: URL
     var type: UTType?
+    let playback: MediaPlayback
+    @Binding var isFullScreen: Bool
+    let retry: () -> Void
 
     var body: some View {
         if let type, type.conforms(to: .image) {
             ImagePreview(url: url)
         } else if let type, type.conforms(to: .audiovisualContent) {
-            MediaPreview(url: url)
+            MediaPreview(url: url, isVideo: !type.conforms(to: .audio), playback: playback, isFullScreen: $isFullScreen, retry: retry)
         } else if let type, type.conforms(to: .pdf) {
             PDFPreview(url: url)
         } else if let type, type.conforms(to: .text) || type.conforms(to: .json) || type.conforms(to: .propertyList) || type.conforms(to: .sourceCode) {
@@ -383,25 +436,42 @@ private struct ImagePreview: View {
     }
 }
 
+/// 받아 둔 오디오·동영상. 재생(`MediaPlayback`)은 `FileDetailView`가 들고 있다.
 private struct MediaPreview: View {
     var url: URL
-    @State private var player: AVPlayer?
+    var isVideo: Bool
+    let playback: MediaPlayback
+    @Binding var isFullScreen: Bool
+    let retry: () -> Void
     @State private var info: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            VideoPlayer(player: player)
-                .frame(height: 240)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            if isVideo {
+                InlineVideoOverlayPlayer(
+                    playback: playback,
+                    source: .local,
+                    isFullScreen: $isFullScreen,
+                    fullScreenAccessibilityID: "file.video.fullscreen",
+                    retry: retry
+                )
+            } else if let failure = playback.failure {
+                Label(failure, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                Button("다시 시도", action: retry)
+                    .buttonStyle(.bordered)
+            } else {
+                MediaTransportControls(playback: playback)
+            }
             if let info {
                 Text(info)
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
         }
+        .padding(.vertical, 4)
         .task(id: url) {
-            MediaAudioSession.shared.prepare()
-            player = AVPlayer(url: url)
             let asset = AVURLAsset(url: url)
             var parts: [String] = []
             if let duration = try? await asset.load(.duration), duration.seconds.isFinite {
@@ -414,7 +484,6 @@ private struct MediaPreview: View {
             }
             info = parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
-        .onDisappear { player?.pause() }
     }
 }
 
@@ -522,41 +591,25 @@ private struct StreamingMediaPreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+            if isVideo {
+                InlineVideoOverlayPlayer(
+                    playback: playback,
+                    source: .streaming,
+                    isFullScreen: $isFullScreen,
+                    fullScreenAccessibilityID: "file.video.fullscreen",
+                    retry: retry
+                )
+            } else {
                 MediaSourceBadge(source: .streaming)
-                if isVideo {
-                    Button("전체 화면", systemImage: "arrow.up.left.and.arrow.down.right") { isFullScreen = true }
-                        .font(.caption)
-                        .buttonStyle(.bordered)
-                        .disabled(playback.player == nil || playback.failure != nil)
-                        .accessibilityIdentifier("file.video.fullscreen")
-                }
-            }
-            if let failure = playback.failure {
-                VStack(alignment: .leading, spacing: 8) {
+                if let failure = playback.failure {
                     Label(failure, systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
                         .foregroundStyle(.orange)
                     Button("다시 시도", action: retry)
                         .buttonStyle(.bordered)
+                } else {
+                    MediaTransportControls(playback: playback)
                 }
-            } else if isVideo {
-                Group {
-                    if isFullScreen {
-                        // 같은 AVPlayer에 VideoPlayer 두 개를 붙이지 않는다.
-                        Label("전체 화면으로 재생 중", systemImage: "arrow.up.left.and.arrow.down.right")
-                            .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.8))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Color.black)
-                    } else {
-                        VideoPlayer(player: playback.player)
-                    }
-                }
-                .frame(height: 240)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            } else {
-                MediaTransportControls(playback: playback)
             }
         }
         .padding(.vertical, 4)
@@ -565,16 +618,34 @@ private struct StreamingMediaPreview: View {
 
 /// 재생 출처 표시: Mac에서 스트리밍 중인지, 이 iPhone에 저장된 파일인지.
 struct MediaSourceBadge: View {
+    enum Style {
+        /// 목록 바탕 위.
+        case standard
+        /// 동영상 위. 어두운 바탕에 흰 글자.
+        case overlay
+    }
+
     let source: MediaPlayback.Source
+    var style: Style = .standard
+
+    private var color: Color { source == .streaming ? PhoneTheme.tint : .green }
 
     var body: some View {
-        Label(source == .streaming ? "스트리밍" : "저장됨",
-              systemImage: source == .streaming ? "dot.radiowaves.left.and.right" : "checkmark.circle.fill")
+        let label = Label(source == .streaming ? "스트리밍" : "저장됨",
+                          systemImage: source == .streaming ? "dot.radiowaves.left.and.right" : "checkmark.circle.fill")
             .font(.caption.weight(.medium))
-            .foregroundStyle(source == .streaming ? PhoneTheme.tint : .green)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background((source == .streaming ? PhoneTheme.tint : Color.green).opacity(0.12), in: Capsule())
+        switch style {
+        case .standard:
+            label
+                .foregroundStyle(color)
+                .background(color.opacity(0.12), in: Capsule())
+        case .overlay:
+            label
+                .foregroundStyle(.white)
+                .background(.black.opacity(0.55), in: Capsule())
+        }
     }
 }
 
@@ -631,76 +702,5 @@ struct MediaTransportControls: View {
         let total = Int(max(0, seconds.isFinite ? seconds : 0))
         let h = total / 3600, m = total / 60 % 60, s = total % 60
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
-    }
-}
-
-/// 안쪽 재생과 같은 `MediaPlayback`(같은 `AVPlayer`)을 전체 화면으로 보인다.
-/// 재생·멈춤 상태, 위치, 스트림 임대는 덮개를 열고 닫는 동안 그대로다.
-struct MediaFullScreenPlayer: View {
-    let playback: MediaPlayback
-    let title: String
-    var cues: [WebVTT.Cue] = []
-    @Binding var showsCaptions: Bool
-    let onClose: () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(Text("닫기"))
-                .accessibilityIdentifier("media.fullscreen.close")
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-                Spacer()
-                if !cues.isEmpty {
-                    Button {
-                        showsCaptions.toggle()
-                    } label: {
-                        Image(systemName: showsCaptions ? "captions.bubble.fill" : "captions.bubble")
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(Text("자막 겹쳐 보기"))
-                    .accessibilityValue(showsCaptions ? Text("켬") : Text("끔"))
-                }
-                Text(WebVTT.format(playback.current))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.7))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 30).onEnded { value in
-                if value.translation.height > 80 { onClose() }
-            })
-
-            ZStack(alignment: .bottom) {
-                if let player = playback.player {
-                    VideoPlayer(player: player)
-                } else {
-                    ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                if showsCaptions {
-                    let text = WebVTT.active(cues, at: playback.current).map(\.text).joined(separator: "\n")
-                    if !text.isEmpty {
-                        Text(text)
-                            .font(.title3.weight(.semibold)).foregroundStyle(.white).multilineTextAlignment(.center)
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 64)
-                            .allowsHitTesting(false)
-                    }
-                }
-            }
-        }
-        .background(Color.black.ignoresSafeArea())
-        .statusBarHidden()
     }
 }

@@ -99,6 +99,11 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
 
+    /// 앱은 세로로만 쓴다. 전체 화면 동영상이 열려 있는 동안에만 가로를 허용한다.
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        VideoOrientationLock.shared.supportedMask
+    }
+
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         PushNotifications.shared.receive(deviceToken: deviceToken)
     }

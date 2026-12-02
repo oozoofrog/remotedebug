@@ -3,6 +3,7 @@ import Foundation
 import PhoneClientKit
 import Synchronization
 import Testing
+import UIKit
 @testable import RemoteDebug
 
 /// 파일 하나를 흉내 내는 가짜 Mac. 받은 범위를 기록한다.
@@ -348,5 +349,303 @@ private final class LeaseBook {
                 if held.remove(id) != nil { ends += 1 }
             }
         )
+    }
+}
+
+// MARK: - 전체 화면 방향
+
+/// 창 장면 대신 요청을 기록한다.
+@MainActor
+private final class OrientationRecorder {
+    var isLandscape = false
+    private(set) var requests: [UIInterfaceOrientationMask] = []
+    private(set) var refreshes = 0
+
+    var hooks: VideoOrientationLock.Hooks {
+        VideoOrientationLock.Hooks(
+            isLandscape: { [self] in isLandscape },
+            requestOrientations: { [self] mask in requests.append(mask) },
+            supportedOrientationsChanged: { [self] in refreshes += 1 }
+        )
+    }
+}
+
+@MainActor
+@Suite("VideoOrientationLock")
+struct VideoOrientationLockTests {
+    @Test("처음에는 세로만 허용하고 아무것도 요청하지 않는다")
+    func defaultsToPortrait() {
+        let recorder = OrientationRecorder()
+        let lock = VideoOrientationLock(hooks: recorder.hooks)
+        #expect(lock.supportedMask == .portrait)
+        #expect(lock.activeTokens.isEmpty)
+        #expect(recorder.requests.isEmpty)
+        #expect(recorder.refreshes == 0)
+    }
+
+    @Test("전체 화면을 열면 표를 주고 가로도 허용하며 지금 방향은 그대로 둔다")
+    func beginAllowsLandscape() {
+        let recorder = OrientationRecorder()
+        let lock = VideoOrientationLock(hooks: recorder.hooks)
+        let token = lock.beginFullscreen()
+        #expect(lock.activeTokens == [token])
+        #expect(lock.supportedMask == .allButUpsideDown)
+        #expect(recorder.refreshes == 1)
+        #expect(recorder.requests.isEmpty)
+    }
+
+    @Test("화면 회전: 세로면 가로로, 가로면 세로로 요청하고 허용 방향은 그대로다")
+    func toggleRequestsOppositeOrientation() {
+        let recorder = OrientationRecorder()
+        let lock = VideoOrientationLock(hooks: recorder.hooks)
+        _ = lock.beginFullscreen()
+        lock.toggleOrientation()
+        recorder.isLandscape = true
+        lock.toggleOrientation()
+        #expect(recorder.requests == [.landscapeRight, .portrait])
+        #expect(lock.supportedMask == .allButUpsideDown)
+    }
+
+    @Test("화면 회전: 전체 화면이 아니면 아무것도 요청하지 않는다")
+    func toggleOutsideFullscreenDoesNothing() {
+        let recorder = OrientationRecorder()
+        let lock = VideoOrientationLock(hooks: recorder.hooks)
+        lock.toggleOrientation()
+        #expect(recorder.requests.isEmpty)
+        #expect(lock.supportedMask == .portrait)
+    }
+
+    @Test("전체 화면을 닫으면 세로만 허용하고 세로로 돌려 달라고 요청한다")
+    func endRestoresPortrait() {
+        let recorder = OrientationRecorder()
+        let lock = VideoOrientationLock(hooks: recorder.hooks)
+        let token = lock.beginFullscreen()
+        recorder.isLandscape = true
+        lock.endFullscreen(token)
+        #expect(lock.supportedMask == .portrait)
+        #expect(lock.activeTokens.isEmpty)
+        #expect(recorder.refreshes == 2)
+        #expect(recorder.requests == [.portrait])
+    }
+
+    @Test("겹쳐 연 전체 화면은 마지막 표가 돌아와야 세로로 돌아간다")
+    func nestedFullscreen() {
+        let recorder = OrientationRecorder()
+        let lock = VideoOrientationLock(hooks: recorder.hooks)
+        let first = lock.beginFullscreen()
+        let second = lock.beginFullscreen()
+        #expect(first != second)
+        lock.endFullscreen(first)
+        #expect(lock.activeTokens == [second])
+        #expect(lock.supportedMask == .allButUpsideDown)
+        #expect(recorder.requests.isEmpty)
+        lock.endFullscreen(second)
+        #expect(lock.activeTokens.isEmpty)
+        #expect(lock.supportedMask == .portrait)
+        #expect(recorder.requests == [.portrait])
+    }
+
+    @Test("같은 표를 두 번 돌려줘도 다른 전체 화면의 가로 허용은 그대로다")
+    func endingSameTokenTwiceKeepsOtherPresentation() {
+        let recorder = OrientationRecorder()
+        let lock = VideoOrientationLock(hooks: recorder.hooks)
+        let first = lock.beginFullscreen()
+        let second = lock.beginFullscreen()
+        // 닫기 단추와 onDisappear가 같은 표를 모두 돌려주는 경우.
+        lock.endFullscreen(first)
+        lock.endFullscreen(first)
+        #expect(lock.activeTokens == [second])
+        #expect(lock.supportedMask == .allButUpsideDown)
+        #expect(recorder.requests.isEmpty)
+        lock.endFullscreen(second)
+        lock.endFullscreen(second)
+        #expect(lock.supportedMask == .portrait)
+        #expect(recorder.requests == [.portrait])
+        #expect(recorder.refreshes == 3)
+    }
+
+    @Test("받지 않은 표를 돌려줘도 아무것도 바뀌지 않는다")
+    func unknownTokenIsIgnored() {
+        let recorder = OrientationRecorder()
+        let lock = VideoOrientationLock(hooks: recorder.hooks)
+        lock.endFullscreen(UUID())
+        #expect(lock.supportedMask == .portrait)
+        #expect(recorder.requests.isEmpty)
+        #expect(recorder.refreshes == 0)
+        let token = lock.beginFullscreen()
+        lock.endFullscreen(UUID())
+        #expect(lock.activeTokens == [token])
+        #expect(lock.supportedMask == .allButUpsideDown)
+    }
+}
+
+// MARK: - 동영상 조작부 표시
+
+/// 자동 숨김 대기 시간을 기록하고 바로 돌아온다.
+private final class SleepLog: Sendable {
+    private let store = Mutex<[Duration]>([])
+    var delays: [Duration] { store.withLock { $0 } }
+
+    var immediate: @Sendable (Duration) async throws -> Void {
+        { [self] delay in store.withLock { $0.append(delay) } }
+    }
+}
+
+/// 취소될 때까지 기다리는 대기.
+private let waitsUntilCancelled: @Sendable (Duration) async throws -> Void = { _ in
+    try await Task.sleep(for: .seconds(3600))
+}
+
+@MainActor
+@Suite("VideoOverlayHUDState")
+struct VideoOverlayHUDStateTests {
+    @Test("처음에는 보이고, 위치를 옮기는 중이 아니며, 3.5초 뒤 숨김을 예약하지 않았다")
+    func initialState() {
+        let hud = VideoOverlayHUDState()
+        #expect(hud.isVisible)
+        #expect(!hud.isScrubbing)
+        #expect(hud.autoHideDelay == .seconds(3.5))
+        #expect(hud.autoHideTask == nil)
+    }
+
+    @Test("재생 중이면 autoHideDelay만큼 기다린 뒤 숨긴다")
+    func autoHidesWhilePlaying() async {
+        let log = SleepLog()
+        let hud = VideoOverlayHUDState(sleep: log.immediate)
+        hud.updatePlayback(isPlaying: true, isBlocked: false)
+        let task = hud.autoHideTask
+        #expect(task != nil)
+        await task?.value
+        #expect(!hud.isVisible)
+        #expect(hud.autoHideTask == nil)
+        #expect(log.delays == [.seconds(3.5)])
+    }
+
+    @Test("멈춰 있으면 숨기지 않고, 숨어 있다가 멈추면 다시 보인다")
+    func staysVisibleWhilePaused() async {
+        let hud = VideoOverlayHUDState(sleep: SleepLog().immediate)
+        hud.updatePlayback(isPlaying: false, isBlocked: false)
+        #expect(hud.isVisible)
+        #expect(hud.autoHideTask == nil)
+
+        hud.updatePlayback(isPlaying: true, isBlocked: false)
+        await hud.autoHideTask?.value
+        #expect(!hud.isVisible)
+        hud.updatePlayback(isPlaying: false, isBlocked: false)
+        #expect(hud.isVisible)
+        #expect(hud.autoHideTask == nil)
+    }
+
+    @Test("불러오는 중·오류·VoiceOver처럼 막혀 있으면 재생 중이어도 숨기지 않는다")
+    func staysVisibleWhileBlocked() {
+        let hud = VideoOverlayHUDState(sleep: waitsUntilCancelled)
+        hud.updatePlayback(isPlaying: true, isBlocked: false)
+        let pending = hud.autoHideTask
+        hud.updatePlayback(isPlaying: true, isBlocked: true)
+        #expect(hud.isVisible)
+        #expect(hud.autoHideTask == nil)
+        #expect(pending?.isCancelled == true)
+        hud.userInteracted(isPlaying: true, isBlocked: true)
+        #expect(hud.autoHideTask == nil)
+    }
+
+    @Test("위치를 옮기는 동안 숨기지 않고, 끝나면 다시 센다")
+    func staysVisibleWhileScrubbing() {
+        let hud = VideoOverlayHUDState(sleep: waitsUntilCancelled)
+        hud.updatePlayback(isPlaying: true, isBlocked: false)
+        let pending = hud.autoHideTask
+        hud.beginScrubbing()
+        #expect(hud.isScrubbing)
+        #expect(hud.isVisible)
+        #expect(hud.autoHideTask == nil)
+        #expect(pending?.isCancelled == true)
+        hud.userInteracted(isPlaying: true, isBlocked: false)
+        #expect(hud.autoHideTask == nil)
+        hud.endScrubbing(isPlaying: true, isBlocked: false)
+        #expect(!hud.isScrubbing)
+        #expect(hud.autoHideTask != nil)
+        hud.cancel()
+    }
+
+    @Test("재생 중에 한 번 누르면 숨기고, 다시 누르면 보이며 숨김을 다시 예약한다")
+    func toggleHidesAndShows() {
+        let hud = VideoOverlayHUDState(sleep: waitsUntilCancelled)
+        hud.updatePlayback(isPlaying: true, isBlocked: false)
+        hud.toggle(isPlaying: true, isBlocked: false)
+        #expect(!hud.isVisible)
+        #expect(hud.autoHideTask == nil)
+        hud.toggle(isPlaying: true, isBlocked: false)
+        #expect(hud.isVisible)
+        #expect(hud.autoHideTask != nil)
+        hud.cancel()
+    }
+
+    @Test("멈춰 있을 때 처음 누르기는 숨기지 않는다")
+    func firstToggleWhilePausedKeepsVisible() {
+        let hud = VideoOverlayHUDState(sleep: waitsUntilCancelled)
+        hud.toggle(isPlaying: false, isBlocked: false)
+        #expect(hud.isVisible)
+        #expect(hud.autoHideTask == nil)
+        hud.toggle(isPlaying: false, isBlocked: false)
+        #expect(hud.isVisible)
+    }
+
+    @Test("불러오는 중·오류·VoiceOver일 때 처음 누르기는 숨기지 않는다")
+    func firstToggleWhileBlockedKeepsVisible() {
+        let hud = VideoOverlayHUDState(sleep: waitsUntilCancelled)
+        hud.toggle(isPlaying: true, isBlocked: true)
+        #expect(hud.isVisible)
+        #expect(hud.autoHideTask == nil)
+        hud.toggle(isPlaying: false, isBlocked: true)
+        #expect(hud.isVisible)
+    }
+
+    @Test("위치를 옮기는 중에 처음 누르기는 숨기지 않고 숨김도 예약하지 않는다")
+    func firstToggleWhileScrubbingKeepsVisible() {
+        let hud = VideoOverlayHUDState(sleep: waitsUntilCancelled)
+        hud.beginScrubbing()
+        hud.toggle(isPlaying: true, isBlocked: false)
+        #expect(hud.isVisible)
+        #expect(hud.autoHideTask == nil)
+    }
+
+    @Test("숨어 있다가 멈춘 채 누르면 다시 보이고 예약한 숨김을 취소한다")
+    func toggleWhilePausedShowsAndCancelsTimer() async {
+        let hud = VideoOverlayHUDState(sleep: SleepLog().immediate)
+        hud.updatePlayback(isPlaying: true, isBlocked: false)
+        await hud.autoHideTask?.value
+        #expect(!hud.isVisible)
+        hud.toggle(isPlaying: false, isBlocked: false)
+        #expect(hud.isVisible)
+        #expect(hud.autoHideTask == nil)
+    }
+
+    @Test("조작부를 만지면 숨김 시간을 처음부터 다시 센다")
+    func interactionResetsTimer() async {
+        let hud = VideoOverlayHUDState(sleep: waitsUntilCancelled)
+        hud.userInteracted(isPlaying: true, isBlocked: false)
+        let first = hud.autoHideTask
+        hud.userInteracted(isPlaying: true, isBlocked: false)
+        let second = hud.autoHideTask
+        #expect(first?.isCancelled == true)
+        #expect(second != nil)
+        #expect(second?.isCancelled == false)
+        await first?.value
+        #expect(hud.isVisible)
+        hud.cancel()
+        #expect(second?.isCancelled == true)
+        #expect(hud.autoHideTask == nil)
+        await second?.value
+        #expect(hud.isVisible)
+    }
+
+    @Test("사라지면 예약한 숨김을 취소한다")
+    func deinitCancelsTimer() {
+        var hud: VideoOverlayHUDState? = VideoOverlayHUDState(sleep: waitsUntilCancelled)
+        hud?.updatePlayback(isPlaying: true, isBlocked: false)
+        let pending = hud?.autoHideTask
+        #expect(pending != nil)
+        hud = nil
+        #expect(pending?.isCancelled == true)
     }
 }

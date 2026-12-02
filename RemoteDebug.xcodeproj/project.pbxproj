@@ -156,6 +156,7 @@
 		AA2026120200020000000003 /* ReviewInboxScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000003 /* ReviewInboxScreen.swift */; };
 		AA2026120200020000000004 /* ReviewVerificationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000004 /* ReviewVerificationViews.swift */; };
 		AA2026120200020000000005 /* ReviewWebBundleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000005 /* ReviewWebBundleView.swift */; };
+		AA2026120200020000000103 /* VideoOverlayPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000103 /* VideoOverlayPlayer.swift */; };
 		AA2026120200020000000101 /* MediaStreamLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000101 /* MediaStreamLoader.swift */; };
 		AA2026120200020000000102 /* MediaStreamLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000102 /* MediaStreamLoaderTests.swift */; };
 /* End PBXBuildFile section */
@@ -320,6 +321,7 @@
 		AA2026120200010000000003 /* ReviewInboxScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewInboxScreen.swift; sourceTree = "<group>"; };
 		AA2026120200010000000004 /* ReviewVerificationViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewVerificationViews.swift; sourceTree = "<group>"; };
 		AA2026120200010000000005 /* ReviewWebBundleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewWebBundleView.swift; sourceTree = "<group>"; };
+		AA2026120200010000000103 /* VideoOverlayPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoOverlayPlayer.swift; sourceTree = "<group>"; };
 		AA2026120200010000000101 /* MediaStreamLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaStreamLoader.swift; sourceTree = "<group>"; };
 		AA2026120200010000000102 /* MediaStreamLoaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaStreamLoaderTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -578,6 +580,7 @@
 				AA2026120200010000000005 /* ReviewWebBundleView.swift */,
 				D7D4B37437E0B4AB93FB1D15 /* SettingsView.swift */,
 				E023D39B33997EFA7B1C98FB /* VPNCard.swift */,
+				AA2026120200010000000103 /* VideoOverlayPlayer.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -1121,6 +1124,7 @@
 				58DAEECD932BBE8130882620 /* TunnelStorage.swift in Sources */,
 				A1EB39BA7224506F3CC72821 /* UIKitURLOpener.swift in Sources */,
 				43881793B982FB6B9B5E07D6 /* VPNCard.swift in Sources */,
+				AA2026120200020000000103 /* VideoOverlayPlayer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

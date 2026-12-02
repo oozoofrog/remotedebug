@@ -1,4 +1,4 @@
-import AVKit
+import AVFoundation
 import PDFKit
 import PhoneClientKit
 import QuickLook
@@ -91,8 +91,26 @@ private struct ReviewPlayableSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sourceBar
-            playerBox
+            if media.kind == .video {
+                InlineVideoOverlayPlayer(
+                    playback: playback,
+                    source: isSaved ? .local : .streaming,
+                    cues: cues,
+                    showsCaptions: $showsCaptions,
+                    isFullScreen: $isFullScreen,
+                    fullScreenAccessibilityID: "review.video.fullscreen",
+                    height: 260,
+                    retry: retry
+                ) {
+                    overlaySaveControl
+                }
+                if !isSaved, case .failed(let message) = saveState {
+                    Text(message).font(.caption).foregroundStyle(.orange)
+                }
+            } else {
+                sourceBar
+                audioBox
+            }
             if item.state.isOpen && playback.player != nil {
                 HStack {
                     Text(WebVTT.format(current))
@@ -106,7 +124,9 @@ private struct ReviewPlayableSection: View {
                 }
             }
             if !cues.isEmpty {
-                Toggle("자막 겹쳐 보기", isOn: $showsCaptions)
+                if media.kind == .audio {
+                    Toggle("자막 겹쳐 보기", isOn: $showsCaptions)
+                }
                 DisclosureGroup("자막 \(String(cues.count))줄") {
                     LazyVStack(alignment: .leading, spacing: 6) {
                         ForEach(cues) { cue in
@@ -153,26 +173,31 @@ private struct ReviewPlayableSection: View {
             MediaFullScreenPlayer(
                 playback: playback,
                 title: media.displayName,
+                source: isSaved ? .local : .streaming,
                 cues: cues,
                 showsCaptions: $showsCaptions,
+                retry: retry,
                 onClose: { isFullScreen = false }
-            )
+            ) {
+                overlaySaveControl
+            }
         }
     }
 
-    /// 재생 출처(스트리밍·저장됨)와 저장 단추·진행.
+    /// 동영상 위의 저장 단추·진행. 저장했으면 보이지 않는다.
+    @ViewBuilder
+    private var overlaySaveControl: some View {
+        if playback.player != nil, !isSaved {
+            ReviewOverlaySaveControl(state: saveState, save: save)
+        }
+    }
+
+    /// 오디오: 재생 출처(스트리밍·저장됨)와 저장 단추·진행.
     @ViewBuilder
     private var sourceBar: some View {
         if playback.player != nil {
             HStack(spacing: 8) {
                 MediaSourceBadge(source: isSaved ? .local : .streaming)
-                if media.kind == .video {
-                    Button("전체 화면", systemImage: "arrow.up.left.and.arrow.down.right") { isFullScreen = true }
-                        .font(.caption)
-                        .buttonStyle(.bordered)
-                        .disabled(playback.failure != nil)
-                        .accessibilityIdentifier("review.video.fullscreen")
-                }
                 Spacer()
                 if !isSaved {
                     switch saveState {
@@ -198,55 +223,44 @@ private struct ReviewPlayableSection: View {
         }
     }
 
-    @ViewBuilder
-    private var playerBox: some View {
-        let isVideo = media.kind == .video
+    /// 오디오 재생 단추·위치 막대와 겹쳐 보는 자막.
+    private var audioBox: some View {
         ZStack(alignment: .bottom) {
-            if isVideo {
-                Color.black.opacity(0.85)
-            } else {
-                Color.secondary.opacity(0.08)
-            }
+            Color.secondary.opacity(0.08)
             if let failure = playback.failure {
                 VStack(spacing: 8) {
-                    Text(failure).font(.footnote).foregroundStyle(isVideo ? .white : .primary).multilineTextAlignment(.center)
-                    Button("다시 시도") { Task { await prepare(force: true) } }.buttonStyle(.borderedProminent)
+                    Text(failure).font(.footnote).multilineTextAlignment(.center)
+                    Button("다시 시도", action: retry).buttonStyle(.borderedProminent)
                 }
                 .padding()
                 .frame(maxHeight: .infinity)
-            } else if let player = playback.player {
-                if isVideo && isFullScreen {
-                    // 같은 AVPlayer에 VideoPlayer 두 개를 붙이지 않는다.
-                    Label("전체 화면으로 재생 중", systemImage: "arrow.up.left.and.arrow.down.right")
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.8))
-                        .frame(maxHeight: .infinity)
-                } else if isVideo {
-                    VideoPlayer(player: player)
-                } else {
-                    MediaTransportControls(playback: playback)
-                        .padding(.horizontal, 12)
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                        .padding(.bottom, 10)
-                }
+            } else if playback.player != nil {
+                MediaTransportControls(playback: playback)
+                    .padding(.horizontal, 12)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 10)
             } else {
-                ProgressView().tint(isVideo ? .white : nil).frame(maxHeight: .infinity)
+                ProgressView().frame(maxHeight: .infinity)
             }
-            if showsCaptions, playback.player != nil, playback.failure == nil, !isFullScreen {
+            if showsCaptions, playback.player != nil, playback.failure == nil {
                 let text = WebVTT.active(cues, at: current).map(\.text).joined(separator: "\n")
                 if !text.isEmpty {
                     Text(text)
                         .font(.callout.weight(.semibold)).foregroundStyle(.white).multilineTextAlignment(.center)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
-                        .padding(.bottom, isVideo ? 44 : 70)
+                        .padding(.bottom, 70)
                         .allowsHitTesting(false)
                 }
             }
         }
-        .frame(height: isVideo ? 260 : (cues.isEmpty ? 90 : 140))
+        .frame(height: cues.isEmpty ? 90 : 140)
         .frame(maxWidth: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func retry() {
+        Task { await prepare(force: true) }
     }
 
     /// 저장된 파일이 있으면 그것을, 없으면 Mac에서 바로 스트리밍해 재생을 준비한다.
@@ -284,6 +298,54 @@ private struct ReviewPlayableSection: View {
     /// 스트리밍은 그대로 두고 전체 파일을 받아 SHA-256을 확인한 뒤 캐시에 둔다.
     private func save() {
         Task { await model.loadReviewMedia(item, media, revision: revision) }
+    }
+}
+
+/// 동영상 위에 놓는 저장 단추. 받는 중이면 진행 고리와 받은 크기, 실패하면 다시 저장.
+private struct ReviewOverlaySaveControl: View {
+    let state: ReviewMediaState?
+    let save: () -> Void
+
+    var body: some View {
+        switch state {
+        case .downloading(let received, let total):
+            HStack(spacing: 6) {
+                ZStack {
+                    Circle().stroke(.white.opacity(0.3), lineWidth: 2.5)
+                    Circle()
+                        .trim(from: 0, to: min(1, Double(received) / Double(max(total, 1))))
+                        .stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 18, height: 18)
+                Text(ByteCountFormatter.string(fromByteCount: received, countStyle: .file))
+                    .font(.caption2.monospacedDigit())
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 44)
+            .shadow(color: .black.opacity(0.5), radius: 2)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("저장 중 \(ByteCountFormatter.string(fromByteCount: received, countStyle: .file))"))
+        case .failed:
+            overlayButton(systemImage: "arrow.clockwise", label: "다시 저장")
+        default:
+            overlayButton(systemImage: "arrow.down.circle", label: "저장")
+                .accessibilityHint(Text("이 첨부를 이 iPhone에 받아 SHA-256을 확인합니다."))
+        }
+    }
+
+    private func overlayButton(systemImage: String, label: LocalizedStringKey) -> some View {
+        Button(action: save) {
+            Image(systemName: systemImage)
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.5), radius: 2)
+        .accessibilityLabel(Text(label))
     }
 }
 
