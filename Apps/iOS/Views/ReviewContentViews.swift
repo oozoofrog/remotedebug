@@ -68,19 +68,32 @@ private struct ReviewPlayableSection: View {
     let revision: Int?
     @Bindable var draft: iOSReviewDraftState
 
-    @State private var player: AVPlayer?
+    @State private var playback = MediaPlayback()
     @State private var cues: [WebVTT.Cue] = []
     @State private var subtitleError: String?
     @State private var showsCaptions = true
-    @State private var current: TimeInterval = 0
-    @State private var observer: Any?
+    /// 전체 화면 동안에는 같은 `MediaPlayback`을 덮개 화면이 쓰고, 안쪽 플레이어는 자리 표시로 바꾼다.
+    @State private var isFullScreen = false
+    /// 재생을 준비한 `taskKey`. 전체 화면에서 돌아올 때 `.task`가 다시 돌아도 재생을 새로 만들지 않는다.
+    @State private var preparedKey: String?
+    @State private var subtitlesKey: String?
 
     private var taskKey: String { "\(item.id)-\(media.id)-\(media.sha256)-\(revision ?? item.revision)" }
+    private var current: TimeInterval { playback.current }
+    private var saveState: ReviewMediaState? { model.reviewMediaState(for: item, media: media, revision: revision) }
+
+    /// 이 iPhone에 저장된 파일로 재생 중이거나, 스트리밍하는 동안 저장을 마쳤다.
+    private var isSaved: Bool {
+        if playback.source == .local { return true }
+        if case .ready = saveState { return true }
+        return false
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            sourceBar
             playerBox
-            if item.state.isOpen && player != nil {
+            if item.state.isOpen && playback.player != nil {
                 HStack {
                     Text(WebVTT.format(current))
                         .font(.caption.monospacedDigit())
@@ -97,7 +110,7 @@ private struct ReviewPlayableSection: View {
                 DisclosureGroup("자막 \(String(cues.count))줄") {
                     LazyVStack(alignment: .leading, spacing: 6) {
                         ForEach(cues) { cue in
-                            Button { player?.seek(to: CMTime(seconds: cue.start, preferredTimescale: 600)) } label: {
+                            Button { playback.seek(to: cue.start) } label: {
                                 HStack(alignment: .top, spacing: 8) {
                                     Text("\(WebVTT.format(cue.start)) → \(WebVTT.format(cue.end))")
                                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -113,74 +126,146 @@ private struct ReviewPlayableSection: View {
             if let subtitleError { Text(subtitleError).font(.footnote).foregroundStyle(.orange) }
         }
         .task(id: taskKey) { await prepare() }
+        .onChange(of: saveState) { _, state in
+            // 저장을 마치면 같은 위치·재생 상태로 저장된 파일로 바꾸고 스트림과 VPN 임대를 놓는다.
+            if case .ready(let url) = state, playback.source == .streaming {
+                playback.switchToLocal(url)
+            }
+        }
+        .onChange(of: taskKey) {
+            // 첨부·수정본이 바뀌면 전체 화면을 닫는다. `prepare`가 이전 재생을 멈추고 임대를 돌려준다.
+            isFullScreen = false
+        }
         .onChange(of: draft.pendingSeekTime) { _, seek in
             guard let seek, draft.pendingSeekMediaID == nil || draft.pendingSeekMediaID == media.id else { return }
-            player?.seek(to: CMTime(seconds: seek, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            playback.seek(to: seek, precise: true)
             draft.pendingSeekTime = nil
             draft.pendingSeekMediaID = nil
         }
-        .onDisappear { stopObserving(); player?.pause() }
+        .onDisappear {
+            // 전체 화면 덮개를 띄우면 이 뷰도 사라진 것으로 알린다. 그때는 재생과 스트림 임대를 그대로 둔다.
+            // 덮개가 열린 채 이 뷰가 화면 구조에서 빠지면 `MediaPlayback`의 deinit이 재생을 멈추고 임대를 돌려준다.
+            guard !isFullScreen else { return }
+            playback.stop()
+            preparedKey = nil
+        }
+        .fullScreenCover(isPresented: $isFullScreen) {
+            MediaFullScreenPlayer(
+                playback: playback,
+                title: media.displayName,
+                cues: cues,
+                showsCaptions: $showsCaptions,
+                onClose: { isFullScreen = false }
+            )
+        }
+    }
+
+    /// 재생 출처(스트리밍·저장됨)와 저장 단추·진행.
+    @ViewBuilder
+    private var sourceBar: some View {
+        if playback.player != nil {
+            HStack(spacing: 8) {
+                MediaSourceBadge(source: isSaved ? .local : .streaming)
+                if media.kind == .video {
+                    Button("전체 화면", systemImage: "arrow.up.left.and.arrow.down.right") { isFullScreen = true }
+                        .font(.caption)
+                        .buttonStyle(.bordered)
+                        .disabled(playback.failure != nil)
+                        .accessibilityIdentifier("review.video.fullscreen")
+                }
+                Spacer()
+                if !isSaved {
+                    switch saveState {
+                    case .downloading(let received, let total):
+                        ProgressView(value: Double(received), total: Double(max(total, 1)))
+                            .frame(width: 80)
+                        Text("저장 중 \(ByteCountFormatter.string(fromByteCount: received, countStyle: .file))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    case .failed:
+                        Button("다시 저장", systemImage: "arrow.clockwise") { save() }
+                            .font(.caption)
+                    default:
+                        Button("저장", systemImage: "arrow.down.circle") { save() }
+                            .font(.caption)
+                            .accessibilityHint(Text("이 첨부를 이 iPhone에 받아 SHA-256을 확인합니다."))
+                    }
+                }
+            }
+            if !isSaved, case .failed(let message) = saveState {
+                Text(message).font(.caption).foregroundStyle(.orange)
+            }
+        }
     }
 
     @ViewBuilder
     private var playerBox: some View {
-        let state = model.reviewMediaState(for: item, media: media, revision: revision)
+        let isVideo = media.kind == .video
         ZStack(alignment: .bottom) {
-            if let player {
-                VideoPlayer(player: player)
-            } else {
+            if isVideo {
                 Color.black.opacity(0.85)
-                switch state {
-                case .downloading(let received, let total):
-                    VStack(spacing: 8) {
-                        ProgressView(value: Double(received), total: Double(max(total, 1))).tint(.white).frame(maxWidth: 220)
-                        Text("받는 중 \(ByteCountFormatter.string(fromByteCount: received, countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))")
-                            .font(.caption).foregroundStyle(.white)
-                    }
-                case .failed(let msg):
-                    VStack(spacing: 8) {
-                        Text(msg).font(.footnote).foregroundStyle(.white).multilineTextAlignment(.center)
-                        Button("다시 받기") { Task { await prepare(force: true) } }.buttonStyle(.borderedProminent)
-                    }
-                    .padding()
-                default:
-                    ProgressView().tint(.white)
-                }
+            } else {
+                Color.secondary.opacity(0.08)
             }
-            if showsCaptions, player != nil {
+            if let failure = playback.failure {
+                VStack(spacing: 8) {
+                    Text(failure).font(.footnote).foregroundStyle(isVideo ? .white : .primary).multilineTextAlignment(.center)
+                    Button("다시 시도") { Task { await prepare(force: true) } }.buttonStyle(.borderedProminent)
+                }
+                .padding()
+                .frame(maxHeight: .infinity)
+            } else if let player = playback.player {
+                if isVideo && isFullScreen {
+                    // 같은 AVPlayer에 VideoPlayer 두 개를 붙이지 않는다.
+                    Label("전체 화면으로 재생 중", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.8))
+                        .frame(maxHeight: .infinity)
+                } else if isVideo {
+                    VideoPlayer(player: player)
+                } else {
+                    MediaTransportControls(playback: playback)
+                        .padding(.horizontal, 12)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, 10)
+                }
+            } else {
+                ProgressView().tint(isVideo ? .white : nil).frame(maxHeight: .infinity)
+            }
+            if showsCaptions, playback.player != nil, playback.failure == nil, !isFullScreen {
                 let text = WebVTT.active(cues, at: current).map(\.text).joined(separator: "\n")
                 if !text.isEmpty {
                     Text(text)
                         .font(.callout.weight(.semibold)).foregroundStyle(.white).multilineTextAlignment(.center)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
-                        .padding(.bottom, 44)
+                        .padding(.bottom, isVideo ? 44 : 70)
                         .allowsHitTesting(false)
                 }
             }
         }
-        .frame(height: media.kind == .video ? 260 : 120)
+        .frame(height: isVideo ? 260 : (cues.isEmpty ? 90 : 140))
         .frame(maxWidth: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
+    /// 저장된 파일이 있으면 그것을, 없으면 Mac에서 바로 스트리밍해 재생을 준비한다.
+    /// 같은 `taskKey`로 이미 준비했으면(전체 화면에서 돌아옴) 재생 위치를 지키려고 다시 만들지 않는다.
     private func prepare(force: Bool = false) async {
-        stopObserving()
-        player?.pause()
-        player = nil
-        cues = []
-        subtitleError = nil
-        current = 0
-        await model.loadReviewMedia(item, media, revision: revision)
-        if case .ready(let url) = model.reviewMediaState(for: item, media: media, revision: revision) {
-            let next = AVPlayer(url: url)
-            player = next
-            observer = next.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { time in
-                MainActor.assumeIsolated {
-                    if time.seconds.isFinite { current = time.seconds }
-                }
+        if force || preparedKey != taskKey || playback.player == nil {
+            playback.stop()
+            cues = []
+            subtitleError = nil
+            subtitlesKey = nil
+            if let local = model.cachedReviewMediaURL(for: item, media: media, revision: revision) {
+                playback.playLocal(local)
+            } else {
+                let target = MediaStreamTarget.reviewMedia(reviewID: item.id, revision: apiRevision, media: media)
+                playback.stream(MediaStreamLoader.make(model: model, target: target))
             }
+            preparedKey = taskKey
         }
+        guard subtitlesKey != taskKey else { return }
         if let subtitle = item.subtitles(for: media).first {
             await model.loadReviewMedia(item, subtitle, revision: revision)
             if case .ready(let url) = model.reviewMediaState(for: item, media: subtitle, revision: revision) {
@@ -188,11 +273,17 @@ private struct ReviewPlayableSection: View {
                 catch { subtitleError = String(localized: "자막을 읽지 못했습니다(WEBVTT 파일이 아닙니다).") }
             }
         }
+        if !Task.isCancelled { subtitlesKey = taskKey }
     }
 
-    private func stopObserving() {
-        if let observer, let player { player.removeTimeObserver(observer) }
-        observer = nil
+    /// 최신 수정본이면 `nil`. `loadReviewMedia`가 API에 보내는 값과 같다.
+    private var apiRevision: Int? {
+        (revision == nil || revision == item.revision) ? nil : revision
+    }
+
+    /// 스트리밍은 그대로 두고 전체 파일을 받아 SHA-256을 확인한 뒤 캐시에 둔다.
+    private func save() {
+        Task { await model.loadReviewMedia(item, media, revision: revision) }
     }
 }
 

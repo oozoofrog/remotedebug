@@ -7381,6 +7381,34 @@
         }
       }
     },
+    "Mac의 파일이 바뀌었습니다. 목록을 새로고침한 뒤 다시 재생하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file on the Mac has changed. Refresh the list, then play it again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macのファイルが変更されました。リストを更新してからもう一度再生してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上的文件已更改。请刷新列表后重新播放。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上的檔案已更改。請重新整理列表後再播放。"
+          }
+        }
+      }
+    },
     "Mac의 파일이 바뀌었습니다. 받아 둔 것은 이전 내용입니다.": {
       "localizations": {
         "en": {
@@ -7405,6 +7433,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mac 上的檔案已變更。已接收的是舊的內容。"
+          }
+        }
+      }
+    },
+    "Mac의 파일이 요청한 범위보다 짧습니다. 목록을 새로고침하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file on the Mac is shorter than the requested range. Refresh the list."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macのファイルが要求された範囲より短くなっています。リストを更新してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上的文件比请求的范围短。请刷新列表。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上的檔案比要求的範圍短。請重新整理列表。"
           }
         }
       }
@@ -7689,6 +7745,34 @@
         }
       }
     },
+    "Mac이 요청과 다른 범위를 보냈습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac sent a different range than requested."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macが要求と異なる範囲を送信しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 返回的范围与请求不一致。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 傳回的範圍與要求不一致。"
+          }
+        }
+      }
+    },
     "Mac이 이 QR 코드를 받아 주지 않았습니다. 만료됐거나 이미 사용한 코드입니다. Mac에서 QR 코드를 새로 여세요.": {
       "localizations": {
         "en": {
@@ -7713,6 +7797,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mac 未接受此 QR 碼。它已過期或已被使用。請在 Mac 上重新開啟 QR 碼。"
+          }
+        }
+      }
+    },
+    "Mac이 재생 데이터를 올바르게 보내지 않았습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac did not send the playback data correctly."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macが再生データを正しく送信しませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 未能正确发送播放数据。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 未能正確傳送播放資料。"
           }
         }
       }
@@ -18516,6 +18628,34 @@
         }
       }
     },
+    "끔": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關"
+          }
+        }
+      }
+    },
     "끝 줄 번호는 시작 줄 이상이어야 합니다.": {
       "localizations": {
         "en": {
@@ -19762,6 +19902,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新開啟"
+          }
+        }
+      }
+    },
+    "다시 저장": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一度保存"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新保存"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新儲存"
           }
         }
       }
@@ -22628,6 +22796,7 @@
       }
     },
     "받는 중 %@ / %@": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -28408,6 +28577,34 @@
         }
       }
     },
+    "스트리밍": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Streaming"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ストリーミング"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "流式播放"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "串流播放"
+          }
+        }
+      }
+    },
     "승인": {
       "localizations": {
         "en": {
@@ -32625,6 +32822,34 @@
         }
       }
     },
+    "요청한 재생 범위가 올바르지 않습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The requested playback range is not valid."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要求された再生範囲が正しくありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请求的播放范围无效。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要求的播放範圍無效。"
+          }
+        }
+      }
+    },
     "원문": {
       "localizations": {
         "en": {
@@ -35245,6 +35470,34 @@
         }
       }
     },
+    "이 첨부를 이 iPhone에 받아 SHA-256을 확인합니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloads this attachment to this iPhone and verifies its SHA-256."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この添付ファイルをこのiPhoneにダウンロードし、SHA-256を確認します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将此附件下载到这台 iPhone 并校验 SHA-256。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將此附件下載到這支 iPhone 並驗證 SHA-256。"
+          }
+        }
+      }
+    },
     "이 첨부에 코멘트": {
       "localizations": {
         "en": {
@@ -36878,6 +37131,34 @@
         }
       }
     },
+    "일시 정지": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一時停止"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫停"
+          }
+        }
+      }
+    },
     "읽기만": {
       "localizations": {
         "en": {
@@ -37299,6 +37580,34 @@
         }
       }
     },
+    "재생": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再生"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放"
+          }
+        }
+      }
+    },
     "재생 가능": {
       "localizations": {
         "en": {
@@ -37411,6 +37720,90 @@
         }
       }
     },
+    "재생 위치": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playback Position"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再生位置"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放位置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放位置"
+          }
+        }
+      }
+    },
+    "재생하지 못했습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not play."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再生できませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法播放。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法播放。"
+          }
+        }
+      }
+    },
+    "재생할 범위를 정하지 못했습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not determine the range to play."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再生する範囲を決定できませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确定要播放的范围。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法決定要播放的範圍。"
+          }
+        }
+      }
+    },
     "저장": {
       "localizations": {
         "en": {
@@ -37463,6 +37856,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "儲存位置"
+          }
+        }
+      }
+    },
+    "저장 중 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存中 %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在保存 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在儲存 %@"
           }
         }
       }
@@ -37705,6 +38126,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法讀取已儲存的建置列表，因此未匯入。請修復列表檔案後再重新匯入。"
+          }
+        }
+      }
+    },
+    "저장됨": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已儲存"
           }
         }
       }
@@ -38418,6 +38867,62 @@
           "stringUnit": {
             "state": "translated",
             "value": "整體備註（無註解時請求修改必填）"
+          }
+        }
+      }
+    },
+    "전체 화면": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full Screen"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全画面"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全屏"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全螢幕"
+          }
+        }
+      }
+    },
+    "전체 화면으로 재생 중": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playing in full screen"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全画面で再生中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在全屏播放"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在全螢幕播放"
           }
         }
       }
@@ -41473,6 +41978,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "已開啟 · 連接埠 %@"
+          }
+        }
+      }
+    },
+    "켬": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オン"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開"
           }
         }
       }

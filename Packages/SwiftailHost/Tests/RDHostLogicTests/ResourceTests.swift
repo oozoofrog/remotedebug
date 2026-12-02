@@ -137,12 +137,10 @@ struct ResourceTests {
             #expect(try response.status == status && (responseData(response)) == Data(expected.utf8))
         }
         let multipart = await fixture.request("GET", "/v1/resources/" + id, headers: [("range", "bytes=0-1,5-6")])
-        #expect(multipart.status == 206)
-        #expect(header(multipart, "Content-Type")?.hasPrefix("multipart/byteranges; boundary=") == true)
-        let multipartText = String(decoding: try responseData(multipart), as: UTF8.self)
-        #expect(multipartText.contains("Content-Range: bytes 0-1/10\r\n"))
-        #expect(multipartText.contains("\r\n\r\n01\r\n") && multipartText.contains("\r\n\r\n56\r\n"))
-        multipart.onFinished?(UInt64(multipartText.utf8.count), true)
+        #expect(multipart.status == 200)
+        #expect(header(multipart, "Content-Type")?.hasPrefix("multipart/") != true)
+        #expect(try responseData(multipart) == Data("0123456789".utf8))
+        multipart.onFinished?(10, true)
         let excessive = await fixture.request("GET", "/v1/resources/" + id, headers: [("range", "bytes=0-9,0-9")])
         #expect(excessive.status == 200)
         excessive.onFinished?(20, true)
@@ -158,6 +156,57 @@ struct ResourceTests {
         let head = await fixture.request("HEAD", "/v1/resources/" + id)
         #expect(head.status == 200 && header(head, "Accept-Ranges") == "bytes")
         #expect(header(head, "Content-Length") == nil)
+    }
+
+    @Test("확장자별 스트리밍 Content-Type", arguments: [
+        ("clip.mp4", "video/mp4"), ("clip.m4v", "video/x-m4v"), ("clip.MOV", "video/quicktime"), ("a.mp3", "audio/mpeg"),
+        ("a.m4a", "audio/mp4"), ("a.wav", "audio/wav"), ("a.aac", "audio/aac"), ("a.aiff", "audio/aiff"), ("a.aif", "audio/aiff"),
+        ("a.caf", "audio/x-caf"), ("a.flac", "audio/flac"), ("a.bin", "application/octet-stream"), ("noext", "application/octet-stream")
+    ])
+    func 스트리밍형식(name: String, expected: String) async throws {
+        let fixture = try HostFixture()
+        let id = try fixture.host.publishResource(fixture.writeResource(name, "0123456789"))
+        let full = await fixture.request("/v1/resources/" + id)
+        #expect(full.status == 200 && header(full, "Content-Type") == expected)
+        #expect(header(full, "Accept-Ranges") == "bytes")
+        let range = await fixture.request("GET", "/v1/resources/" + id, headers: [("range", "bytes=0-1")])
+        #expect(range.status == 206 && header(range, "Content-Type") == expected)
+        #expect(header(range, "Content-Range") == "bytes 0-1/10")
+        #expect(try responseData(range) == Data("01".utf8))
+        let head = await fixture.request("HEAD", "/v1/resources/" + id)
+        #expect(head.status == 200 && header(head, "Content-Type") == expected && header(head, "Accept-Ranges") == "bytes")
+    }
+
+    @Test("스트리밍 프로브: 끝 범위, 416, 다중 범위는 단일 응답, If-Range")
+    func 스트리밍프로브() async throws {
+        let fixture = try HostFixture()
+        let id = try fixture.host.publishResource(fixture.writeResource("clip.mp4", "0123456789"))
+        let path = "/v1/resources/" + id
+        let open = await fixture.request("GET", path, headers: [("range", "bytes=0-")])
+        #expect(open.status == 206 && header(open, "Content-Range") == "bytes 0-9/10")
+        let tail = await fixture.request("GET", path, headers: [("range", "bytes=-3")])
+        #expect(tail.status == 206 && header(tail, "Content-Range") == "bytes 7-9/10")
+        #expect(try responseData(tail) == Data("789".utf8))
+        let beyond = await fixture.request("GET", path, headers: [("range", "bytes=10-")])
+        #expect(beyond.status == 416 && header(beyond, "Content-Range") == "bytes */10")
+        let multi = await fixture.request("GET", path, headers: [("range", "bytes=0-1,5-6")])
+        #expect(multi.status == 200 && header(multi, "Content-Type") == "video/mp4")
+        #expect(header(multi, "Content-Type")?.contains("multipart") == false)
+        #expect(try responseData(multi) == Data("0123456789".utf8))
+        multi.onFinished?(10, true)
+        let etag = try #require(header(await fixture.request(path), "ETag"))
+        let ifMatch = await fixture.request("GET", path, headers: [("range", "bytes=2-3"), ("if-match", etag)])
+        #expect(ifMatch.status == 206 && header(ifMatch, "Content-Range") == "bytes 2-3/10")
+        #expect(try responseData(ifMatch) == Data("23".utf8))
+        for header_ in [[("range", "bytes=2-3"), ("if-match", "\"stale\"")], [("if-match", "\"stale\"")]] {
+            let stale = await fixture.request("GET", path, headers: header_)
+            #expect(stale.status == 412 && header(stale, "Content-Range") == nil)
+            #expect(try responseData(stale).isEmpty)
+        }
+        let match = await fixture.request("GET", path, headers: [("range", "bytes=2-3"), ("if-range", etag)])
+        #expect(match.status == 206 && header(match, "Content-Range") == "bytes 2-3/10")
+        let mismatch = await fixture.request("GET", path, headers: [("range", "bytes=2-3"), ("if-range", "\"other\"")])
+        #expect(mismatch.status == 200 && header(mismatch, "Content-Range") == nil)
     }
 
     @Test("파일 한도와 사본 경로 및 심볼릭 링크")

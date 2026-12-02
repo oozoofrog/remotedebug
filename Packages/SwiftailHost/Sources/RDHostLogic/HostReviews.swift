@@ -276,7 +276,7 @@ extension HostLogic {
             ("X-Content-Type-Options", "nosniff"),
             ("Cache-Control", "no-store"),
             ("ETag", "\"" + media.sha256 + "\"")
-        ])
+        ], allowMultipleRanges: false)
         if let index = response.headers.firstIndex(where: { $0.0.lowercased() == "content-type" }), response.status < 300 {
             response.headers[index].1 = media.contentType
         }

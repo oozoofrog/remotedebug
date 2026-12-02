@@ -156,6 +156,8 @@
 		AA2026120200020000000003 /* ReviewInboxScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000003 /* ReviewInboxScreen.swift */; };
 		AA2026120200020000000004 /* ReviewVerificationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000004 /* ReviewVerificationViews.swift */; };
 		AA2026120200020000000005 /* ReviewWebBundleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000005 /* ReviewWebBundleView.swift */; };
+		AA2026120200020000000101 /* MediaStreamLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000101 /* MediaStreamLoader.swift */; };
+		AA2026120200020000000102 /* MediaStreamLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000102 /* MediaStreamLoaderTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -318,6 +320,8 @@
 		AA2026120200010000000003 /* ReviewInboxScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewInboxScreen.swift; sourceTree = "<group>"; };
 		AA2026120200010000000004 /* ReviewVerificationViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewVerificationViews.swift; sourceTree = "<group>"; };
 		AA2026120200010000000005 /* ReviewWebBundleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewWebBundleView.swift; sourceTree = "<group>"; };
+		AA2026120200010000000101 /* MediaStreamLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaStreamLoader.swift; sourceTree = "<group>"; };
+		AA2026120200010000000102 /* MediaStreamLoaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaStreamLoaderTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -539,6 +543,7 @@
 				3CC12C78FEE61B5FBC92B55C /* FileTransferActivities.swift */,
 				09E0E5C59115D613FBEACA10 /* GuardedInstaller.swift */,
 				2F5479AD7439C0EBE3DBD467 /* InstalledApps.swift */,
+				AA2026120200010000000101 /* MediaStreamLoader.swift */,
 				AFD8684D5DA103DD7F8E9B6B /* PushNotifications.swift */,
 				73403DE4179620EB199B6F40 /* SwiftailPairingService.swift */,
 				2907E6BA09C4C62F5B65B6ED /* TunnelController.swift */,
@@ -618,6 +623,7 @@
 		E13275032580A4FD8C2826D9 /* iOSTests */ = {
 			isa = PBXGroup;
 			children = (
+				AA2026120200010000000102 /* MediaStreamLoaderTests.swift */,
 				E9957678BB6561D654FA9DA3 /* SettingsTranslatorTests.swift */,
 				075803F44C6993007E551AC3 /* SharedContainerTests.swift */,
 				F9B5F043DBFD25A28F48125D /* SwiftailPairingServiceTests.swift */,
@@ -1026,6 +1032,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AA2026120200020000000102 /* MediaStreamLoaderTests.swift in Sources */,
 				1F7C9FF3E2DFB9BB3C542ACB /* SettingsTranslatorTests.swift in Sources */,
 				93EEE52C7A6870E69C0DE316 /* SharedContainerTests.swift in Sources */,
 				CF2787140C75A5354722DB25 /* SwiftailPairingServiceTests.swift in Sources */,
@@ -1089,6 +1096,7 @@
 				FD41CD327A9A0B409F3E7D2D /* PhoneViewState.swift in Sources */,
 				C96C7F2294CDDACDC783BE88 /* PushNotifications.swift in Sources */,
 				7278FC228E5E243788064995 /* QRScannerView.swift in Sources */,
+				AA2026120200020000000101 /* MediaStreamLoader.swift in Sources */,
 				CB4EE201663CC38C413CDB00 /* RemoteDebugPhoneApp.swift in Sources */,
 				AA2026120200020000000001 /* ReviewContentViews.swift in Sources */,
 				AA2026120200020000000002 /* ReviewDetailView.swift in Sources */,
@@ -1224,7 +1232,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 73;
+				CURRENT_PROJECT_VERSION = 74;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1574,7 +1582,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 73;
+				CURRENT_PROJECT_VERSION = 74;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;

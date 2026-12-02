@@ -1,0 +1,607 @@
+import AVFoundation
+import Foundation
+import Observation
+import PhoneClientKit
+import Synchronization
+
+/// Mac의 오디오·동영상을 범위 요청으로 받아 `AVPlayer`에 곧바로 흘려 넣는다.
+///
+/// - URL은 `rd-stream://media/<id>.<ext>`이다. 원래 확장자를 남겨 AVFoundation이 형식을 짐작하게 한다.
+/// - 모든 `AVAssetResourceLoadingRequest`는 `queue`(직렬)에서만 만진다. 받기 `Task`는 요청 자체가 아니라
+///   `ObjectIdentifier` 키만 들고 있다가 `queue`로 돌아와 요청을 찾아 응답한다.
+/// - VPN 스트림 임대는 로더가 살아 있는 동안이 아니라 실제로 받는 동안(`MediaStreamLease.setLoading`)과
+///   재생하는 동안(`MediaStreamLease.setPlaying`)에만 잡는다.
+final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
+    typealias Fetch = @Sendable (Range<Int64>) async throws -> MediaStreamChunk
+    /// 받는 중인 요청이 생기거나(true) 모두 끝났을 때(false). `generation`은 알릴 때마다 1씩 는다.
+    typealias Activity = @Sendable (_ busy: Bool, _ generation: Int) -> Void
+
+    static let scheme = "rd-stream"
+
+    let url: URL
+    let isAudioOnly: Bool
+    /// 이 스트림의 VPN 임대. 테스트처럼 임대가 필요 없으면 nil.
+    let lease: MediaStreamLease?
+
+    private let fileName: String
+    private let expectedSize: Int64
+    private let contentType: String?
+    private let fetch: Fetch
+    private let activity: Activity
+    private let lastError = Mutex<String?>(nil)
+    private let queue = DispatchQueue(label: "com.oozoofrog.remotedebug.media-stream", qos: .userInitiated)
+
+    // `queue`에서만 읽고 쓴다.
+    private var entries: [ObjectIdentifier: Entry] = [:]
+    private var info: ContentInfo?
+    private var invalidated = false
+    private var reportedBusy = false
+    private var activityGeneration = 0
+
+    private struct Entry {
+        let request: AVAssetResourceLoadingRequest
+        var task: Task<Void, Never>?
+    }
+
+    struct ContentInfo: Sendable, Equatable {
+        var length: Int64
+        var uti: String
+    }
+
+    /// `queue`에서 요청을 읽어 만든 값. 받기 `Task`로 넘겨도 안전하다.
+    struct DataPlan: Sendable, Equatable {
+        var requestedOffset: Int64
+        var requestedLength: Int
+        var currentOffset: Int64
+        var toEnd: Bool
+
+        /// 이 요청이 끝나는 위치(포함하지 않음). 전체 길이를 넘지 않는다.
+        func endOffset(totalLength: Int64) -> Int64 {
+            let end = toEnd ? totalLength : requestedOffset + Int64(requestedLength)
+            return max(currentOffset, min(end, totalLength))
+        }
+    }
+
+    /// `activity`를 주지 않으면 받는 상태를 `lease`에 알린다.
+    init(
+        fileName: String,
+        expectedSize: Int64,
+        contentType: String?,
+        isAudioOnly: Bool,
+        lease: MediaStreamLease?,
+        fetch: @escaping Fetch,
+        activity: Activity? = nil
+    ) {
+        self.fileName = fileName
+        self.expectedSize = expectedSize
+        self.contentType = contentType
+        self.isAudioOnly = isAudioOnly
+        self.lease = lease
+        self.fetch = fetch
+        self.activity = activity ?? { busy, generation in
+            Task { @MainActor in lease?.setLoading(busy, generation: generation) }
+        }
+        self.url = Self.streamURL(fileName: fileName)
+        super.init()
+    }
+
+    /// `ClientModel`의 VPN 스트림 임대와 범위 받기에 연결한 로더를 만든다. 만들 때는 임대를 잡지 않는다.
+    @MainActor
+    static func make(model: ClientModel, target: MediaStreamTarget) -> MediaStreamLoader {
+        MediaStreamLoader(
+            fileName: target.fileName,
+            expectedSize: target.expectedSize,
+            contentType: target.contentType,
+            isAudioOnly: target.isAudioOnly,
+            lease: MediaStreamLease(begin: { model.beginMediaStream() }, end: { model.endMediaStream($0) }),
+            fetch: { range in try await model.fetchMediaRange(target: target, range: range) }
+        )
+    }
+
+    static func streamURL(fileName: String, id: UUID = UUID()) -> URL {
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = "media"
+        components.path = "/" + id.uuidString.lowercased() + (ext.isEmpty ? "" : "." + ext)
+        // URLComponents는 위 값으로 늘 URL을 만든다(확장자는 파일 이름에서 온 영숫자다).
+        return components.url ?? URL(string: "\(scheme)://media/\(id.uuidString.lowercased())")!
+    }
+
+    /// 이 로더를 붙인 재생 항목. 로더는 대리자를 약하게 잡히므로 호출한 쪽이 로더를 붙들고 있어야 한다.
+    func makePlayerItem() -> AVPlayerItem {
+        let asset = AVURLAsset(url: url)
+        asset.resourceLoader.setDelegate(self, queue: queue)
+        return AVPlayerItem(asset: asset)
+    }
+
+    /// 진행 중인 받기를 모두 멈추고 VPN 스트림 임대를 놓는다. 여러 번 불러도 된다.
+    func invalidate() {
+        queue.async { [self] in
+            invalidated = true
+            let pending = entries
+            entries = [:]
+            for entry in pending.values {
+                entry.task?.cancel()
+                if !entry.request.isFinished, !entry.request.isCancelled {
+                    entry.request.finishLoading(with: CancellationError())
+                }
+            }
+            reportActivity()
+        }
+        Task { @MainActor [lease] in lease?.invalidate() }
+    }
+
+    /// 마지막으로 실패한 받기의 안내 문구(취소 제외). AVFoundation의 일반 오류 대신 보인다.
+    var lastErrorMessage: String? { lastError.withLock { $0 } }
+
+    /// 받는 중인 요청이 0↔1 이상으로 바뀔 때만 알린다. 세대 번호로 늦게 도착한 알림을 버린다.
+    private func reportActivity() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let busy = !entries.isEmpty
+        guard busy != reportedBusy else { return }
+        reportedBusy = busy
+        activityGeneration += 1
+        activity(busy, activityGeneration)
+    }
+
+    // MARK: AVAssetResourceLoaderDelegate (queue)
+
+    func resourceLoader(
+        _ resourceLoader: AVAssetResourceLoader,
+        shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest
+    ) -> Bool {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard loadingRequest.request.url?.scheme == Self.scheme else { return false }
+        // false를 돌려주면 AVFoundation이 rd-stream URL을 NSURLConnection으로 열려다 -1002를 남긴다.
+        guard !invalidated else {
+            loadingRequest.finishLoading(with: CancellationError())
+            return true
+        }
+
+        let needsInfo = loadingRequest.contentInformationRequest != nil
+        if needsInfo, let info {
+            fill(loadingRequest, with: info)
+        }
+        let plan = loadingRequest.dataRequest.map {
+            DataPlan(
+                requestedOffset: $0.requestedOffset,
+                requestedLength: $0.requestedLength,
+                currentOffset: $0.currentOffset,
+                toEnd: $0.requestsAllDataToEndOfResource
+            )
+        }
+        if (!needsInfo || info != nil) && plan == nil {
+            loadingRequest.finishLoading()
+            return true
+        }
+
+        let key = ObjectIdentifier(loadingRequest)
+        entries[key] = Entry(request: loadingRequest)
+        let fillInfo = needsInfo && info == nil
+        entries[key]?.task = Task { [weak self] in
+            await self?.serve(key, fillInfo: fillInfo, plan: plan)
+        }
+        reportActivity()
+        return true
+    }
+
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel loadingRequest: AVAssetResourceLoadingRequest) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        entries.removeValue(forKey: ObjectIdentifier(loadingRequest))?.task?.cancel()
+        reportActivity()
+    }
+
+    // MARK: 받기 (Task)
+
+    private func serve(_ key: ObjectIdentifier, fillInfo: Bool, plan: DataPlan?) async {
+        do {
+            let info = try await resolveInfo()
+            if fillInfo {
+                guard await onQueue({ self.withRequest(key) { self.fill($0, with: info) } }) else { return }
+            }
+            if let plan {
+                try await Self.pump(
+                    from: plan.currentOffset,
+                    to: plan.endOffset(totalLength: info.length),
+                    fetch: fetch,
+                    deliver: { [self] data in
+                        await onQueue { self.withRequest(key) { $0.dataRequest?.respond(with: data) } }
+                    }
+                )
+            }
+            await onQueue { self.complete(key, error: nil) }
+        } catch {
+            if !(error is CancellationError) {
+                lastError.withLock { $0 = error.localizedDescription }
+            }
+            await onQueue { self.complete(key, error: error) }
+        }
+    }
+
+    /// 크기와 형식. 크기를 미리 알면 네트워크를 쓰지 않고, 모르면 앞 2바이트를 받아 확인한다.
+    private func resolveInfo() async throws -> ContentInfo {
+        if let cached = await onQueue({ self.info }) { return cached }
+        let resolved: ContentInfo
+        if expectedSize > 0 {
+            resolved = ContentInfo(length: expectedSize, uti: uti(for: contentType))
+        } else {
+            let probe = try await fetch(0..<2)
+            resolved = ContentInfo(length: probe.totalLength, uti: uti(for: probe.contentType ?? contentType))
+        }
+        await onQueue { if self.info == nil { self.info = resolved } }
+        return resolved
+    }
+
+    private func uti(for contentType: String?) -> String {
+        MediaStreamType.utiIdentifier(fileName: fileName, contentType: contentType)
+    }
+
+    /// `start`부터 `end`까지 `MediaStreamType.nextChunkRange`로 나눠 받으며 조각마다 바로 넘긴다.
+    /// `deliver`가 `false`를 돌려주면(요청이 취소됨) 멈춘다. 돌려준 값은 넘긴 바이트 수다.
+    @discardableResult
+    static func pump(
+        from start: Int64,
+        to end: Int64,
+        fetch: Fetch,
+        deliver: @Sendable (Data) async -> Bool
+    ) async throws -> Int64 {
+        var offset = start
+        var end = end
+        var isInitial = true
+        while offset < end {
+            try Task.checkCancellation()
+            let range = MediaStreamType.nextChunkRange(currentOffset: offset, endOffset: end, isInitial: isInitial)
+            guard !range.isEmpty, range.lowerBound == offset else {
+                throw MediaStreamLoaderError.invalidRange
+            }
+            let chunk = try await fetch(range)
+            try Task.checkCancellation()
+            if chunk.totalLength > 0 { end = min(end, chunk.totalLength) }
+            let chunkEnd = chunk.startOffset + Int64(chunk.data.count)
+            guard chunk.startOffset <= offset, chunkEnd > offset else {
+                throw MediaStreamLoaderError.unexpectedChunk(expected: offset, received: chunk.startOffset)
+            }
+            let from = Int(offset - chunk.startOffset)
+            let to = Int(min(chunkEnd, end) - chunk.startOffset)
+            let slice = chunk.data.subdata(in: from..<to)
+            guard await deliver(slice) else { return offset - start }
+            offset += Int64(slice.count)
+            isInitial = false
+        }
+        return offset - start
+    }
+
+    // MARK: queue
+
+    private func onQueue<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: body()) }
+        }
+    }
+
+    /// 요청이 아직 살아 있으면 `body`를 부르고 `true`.
+    private func withRequest(_ key: ObjectIdentifier, _ body: (AVAssetResourceLoadingRequest) -> Void) -> Bool {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let request = entries[key]?.request, !request.isCancelled, !request.isFinished else { return false }
+        body(request)
+        return true
+    }
+
+    private func fill(_ request: AVAssetResourceLoadingRequest, with info: ContentInfo) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let content = request.contentInformationRequest else { return }
+        content.contentType = info.uti
+        content.contentLength = info.length
+        content.isByteRangeAccessSupported = true
+    }
+
+    private func complete(_ key: ObjectIdentifier, error: (any Error)?) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let entry = entries.removeValue(forKey: key) else { return }
+        reportActivity()
+        let request = entry.request
+        guard !request.isFinished, !request.isCancelled else { return }
+        if let error { request.finishLoading(with: error) } else { request.finishLoading() }
+    }
+}
+
+enum MediaStreamLoaderError: LocalizedError, Equatable {
+    case invalidRange
+    case unexpectedChunk(expected: Int64, received: Int64)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidRange: String(localized: "재생할 범위를 정하지 못했습니다.")
+        case .unexpectedChunk: String(localized: "Mac이 요청과 다른 범위를 보냈습니다.")
+        }
+    }
+}
+
+// MARK: - VPN 스트림 임대
+
+/// 받는 중이거나 재생 중일 때만 `ClientModel`의 VPN 스트림 임대를 잡는다.
+/// 멈춤·끝남·실패·정리 뒤에는 바로 놓아 자동으로 켠 VPN이 쉬는 시간 뒤에 꺼지게 한다.
+@MainActor
+final class MediaStreamLease {
+    private let begin: @MainActor () -> UUID
+    private let end: @MainActor (UUID) -> Void
+    private var held: UUID?
+    private var isLoading = false
+    private var isPlaying = false
+    private var isInvalidated = false
+    private var loadingGeneration = 0
+
+    init(begin: @escaping @MainActor () -> UUID, end: @escaping @MainActor (UUID) -> Void) {
+        self.begin = begin
+        self.end = end
+    }
+
+    isolated deinit {
+        if let held { end(held) }
+    }
+
+    var isHeld: Bool { held != nil }
+
+    /// 로더가 알린 받기 상태. 늦게 도착한(세대가 낮은) 알림은 버린다.
+    func setLoading(_ busy: Bool, generation: Int) {
+        guard generation > loadingGeneration else { return }
+        loadingGeneration = generation
+        isLoading = busy
+        update()
+    }
+
+    func setPlaying(_ playing: Bool) {
+        isPlaying = playing
+        update()
+    }
+
+    /// 임대를 놓고 다시 잡지 않는다.
+    func invalidate() {
+        isInvalidated = true
+        update()
+    }
+
+    private func update() {
+        let wanted = !isInvalidated && (isLoading || isPlaying)
+        if wanted, held == nil {
+            held = begin()
+        } else if !wanted, let id = held {
+            held = nil
+            end(id)
+        }
+    }
+}
+
+// MARK: - 오디오 세션
+
+/// 무음 스위치가 켜져 있어도 소리가 나고, 화면이 잠겨도 오디오가 이어지게 한다.
+///
+/// `AVAudioSession` 호출은 프로세스 간 통신이라 메인 스레드를 멈출 수 있다. 모두 전용 직렬 큐에서 한다.
+/// 세션은 `AVPlayer`가 재생을 시작할 때 스스로 켠다. 실제로 재생한 것이 모두 끝나고 잠시 뒤에만 끈다.
+/// 미디어를 바꿀 때(끝남 → 바로 시작) 껐다 켜며 다른 앱의 소리를 잠깐 되살렸다 끊지 않기 위해서다.
+final class MediaAudioSession: @unchecked Sendable {
+    static let shared = MediaAudioSession()
+
+    private let queue = DispatchQueue(label: "com.oozoofrog.remotedebug.audiosession", qos: .userInitiated)
+    private let deactivationDelay: DispatchTimeInterval
+    // `queue`에서만 읽고 쓴다.
+    private var isConfigured = false
+    private var activePlaybacks = 0
+    private var idleGeneration = 0
+
+    init(deactivationDelay: DispatchTimeInterval = .seconds(1)) {
+        self.deactivationDelay = deactivationDelay
+    }
+
+    /// `.playback` 범주를 한 번만 정한다. 세션을 켜지 않으므로 다른 앱의 소리를 끊지 않는다.
+    func prepare() {
+        queue.async { self.configureIfNeeded() }
+    }
+
+    /// 재생을 실제로 시작했을 때 한 번 부른다.
+    func beginPlayback() {
+        queue.async {
+            self.configureIfNeeded()
+            self.activePlaybacks += 1
+            self.idleGeneration += 1
+        }
+    }
+
+    /// `beginPlayback`을 부른 재생이 끝났을 때 한 번 부른다.
+    func endPlayback() {
+        queue.async {
+            self.activePlaybacks = max(0, self.activePlaybacks - 1)
+            guard self.activePlaybacks == 0 else { return }
+            self.idleGeneration += 1
+            let generation = self.idleGeneration
+            self.queue.asyncAfter(deadline: .now() + self.deactivationDelay) {
+                guard self.activePlaybacks == 0, self.idleGeneration == generation else { return }
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
+    }
+
+    private func configureIfNeeded() {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard !isConfigured else { return }
+        isConfigured = (try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)) != nil
+    }
+}
+
+// MARK: - 재생 상태
+
+/// 로컬 파일 또는 스트림을 재생하는 `AVPlayer`와 화면에 보일 시간·상태를 함께 둔다.
+@MainActor
+@Observable
+final class MediaPlayback {
+    enum Source: Equatable {
+        case local
+        case streaming
+    }
+
+    private(set) var player: AVPlayer?
+    private(set) var source: Source?
+    private(set) var current: TimeInterval = 0
+    private(set) var duration: TimeInterval?
+    private(set) var isPlaying = false
+    private(set) var isBuffering = false
+    private(set) var failure: String?
+
+    @ObservationIgnored private var loader: MediaStreamLoader?
+    @ObservationIgnored private var timeObserver: Any?
+    /// KVO 관찰. 관찰 대상(플레이어·항목)을 붙들지 않아 이 객체가 사라지면 함께 풀린다.
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    /// 이 재생이 오디오 세션을 쓰기 시작했는가(`MediaAudioSession.beginPlayback`).
+    @ObservationIgnored private var usesAudioSession = false
+
+    init() {}
+
+    /// 화면이 `stop()`을 부르지 못하고 사라져도(전체 화면 중 상위 화면 제거 등) 재생을 멈추고 스트림 임대를 놓는다.
+    isolated deinit {
+        releaseResources()
+    }
+
+    /// 지금 들고 있는 스트림 로더(테스트용).
+    var streamLoader: MediaStreamLoader? { loader }
+
+    func playLocal(_ url: URL) {
+        install(AVPlayer(url: url), source: .local, loader: nil)
+    }
+
+    func stream(_ loader: MediaStreamLoader) {
+        install(AVPlayer(playerItem: loader.makePlayerItem()), source: .streaming, loader: loader)
+    }
+
+    /// 스트리밍하던 것을 저장한 파일로 바꾼다. 위치와 재생·멈춤 상태를 이어 가고 스트림과 임대를 놓는다.
+    func switchToLocal(_ url: URL) {
+        guard source == .streaming, let player else { return }
+        let position = player.currentTime()
+        let wasPlaying = player.timeControlStatus != .paused
+        install(AVPlayer(url: url), source: .local, loader: nil)
+        if position.seconds.isFinite, position.seconds > 0 {
+            current = position.seconds
+            self.player?.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        if wasPlaying { self.player?.play() }
+    }
+
+    func togglePlay() {
+        guard let player else { return }
+        if player.timeControlStatus == .paused {
+            if let duration, current >= duration - 0.05 { seek(to: 0) }
+            player.play()
+        } else {
+            player.pause()
+        }
+    }
+
+    func seek(to seconds: TimeInterval, precise: Bool = false) {
+        guard let player, seconds.isFinite else { return }
+        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        current = max(0, seconds)
+        if precise {
+            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        } else {
+            player.seek(to: time)
+        }
+    }
+
+    /// 재생을 멈추고 스트림 임대를 놓는다.
+    func stop() {
+        releaseResources()
+        player = nil
+        source = nil
+        current = 0
+        duration = nil
+        isPlaying = false
+        isBuffering = false
+        failure = nil
+    }
+
+    /// 관찰을 끊고, 재생을 멈추고, 스트림 로더(받기 작업과 VPN 임대)를 놓는다. 관찰되는 값은 바꾸지 않는다.
+    private func releaseResources() {
+        observations.forEach { $0.invalidate() }
+        observations = []
+        if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        releaseStream()
+        if usesAudioSession {
+            usesAudioSession = false
+            MediaAudioSession.shared.endPlayback()
+        }
+        guard let player else { return }
+        player.pause()
+        (player.currentItem?.asset as? AVURLAsset)?.cancelLoading()
+        player.replaceCurrentItem(with: nil)
+    }
+
+    private func releaseStream() {
+        loader?.lease?.invalidate()
+        loader?.invalidate()
+        loader = nil
+    }
+
+    private func install(_ next: AVPlayer, source: Source, loader: MediaStreamLoader?) {
+        stop()
+        MediaAudioSession.shared.prepare()
+        next.automaticallyWaitsToMinimizeStalling = true
+        player = next
+        self.source = source
+        self.loader = loader
+        timeObserver = next.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated {
+                guard let self, time.seconds.isFinite else { return }
+                self.current = time.seconds
+            }
+        }
+        let token = ObjectIdentifier(next)
+        observations.append(next.observe(\.timeControlStatus, options: [.initial, .new]) { @Sendable [weak self] player, _ in
+            let status = player.timeControlStatus
+            Task { @MainActor [weak self] in
+                guard let self, self.player.map(ObjectIdentifier.init) == token else { return }
+                self.timeControlStatusChanged(status)
+            }
+        })
+        if let item = next.currentItem {
+            observations.append(item.observe(\.status, options: [.initial, .new]) { @Sendable [weak self] item, _ in
+                let status = item.status
+                let seconds = item.duration.seconds
+                let message = item.error.map(Self.message(for:))
+                Task { @MainActor [weak self] in
+                    guard let self, self.player.map(ObjectIdentifier.init) == token else { return }
+                    switch status {
+                    case .readyToPlay:
+                        self.duration = seconds.isFinite && seconds > 0 ? seconds : nil
+                    case .failed:
+                        self.failure = self.loader?.lastErrorMessage ?? message ?? String(localized: "재생하지 못했습니다.")
+                        self.releaseStream()
+                    default:
+                        break
+                    }
+                }
+            })
+        }
+    }
+
+    private func timeControlStatusChanged(_ status: AVPlayer.TimeControlStatus) {
+        isPlaying = status != .paused
+        isBuffering = status == .waitingToPlayAtSpecifiedRate
+        loader?.lease?.setPlaying(status != .paused)
+        if status == .playing, !usesAudioSession {
+            usesAudioSession = true
+            MediaAudioSession.shared.beginPlayback()
+        }
+    }
+
+    /// AVFoundation의 일반 오류(-11800 등) 안쪽에 있는 실제 원인의 안내 문구.
+    nonisolated static func message(for error: any Error) -> String {
+        var current = error as NSError
+        var best = current.localizedDescription
+        while let underlying = current.userInfo[NSUnderlyingErrorKey] as? NSError {
+            if underlying.domain != NSOSStatusErrorDomain { best = underlying.localizedDescription }
+            current = underlying
+        }
+        return best
+    }
+}

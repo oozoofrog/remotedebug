@@ -75,6 +75,60 @@ struct ReviewTests {
         expectError("review_not_found") { try fixture.host.unpublishReview(id: id) }
     }
 
+    @Test("검토 미디어 스트리밍 프로브: 범위, If-Range, HEAD, 다중 범위 거절")
+    func 미디어스트리밍() async throws {
+        let fixture = try HostFixture()
+        let request = try fixture.reviewRequest()
+        let id = try fixture.host.publishReview(request)
+        let path = "/v1/reviews/" + id + "/media/m1"
+        try await expectStreaming(fixture, path: path, etag: "\"" + request.item.media[0].sha256 + "\"")
+    }
+
+    @Test("이전 수정본 미디어도 같은 스트리밍 규칙을 따른다")
+    func 수정본미디어스트리밍() async throws {
+        let fixture = try HostFixture()
+        let id = ReviewRules.makeID(sourceBot: "스위프티", itemId: "mv-1")
+        let (old, oldPath) = try fixture.writeMedia("draft.mp4", "0123456789", id: "m1")
+        let (current, currentPath) = try fixture.writeMedia("draft.mp4", "ABCDEFGHIJ", id: "m1")
+        let now = hostTimestamp(fixture.clock.now())
+        let snapshot = ReviewRevisionSnapshot(revision: 1, updatedAt: now, title: "v1", media: [old], availableMediaIds: ["m1"])
+        let item = ReviewItem(id: id, itemId: "mv-1", sourceBot: "스위프티", title: "v2", revision: 2, createdAt: now, updatedAt: now,
+                              media: [current], revisions: [snapshot])
+        try fixture.host.publishReview(ReviewPublishRequest(item: item, mediaPaths: ["m1": currentPath], revisionMediaPaths: ["1/m1": oldPath]))
+        try await expectStreaming(fixture, path: "/v1/reviews/" + id + "/revisions/1/media/m1", etag: "\"" + old.sha256 + "\"")
+    }
+
+    private func expectStreaming(_ fixture: HostFixture, path: String, etag: String) async throws {
+        let full = await fixture.request(path)
+        #expect(full.status == 200 && header(full, "Content-Type") == "video/mp4" && header(full, "Accept-Ranges") == "bytes")
+        let head = await fixture.request("HEAD", path)
+        #expect(head.status == 200 && header(head, "Content-Type") == "video/mp4" && header(head, "Accept-Ranges") == "bytes")
+        let probe = await fixture.request("GET", path, headers: [("range", "bytes=0-1")])
+        #expect(probe.status == 206 && header(probe, "Content-Range") == "bytes 0-1/10")
+        #expect(try responseData(probe).count == 2)
+        let open = await fixture.request("GET", path, headers: [("range", "bytes=0-")])
+        #expect(open.status == 206 && header(open, "Content-Range") == "bytes 0-9/10")
+        let moov = await fixture.request("GET", path, headers: [("range", "bytes=-4")])
+        #expect(moov.status == 206 && header(moov, "Content-Range") == "bytes 6-9/10")
+        let beyond = await fixture.request("GET", path, headers: [("range", "bytes=10-")])
+        #expect(beyond.status == 416 && header(beyond, "Content-Range") == "bytes */10")
+        let multi = await fixture.request("GET", path, headers: [("range", "bytes=0-1,6-7")])
+        #expect(multi.status == 200 && header(multi, "Content-Type") == "video/mp4")
+        multi.onFinished?(10, true)
+        let match = await fixture.request("GET", path, headers: [("range", "bytes=2-3"), ("if-range", etag)])
+        #expect(match.status == 206 && header(match, "Content-Range") == "bytes 2-3/10")
+        let ifMatch = await fixture.request("GET", path, headers: [("range", "bytes=2-3"), ("if-match", etag)])
+        #expect(ifMatch.status == 206 && header(ifMatch, "Content-Range") == "bytes 2-3/10")
+        #expect(try responseData(ifMatch).count == 2)
+        for sent in [[("range", "bytes=2-3"), ("if-match", "\"stale\"")], [("if-match", "\"stale\"")]] {
+            let stale = await fixture.request("GET", path, headers: sent)
+            #expect(stale.status == 412 && header(stale, "Content-Range") == nil)
+            #expect(try responseData(stale).isEmpty)
+        }
+        let mismatch = await fixture.request("GET", path, headers: [("range", "bytes=2-3"), ("if-range", "\"stale\"")])
+        #expect(mismatch.status == 200 && header(mismatch, "Content-Range") == nil)
+    }
+
     @Test("허용 목록 밖의 기기는 모든 검토 경로에서 거절")
     func 인증() async throws {
         let fixture = try HostFixture(paired: false)

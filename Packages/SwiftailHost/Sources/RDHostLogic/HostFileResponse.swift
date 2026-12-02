@@ -30,8 +30,16 @@ extension HostLogic {
         return "attachment; filename=" + (token ? name : "\"" + name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"")
     }
 
-    func serveFile(_ file: Snapshot, request: HostRequest, headers: [(String, String)] = [], allowMultipleRanges: Bool = true) -> HostResponse {
-        var headers = headers + [("Content-Type", "application/octet-stream"), ("Last-Modified", Self.httpDate(file.modified))]
+    /// 확장자로 스트리밍용 MIME 형식을 정한다. 모르는 확장자는 `application/octet-stream`.
+    static func streamingContentType(forName name: String) -> String {
+        let types = ["mp4": "video/mp4", "m4v": "video/x-m4v", "mov": "video/quicktime", "mp3": "audio/mpeg", "m4a": "audio/mp4",
+                     "wav": "audio/wav", "aac": "audio/aac", "aiff": "audio/aiff", "aif": "audio/aiff", "caf": "audio/x-caf", "flac": "audio/flac"]
+        guard let dot = name.lastIndex(of: ".") else { return "application/octet-stream" }
+        return types[name[name.index(after: dot)...].lowercased()] ?? "application/octet-stream"
+    }
+
+    func serveFile(_ file: Snapshot, request: HostRequest, headers: [(String, String)] = [], contentType: String = "application/octet-stream", allowMultipleRanges: Bool = true) -> HostResponse {
+        var headers = headers + [("Content-Type", contentType), ("Last-Modified", Self.httpDate(file.modified))]
         let etag = headers.first { $0.0 == "ETag" }?.1 ?? ""
         let modified = floor(file.modified.timeIntervalSince1970)
         func tags(_ input: String, weak: Bool) -> Bool {

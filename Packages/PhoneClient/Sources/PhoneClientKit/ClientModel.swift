@@ -362,6 +362,8 @@ public final class ClientModel {
     @ObservationIgnored private var hostGeneration = 0
     @ObservationIgnored private var autoStartTask: Task<Bool, Never>?
     @ObservationIgnored private var idle = AutoVPNIdle()
+    /// 재생 중인 스트림의 임대. 하나라도 있으면 자동으로 켠 VPN을 끄지 않는다.
+    @ObservationIgnored private var activeMediaStreams: Set<UUID> = []
     @ObservationIgnored private var idleTask: Task<Void, Never>?
     @ObservationIgnored private var idleToken: UUID?
     /// 직접 경로로 받는 중인 파일. VPN이 필요한 일로 세지 않는다.
@@ -1640,8 +1642,8 @@ public final class ClientModel {
     }
 
     /// Mac이 필요한 일이 남았는가. 남아 있으면 자동으로 켠 VPN을 끄지 않는다.
-    private var hasVPNNeed: Bool {
-        autoStartTask != nil || refreshesInFlight > 0 || isSendingLogs || isSendingCrashes
+    var hasVPNNeed: Bool {
+        autoStartTask != nil || !activeMediaStreams.isEmpty || refreshesInFlight > 0 || isSendingLogs || isSendingCrashes
             || !installTasks.isEmpty || !activeSessions.isEmpty || installs.values.contains(where: \.isInProgress)
             || downloadTasks.keys.contains { !directDownloads.contains($0) }
             || fileDownloads.contains { $0.value == .downloading && !directDownloads.contains($0.key) }
@@ -2596,6 +2598,50 @@ extension ClientModel {
         let ext = (media.name as NSString).pathExtension.lowercased()
         return reviewCacheDirectory.appendingPathComponent(reviewID, isDirectory: true)
             .appendingPathComponent(media.sha256.lowercased() + (ext.isEmpty ? "" : "." + ext))
+    }
+
+    /// 이미 받아 둔 미디어의 위치. 없으면 `nil`이고 내려받지 않는다. 캐시 이름은 SHA-256이라 수정본과 무관하다.
+    public func cachedReviewMediaURL(for item: ReviewItem, media: ReviewMedia, revision: Int? = nil) -> URL? {
+        let url = cachedReviewMediaURL(reviewID: item.id, media: media)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// 스트리밍을 시작한다. 돌려준 임대를 `endMediaStream`에 넘길 때까지 자동으로 켠 VPN을 끄지 않는다.
+    public func beginMediaStream() -> UUID {
+        let lease = UUID()
+        activeMediaStreams.insert(lease)
+        idle.noteNeed()
+        return lease
+    }
+
+    /// 임대를 놓는다. 여러 번 불러도 같다. 마지막 임대면 VPN을 끄기까지의 대기 시간을 지금부터 센다.
+    public func endMediaStream(_ leaseID: UUID) {
+        guard activeMediaStreams.remove(leaseID) != nil else { return }
+        idle.noteNeed()
+    }
+
+    /// `target`의 `range` 바이트를 받는다. 다른 요청과 같은 경로 규칙(직접 연결 → VPN)을 쓴다.
+    public func fetchMediaRange(target: MediaStreamTarget, range: Range<Int64>) async throws -> MediaStreamChunk {
+        try Task.checkCancellation()
+        guard let current = host else { throw MediaStreamError.notConnected }
+        let generation = hostGeneration
+        try Task.checkCancellation()
+        do {
+            let chunk = try await viaHost(current, tunnel: { [self] in await connectedForTransfer() }) { api in
+                switch target {
+                case .reviewMedia(let reviewID, let revision, let media):
+                    try await api.fetchReviewMediaRange(reviewID: reviewID, revision: revision, mediaID: media.id,
+                                                        range: range, expectedSHA256: media.sha256)
+                case .resource(let descriptor):
+                    try await api.fetchResourceRange(id: descriptor.id, range: range, expectedSHA256: descriptor.sha256)
+                }
+            }
+            // 받는 동안 다른 Mac으로 바뀌었으면 이 조각은 버린다.
+            guard generation == hostGeneration else { throw MediaStreamError.notConnected }
+            return chunk
+        } catch is VPNNotConnected {
+            throw MediaStreamError.notConnected
+        }
     }
 
     public func reviewMediaState(for item: ReviewItem, media: ReviewMedia, revision: Int? = nil) -> ReviewMediaState? {

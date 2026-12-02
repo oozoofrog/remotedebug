@@ -357,7 +357,7 @@ Mac 앱이 고른 파일을 페어링한 기기가 받는다. 빌드와 달리 �
 
 ### H.3 `GET /v1/resources/{id}`
 
-파일 내용. `Content-Type: application/octet-stream`, `Content-Disposition: attachment; filename*=…`, `ETag: "<sha256>"`, `Cache-Control: no-store`. `Range`와 `HEAD`를 받는다. 없는 id는 404 `resource_not_found`. 내려받는 중에 게시를 취소해도 이미 연 전송은 끝까지 간다.
+파일 내용. `Content-Type`은 확장자로 정한다. `mp4`·`m4v`·`mov`(영상)와 `mp3`·`m4a`·`wav`·`aac`·`aiff`·`aif`·`caf`·`flac`(오디오)은 해당 미디어 타입이고, 그 밖의 확장자는 `application/octet-stream`이다. `Content-Disposition: attachment; filename*=…`, `ETag: "<sha256>"`, `Cache-Control: no-store`. `Range`와 `HEAD`를 받는다. 범위는 하나만 처리한다. 범위가 둘 이상인 요청은 `multipart/byteranges` 대신 파일 전체를 200으로 보낸다. 스트리밍 클라이언트는 `Range`와 `If-Match: "<sha256>"`를 함께 보내며, 파일이 바뀌었으면 본문 없이 412 `Precondition Failed`를 받는다. 없는 id는 404 `resource_not_found`. 내려받는 중에 게시를 취소해도 이미 연 전송은 끝까지 간다.
 
 ### H.4 앱 동작
 
@@ -1209,7 +1209,7 @@ iPhone에는 받을 곳(`callbackUrl`, 토큰, `decisionFile`)과 원본 경로�
 
 ### U.4 `GET /v1/reviews/{id}/media/{mediaId}`, `GET /v1/reviews/{id}/revisions/{rev}/media/{mediaId}`
 
-미디어 파일과 보관된 이전 수정본(`revisions`) 미디어 파일. `Content-Type`은 항목의 `contentType`, `Content-Disposition: attachment; filename*=…`, `ETag: "<sha256>"`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`. `Range`와 `HEAD`를 받는다. 없으면 404 `review_not_found`.
+미디어 파일과 보관된 이전 수정본(`revisions`) 미디어 파일. `Content-Type`은 항목의 `contentType`, `Content-Disposition: attachment; filename*=…`, `ETag: "<sha256>"`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`. `Range`와 `HEAD`를 받는다. 범위는 하나만 처리한다(범위가 둘 이상이면 `multipart/byteranges` 대신 파일 전체를 200으로 보낸다). `If-Match: "<sha256>"`가 현재 파일과 다르면 본문 없이 412 `Precondition Failed`를 보낸다. 없으면 404 `review_not_found`.
 
 ### U.5 `PUT /v1/reviews/{id}/draft` 및 `POST /v1/reviews/{id}/decision`
 
@@ -1294,6 +1294,7 @@ P절의 알림에 종류 `review`를 더한다. 묶지 않고 등록·새 수정
 - **검토** 탭: Mac이 `GET /v1/reviews`에 200으로 답한 적이 있을 때만 보인다. 배지는 열린 검토와 보내지 못한 답의 수다. 검토 요청 하나가 한 줄(썸네일, 제목, 봇·프로젝트·첨부 수·시각, 상태)이다. **검수 대기** 칸을 위에 펼쳐 두고 **완료된 항목** 칸은 접어 둔다. 탭이 보이는 동안 대기 항목이 있으면 10초마다 새로 받는다(직접 연결이나 이미 연결된 VPN으로만).
 - 상세: 영상·오디오(`.vtt` 자막 겹쳐 보기, 타임라인 점프, 재생 구간 탭 주석), 이미지(확대·핀 좌표 주석), 문서(Markdown·JSON·코드 줄 번호 주석·이전 수정본 줄 단위 diff·PDF 페이지), 로컬 웹 번들(`rd-bundle://bundle/...` 비영구 웹 보기 + 로컬망 차단 규칙), `reviewUrl`(임시 웹 보기 + Safari)을 모두 지원한다. 우측/하단 검증 섹션에서 체크리스트(자동 점검 결과 접기 포함), 후보 선택, 첨부별 부분 판정, 타임라인·좌표·줄·페이지 주석을 편집하면 1초 디바운스로 `PUT /v1/reviews/{id}/draft`에 자동 동기화된다. 아래에 **보류**, **수정 요청**(메모·주석 시트), **승인**.
 - 보낼 답과 초안 대기열: Mac에 닿지 못한 답과 동기화되지 못한 초안은 앱 지원 디렉터리 JSON 파일(`Application Support/RemoteDebug/review-outbox.json`, `review-drafts.json`, 기존 설정 값 자동 이전)에 둔다. 검토마다 마지막 답·초안 하나를 두고, 답은 7일이 지나면 버린다. 앱이 목록을 새로 받을 때 같은 `decisionId` 또는 최신 `baseVersion`으로 다시 보낸다. 409(`review_changed`, `review_closed`, `verification_incomplete`, `draft_conflict`)·403이면 충돌·사유를 항목에 안내한다.
+- 영상·오디오 스트리밍: 아직 저장하지 않은 첨부는 iPhone이 필요한 구간만 `Range`로 받아 재생한다. 첫 조각은 256 KiB, 이후 조각은 512 KiB 이하다. 요청마다 `If-Match: "<sha256>"`를 보내 Mac의 파일이 바뀌면 412로 멈춘다. 전송은 기존 고정 인증서 또는 Tailnet 경로를 그대로 쓰고, `Range` 요청을 보내는 동안과 재생·버퍼링 중에만 VPN 임대를 잡는다. 백그라운드 오디오를 지원한다(오디오 세션 `.playback`, `UIBackgroundModes`의 `audio`). 첨부를 저장하면 이후 재생은 로컬 파일로 전환한다. 영상은 전체 화면 재생과 WebVTT 자막을 Mac과 iPhone 모두에서 지원한다.
 - 받은 미디어는 목록에서 빠졌거나 7일 넘게 닫혀 있는 검토의 것을 지우고, 이전 SHA-256 캐시도 정리한다.
 
 ### U.11 보안 속성

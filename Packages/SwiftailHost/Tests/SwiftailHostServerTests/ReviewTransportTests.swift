@@ -36,6 +36,36 @@ struct ReviewTransportTests {
         return item
     }
 
+    @Test func reviewMediaStreamsSingleRangesOverHTTP() async throws {
+        let harness = try LogicHarness()
+        try harness.pair(testPeer)
+        let server = try await startPlain(harness.logic)
+        defer { server.close() }
+        let item = try Self.publishBundle(harness)
+        let etag = "\"" + (item.media[0].sha256) + "\""
+        let path = "/v1/reviews/\(item.id)/media/main"
+        func fetch(_ method: String, _ extra: String = "") async throws -> RawClient.Response {
+            let client = try await RawClient(port: server.port)
+            await client.send("\(method) \(path) HTTP/1.1\r\nHost: x\r\n\(extra)Connection: close\r\n\r\n")
+            return try #require(await client.response(headOnly: method == "HEAD"))
+        }
+        let probe = try await fetch("GET", "Range: bytes=0-1\r\n")
+        #expect(probe.status == 206 && probe.headers["content-range"] == "bytes 0-1/20000" && probe.headers["content-length"] == "2")
+        #expect(probe.headers["content-type"] == "video/mp4" && probe.headers["accept-ranges"] == "bytes" && probe.body.count == 2)
+        let tail = try await fetch("GET", "Range: bytes=19000-\r\n")
+        #expect(tail.status == 206 && tail.body.count == 1000 && tail.headers["content-range"] == "bytes 19000-19999/20000")
+        let multi = try await fetch("GET", "Range: bytes=0-1,100-101\r\n")
+        #expect(multi.status == 200 && multi.headers["content-type"] == "video/mp4" && multi.body.count == 20_000)
+        let beyond = try await fetch("GET", "Range: bytes=20000-\r\n")
+        #expect(beyond.status == 416 && beyond.headers["content-range"] == "bytes */20000")
+        let match = try await fetch("GET", "Range: bytes=0-1\r\nIf-Range: \(etag)\r\n")
+        #expect(match.status == 206)
+        let mismatch = try await fetch("GET", "Range: bytes=0-1\r\nIf-Range: \"stale\"\r\n")
+        #expect(mismatch.status == 200 && mismatch.body.count == 20_000)
+        let head = try await fetch("HEAD")
+        #expect(head.status == 200 && head.headers["content-length"] == "20000" && head.headers["accept-ranges"] == "bytes")
+    }
+
     @Test func phoneReviewCallsWorkOnBothListeners() async throws {
         let directDirectory = try makeTestDirectory("review-direct")
         defer { try? FileManager.default.removeItem(at: directDirectory) }

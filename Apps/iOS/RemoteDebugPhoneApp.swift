@@ -407,6 +407,7 @@ struct RootView: View {
             )
         return PhoneScreen(state: state, actions: actions, settings: settings, settingsActions: settingsActions)
             .environment(\.crashPanel, CrashPanel(state: settings, actions: settingsActions))
+            .environment(\.mediaStreamModel, model)
     }
 
     /// RemoteDebug 앱에 대한 피드백을 크래시·피드백 기록에 더한다. Mac과 연결돼 있으면 바로 보낸다.

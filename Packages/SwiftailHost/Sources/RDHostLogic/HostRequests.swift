@@ -52,7 +52,7 @@ extension HostLogic {
             return serveFile(file, request: request, headers: [
                 ("Content-Disposition", Self.contentDisposition(resource.descriptor.name)),
                 ("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store"), ("ETag", "\"" + resource.descriptor.sha256 + "\"")
-            ])
+            ], contentType: Self.streamingContentType(forName: resource.descriptor.name), allowMultipleRanges: false)
         case "reviews": return listReviews()
         case "review": return try showReview(route.parameter)
         case "reviewMedia": return try serveReviewMedia(route.parameter, mediaID: route.extra, request: request)

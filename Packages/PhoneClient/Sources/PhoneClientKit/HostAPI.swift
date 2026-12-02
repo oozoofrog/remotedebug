@@ -319,6 +319,107 @@ public struct HostAPI: Sendable {
         return "review." + reviewID + "." + mediaID + suffix
     }
 
+    // MARK: 스트리밍(Range)
+
+    /// 검토 미디어의 `range` 바이트를 받는다. `expectedSHA256`이 있으면 `If-Match`로 보낸다(파일이 바뀌면 호스트가 본문 없이 412를 준다). 응답 ETag도 대조한다.
+    public func fetchReviewMediaRange(
+        reviewID: String,
+        revision: Int?,
+        mediaID: String,
+        range: Range<Int64>,
+        expectedSHA256: String? = nil
+    ) async throws -> MediaStreamChunk {
+        let checkedReview = try Self.checkedID(reviewID)
+        let checkedMedia = try Self.checkedID(mediaID)
+        let path = revision.map { ["v1", "reviews", checkedReview, "revisions", String($0), "media", checkedMedia] }
+            ?? ["v1", "reviews", checkedReview, "media", checkedMedia]
+        return try await fetchRange(path: path, range: range, expectedSHA256: expectedSHA256)
+    }
+
+    /// Mac이 보낸 파일의 `range` 바이트를 받는다.
+    public func fetchResourceRange(id: String, range: Range<Int64>, expectedSHA256: String? = nil) async throws -> MediaStreamChunk {
+        try await fetchRange(path: ["v1", "resources", try Self.checkedID(id)], range: range, expectedSHA256: expectedSHA256)
+    }
+
+    private func fetchRange(path: [String], range: Range<Int64>, expectedSHA256: String?) async throws -> MediaStreamChunk {
+        guard range.lowerBound >= 0, range.lowerBound < range.upperBound else { throw MediaStreamError.invalidRange }
+        var url = baseURL
+        for component in path { url.append(path: component, directoryHint: .notDirectory) }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeouts.request
+        request.setValue(client.headerValue, forHTTPHeaderField: "X-RD-Client")
+        request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
+        let expected = (expectedSHA256?.isEmpty ?? true) ? nil : expectedSHA256
+        if let expected { request.setValue("\"\(expected)\"", forHTTPHeaderField: "If-Match") }
+        if let authorization { request.setValue(authorization, forHTTPHeaderField: "Authorization") }
+
+        let (data, response) = try await sendChecked(request)
+        if response.statusCode == 412 { throw MediaStreamError.eTagMismatch }
+        if response.statusCode == 416 {
+            throw MediaStreamError.rangeNotSatisfiable(totalLength: Self.unsatisfiedTotal(response.value(forHTTPHeaderField: "Content-Range")))
+        }
+        guard (200..<300).contains(response.statusCode) else {
+            if let body = try? RDJSON.decoder().decode(APIErrorBody.self, from: data) {
+                throw HostAPIError(status: response.statusCode, code: body.error.code, message: body.error.message)
+            }
+            throw HostAPIError.invalidResponse(status: response.statusCode, "undecodable error body")
+        }
+        let eTag = response.value(forHTTPHeaderField: "ETag")
+        if let expected, let eTag,
+           Self.normalizedETag(eTag).caseInsensitiveCompare(Self.normalizedETag(expected)) != .orderedSame {
+            throw MediaStreamError.eTagMismatch
+        }
+        let contentType = response.value(forHTTPHeaderField: "Content-Type")
+        switch response.statusCode {
+        case 206:
+            guard let part = Self.parseContentRange(response.value(forHTTPHeaderField: "Content-Range")),
+                  let total = part.total, part.first == range.lowerBound, part.last >= part.first, part.last < total,
+                  part.last < range.upperBound, Int64(data.count) == part.last - part.first + 1 else {
+                throw MediaStreamError.invalidResponse
+            }
+            return MediaStreamChunk(data: data, startOffset: part.first, totalLength: total, contentType: contentType, eTag: eTag)
+        case 200:
+            // 전체 본문(작은 파일이거나 호스트가 Range를 무시했다). 요청한 범위만 잘라 돌려준다.
+            // 부분 범위를 요청했는데 큰 전체 본문이 오면 메모리에 올리지 않고 거절한다.
+            let total = Int64(data.count)
+            let cap = max(range.upperBound - range.lowerBound, MediaStreamType.chunkSize * 2)
+            guard range.lowerBound == 0, total <= cap else { throw MediaStreamError.invalidResponse }
+            guard range.lowerBound < total else { throw MediaStreamError.rangeNotSatisfiable(totalLength: total) }
+            let end = min(range.upperBound, total)
+            let slice = Data(data[(data.startIndex + Int(range.lowerBound))..<(data.startIndex + Int(end))])
+            return MediaStreamChunk(data: slice, startOffset: range.lowerBound, totalLength: total, contentType: contentType, eTag: eTag)
+        default:
+            throw MediaStreamError.invalidResponse
+        }
+    }
+
+    /// `bytes a-b/total`. total이 `*`면 `nil`.
+    private static func parseContentRange(_ value: String?) -> (first: Int64, last: Int64, total: Int64?)? {
+        guard let value else { return nil }
+        let parts = value.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 1)
+        guard parts.count == 2, parts[0].lowercased() == "bytes" else { return nil }
+        let spec = parts[1].split(separator: "/", omittingEmptySubsequences: false)
+        guard spec.count == 2 else { return nil }
+        let bounds = spec[0].split(separator: "-", omittingEmptySubsequences: false)
+        guard bounds.count == 2, let first = Int64(bounds[0]), let last = Int64(bounds[1]) else { return nil }
+        return (first, last, Int64(spec[1]))
+    }
+
+    /// 416의 `bytes */total`.
+    private static func unsatisfiedTotal(_ value: String?) -> Int64? {
+        guard let value else { return nil }
+        let parts = value.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 1)
+        guard parts.count == 2, parts[0].lowercased() == "bytes", parts[1].hasPrefix("*/") else { return nil }
+        return Int64(parts[1].dropFirst(2))
+    }
+
+    private static func normalizedETag(_ value: String) -> String {
+        var text = value.trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("W/") { text.removeFirst(2) }
+        return text.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+    }
+
     // MARK: 에이전트 요청(addenda K)
 
     public func agentBoard() async throws -> AgentBoard {
@@ -388,6 +489,23 @@ public struct HostAPI: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
 
+        let (data, response) = try await sendChecked(request)
+
+        guard (200..<300).contains(response.statusCode) else {
+            if let body = try? RDJSON.decoder().decode(APIErrorBody.self, from: data) {
+                throw HostAPIError(status: response.statusCode, code: body.error.code, message: body.error.message)
+            }
+            throw HostAPIError.invalidResponse(status: response.statusCode, "undecodable error body")
+        }
+        do {
+            return try RDJSON.decoder().decode(T.self, from: data)
+        } catch {
+            throw HostAPIError.invalidResponse(status: response.statusCode, "undecodable \(T.self)")
+        }
+    }
+
+    /// 요청을 보내고 전송 오류를 `HostAPIError`로 바꾼 뒤 `X-RD-Protocol: 1`을 확인한다. 상태 코드는 보지 않는다.
+    private func sendChecked(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let data: Data
         let response: HTTPURLResponse
         do {
@@ -416,17 +534,6 @@ public struct HostAPI: Sendable {
         guard proto.trimmingCharacters(in: .whitespaces) == "1" else {
             throw HostAPIError.protocolMismatch("X-RD-Protocol \(proto)")
         }
-
-        guard (200..<300).contains(response.statusCode) else {
-            if let body = try? RDJSON.decoder().decode(APIErrorBody.self, from: data) {
-                throw HostAPIError(status: response.statusCode, code: body.error.code, message: body.error.message)
-            }
-            throw HostAPIError.invalidResponse(status: response.statusCode, "undecodable error body")
-        }
-        do {
-            return try RDJSON.decoder().decode(T.self, from: data)
-        } catch {
-            throw HostAPIError.invalidResponse(status: response.statusCode, "undecodable \(T.self)")
-        }
+        return (data, response)
     }
 }
