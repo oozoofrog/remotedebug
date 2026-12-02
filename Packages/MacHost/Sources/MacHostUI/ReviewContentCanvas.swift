@@ -276,18 +276,17 @@ private struct MacPlayableMediaViewer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let player {
-                ZStack(alignment: .bottom) {
-                    AVPlayerContainerView(player: player)
-                        .frame(minHeight: media.kind == .video ? 320 : 88, maxHeight: media.kind == .video ? 440 : 120)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    if let currentSubtitleText {
-                        Text(currentSubtitleText)
-                            .font(.callout.weight(.medium))
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 8))
+                let isVideo = media.kind == .video
+                AVPlayerContainerView(
+                    player: player,
+                    showsFullScreenToggle: isVideo,
+                    subtitle: isVideo ? currentSubtitleText : nil
+                )
+                .frame(minHeight: isVideo ? 320 : 88, maxHeight: isVideo ? 440 : 120)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(alignment: .bottom) {
+                    if !isVideo {
+                        ReviewPlayerSubtitle(text: currentSubtitleText)
                             .padding(.bottom, 42)
                     }
                 }
@@ -356,17 +355,63 @@ private struct MacPlayableMediaViewer: View {
 
 private struct AVPlayerContainerView: NSViewRepresentable {
     let player: AVPlayer
+    let showsFullScreenToggle: Bool
+    let subtitle: String?
+
+    func makeCoordinator() -> NSHostingView<ReviewPlayerSubtitle> {
+        NSHostingView(rootView: ReviewPlayerSubtitle(text: nil))
+    }
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
         view.controlsStyle = .inline
+        view.showsFullScreenToggleButton = showsFullScreenToggle
         view.player = player
         return view
     }
 
-    func updateNSView(_ nsView: AVPlayerView, context: Context) {
-        if nsView.player !== player {
-            nsView.player = player
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player {
+            view.player = player
+        }
+        if view.showsFullScreenToggleButton != showsFullScreenToggle {
+            view.showsFullScreenToggleButton = showsFullScreenToggle
+        }
+        let caption = context.coordinator
+        guard showsFullScreenToggle else {
+            caption.removeFromSuperview()
+            return
+        }
+        if caption.rootView.text != subtitle {
+            caption.rootView = ReviewPlayerSubtitle(text: subtitle)
+        }
+        if let overlay = view.contentOverlayView, caption.superview !== overlay {
+            // Keep the review captions with the native player when AVKit moves it into full screen.
+            caption.translatesAutoresizingMaskIntoConstraints = false
+            overlay.addSubview(caption)
+            NSLayoutConstraint.activate([
+                caption.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+                caption.leadingAnchor.constraint(greaterThanOrEqualTo: overlay.leadingAnchor, constant: 12),
+                caption.trailingAnchor.constraint(lessThanOrEqualTo: overlay.trailingAnchor, constant: -12),
+                caption.bottomAnchor.constraint(equalTo: overlay.bottomAnchor, constant: -42)
+            ])
+        }
+    }
+}
+
+private struct ReviewPlayerSubtitle: View {
+    let text: String?
+
+    var body: some View {
+        if let text {
+            Text(text)
+                .font(.callout.weight(.medium))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 8))
+                .allowsHitTesting(false)
         }
     }
 }
