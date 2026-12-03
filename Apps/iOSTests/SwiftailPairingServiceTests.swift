@@ -162,6 +162,28 @@ import Testing
         }
     }
 
+    @Test func 터널_주소에서_IPv4와_IPv6_주소를_모두_추린다() async throws {
+        let parsed = SwiftailPairingService.tailnetAddresses(in: [
+            "100.64.0.1", "fd7a:115c:a1e0::1", "not-an-ip", "",
+        ])
+        #expect(parsed.count == 2)
+        #expect(parsed.contains(where: { $0.isIPv4 }))
+        #expect(parsed.contains(where: { !$0.isIPv4 }))
+        #expect(SwiftailPairingService.tailnetAddresses(in: ["fd7a:115c:a1e0::2"]).count == 1)
+        #expect(SwiftailPairingService.tailnetAddresses(in: ["not-an-ip", ""]).isEmpty)
+
+        let proposal = try SwiftailPairingService().read(link: link())
+        let empty = SwiftailPairingService(localAddresses: { [] })
+        await #expect(throws: PairingFailure.notOnTailnet) {
+            try await empty.join(proposal, deviceName: "iPad") { _ in }
+        }
+        // tailnet 밖 주소는 다이얼링 전에 PairingJoiner가 거부한다.
+        let nonTailnet = SwiftailPairingService(localAddresses: { ["192.168.1.5"] })
+        await #expect(throws: PairingFailure.unexpected) {
+            try await nonTailnet.join(proposal, deviceName: "iPad") { _ in }
+        }
+    }
+
     @Test func 붙여넣은_링크_검증은_대상_호스트와_인증키_경고를_준비한다() throws {
         let future = Date(timeIntervalSince1970: 1_800_000_000)
         let now = Date(timeIntervalSince1970: 1_799_000_000)

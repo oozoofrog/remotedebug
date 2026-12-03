@@ -45,6 +45,7 @@ final class AppServices {
         self.tunnel = tunnel
         self.opener = opener
         self.installer = GuardedInstaller(tunnel: tunnel, role: .store)
+        let logBook = DeviceLogBook(fileURL: DeviceLogBook.defaultFileURL())
         self.model = ClientModel(
             deviceName: UIDevice.current.name,
             client: ClientInfo(osVersion: UIDevice.current.systemVersion, appVersion: appVersion),
@@ -52,12 +53,17 @@ final class AppServices {
             store: UserDefaultsPairedHostStore(defaults: SharedContainer.defaults, legacy: .standard),
             opener: opener,
             tunnel: tunnel,
-            pairingService: SwiftailPairingService(localAddresses: { [tunnel] in
-                await MainActor.run { tunnel.lastReply?.status?.tailscaleIPs ?? [] }
-            }),
+            pairingService: SwiftailPairingService(
+                localAddresses: { [tunnel] in
+                    await MainActor.run { tunnel.lastReply?.status?.tailscaleIPs ?? [] }
+                },
+                onDiagnosticLog: { line in
+                    Task { @MainActor in logBook.log(.info, "pairing", line) }
+                }
+            ),
             // 빌드 설정 RD_PAIR_LINK_HOST로 넣은 연결 도메인 주소. 없으면 remotedebug://pair 링크만 받는다.
             pairingLinkBase: PairingLinkBase.fromInfo(Bundle.main.infoDictionary),
-            logBook: DeviceLogBook(fileURL: DeviceLogBook.defaultFileURL()),
+            logBook: logBook,
             crashBook: CrashBook(directory: CrashBook.defaultDirectory()),
             direct: directConnection.route,
             // 알림 스위치와 등록 기록은 이 앱 전용 설정에 둔다(업데이트 앱은 알림을 쓰지 않는다).

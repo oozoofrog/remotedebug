@@ -2,12 +2,12 @@
 import PackageDescription
 
 // Swiftail(순수 Swift tailnet 노드) 위에서 도는 Mac 호스트: 호스트 로직(RDHostLogic)과 전송(SwiftailHostServer).
-// Swiftail은 공개 저장소의 고정 커밋을 쓴다.
+// Swiftail은 공개 저장소의 고정 버전을 쓴다.
 // 로컬 checkout으로 빌드하려면 환경 변수 SWIFTAIL_PATH에 그 경로를 준다(폴더 이름은 Swiftail이어야 한다).
 import Foundation
 
 let swiftail: Package.Dependency = ProcessInfo.processInfo.environment["SWIFTAIL_PATH"].map { .package(path: $0) }
-    ?? .package(url: "https://github.com/oozoofrog/Swiftail", revision: "57ad407e4a725428b1c5b24cefdaddf458801a64")
+    ?? .package(url: "https://github.com/oozoofrog/Swiftail", exact: "0.1.3")
 
 let package = Package(
     name: "SwiftailHost",
