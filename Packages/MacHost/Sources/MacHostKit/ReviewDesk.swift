@@ -14,17 +14,69 @@ public struct StoredReview: Codable, Sendable, Hashable, Identifiable {
     public var mediaSources: [String: String]
     /// 결정 파일을 쓰지 못한 이유.
     public var fileError: String?
+    /// 검토 결과가 났을 때 깨울 Paseo·Orca 에이전트 대상(Mac에만 보관).
+    public var notifyTargets: [ReviewNotifyTarget]
+    /// 웹훅 대상의 개별 전달 상태(부분 실패 시 이미 성공한 대상을 재전송하지 않는다).
+    public var webhookDelivery: ReviewDelivery?
+    /// `ReviewNotifyTarget.deliveryKey`별 개별 전달 상태.
+    public var notifyDeliveries: [String: ReviewDelivery]
 
     public var id: String { item.id }
+    /// 웹훅이나 에이전트 푸시 대상이 하나 이상 있는가.
+    public var hasPushDelivery: Bool { callbackUrl != nil || !notifyTargets.isEmpty }
 
-    public init(item: ReviewItem, callbackUrl: String? = nil, decisionFile: String? = nil, hasCallbackToken: Bool = false,
-                mediaSources: [String: String] = [:], fileError: String? = nil) {
+    public init(
+        item: ReviewItem,
+        callbackUrl: String? = nil,
+        decisionFile: String? = nil,
+        hasCallbackToken: Bool = false,
+        mediaSources: [String: String] = [:],
+        fileError: String? = nil,
+        notifyTargets: [ReviewNotifyTarget] = [],
+        webhookDelivery: ReviewDelivery? = nil,
+        notifyDeliveries: [String: ReviewDelivery] = [:]
+    ) {
         self.item = item
         self.callbackUrl = callbackUrl
         self.decisionFile = decisionFile
         self.hasCallbackToken = hasCallbackToken
         self.mediaSources = mediaSources
         self.fileError = fileError
+        self.notifyTargets = notifyTargets
+        self.webhookDelivery = webhookDelivery
+        self.notifyDeliveries = notifyDeliveries
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case item, callbackUrl, decisionFile, hasCallbackToken, mediaSources, fileError
+        case notifyTargets, webhookDelivery, notifyDeliveries
+    }
+
+    /// 기존 `reviews.json`(새 키가 없는 파일)을 유실 없이 불러온다.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        item = try c.decode(ReviewItem.self, forKey: .item)
+        callbackUrl = try c.decodeIfPresent(String.self, forKey: .callbackUrl)
+        decisionFile = try c.decodeIfPresent(String.self, forKey: .decisionFile)
+        hasCallbackToken = try c.decodeIfPresent(Bool.self, forKey: .hasCallbackToken) ?? false
+        mediaSources = try c.decodeIfPresent([String: String].self, forKey: .mediaSources) ?? [:]
+        fileError = try c.decodeIfPresent(String.self, forKey: .fileError)
+        notifyTargets = try c.decodeIfPresent([ReviewNotifyTarget].self, forKey: .notifyTargets) ?? []
+        webhookDelivery = try c.decodeIfPresent(ReviewDelivery.self, forKey: .webhookDelivery)
+        notifyDeliveries = try c.decodeIfPresent([String: ReviewDelivery].self, forKey: .notifyDeliveries) ?? [:]
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(item, forKey: .item)
+        try c.encodeIfPresent(callbackUrl, forKey: .callbackUrl)
+        try c.encodeIfPresent(decisionFile, forKey: .decisionFile)
+        try c.encode(hasCallbackToken, forKey: .hasCallbackToken)
+        try c.encode(mediaSources, forKey: .mediaSources)
+        try c.encodeIfPresent(fileError, forKey: .fileError)
+        if !notifyTargets.isEmpty { try c.encode(notifyTargets, forKey: .notifyTargets) }
+        try c.encodeIfPresent(webhookDelivery, forKey: .webhookDelivery)
+        if !notifyDeliveries.isEmpty { try c.encode(notifyDeliveries, forKey: .notifyDeliveries) }
     }
 }
 
@@ -39,10 +91,12 @@ public struct AgentReview: Codable, Sendable {
         stored = StoredReview(item: try ReviewItem(from: decoder), callbackUrl: try c.decodeIfPresent(String.self, forKey: .callbackUrl),
                               decisionFile: try c.decodeIfPresent(String.self, forKey: .decisionFile),
                               hasCallbackToken: try c.decodeIfPresent(Bool.self, forKey: .hasCallbackToken) ?? false,
-                              fileError: try c.decodeIfPresent(String.self, forKey: .fileError))
+                              fileError: try c.decodeIfPresent(String.self, forKey: .fileError),
+                              notifyTargets: try c.decodeIfPresent([ReviewNotifyTarget].self, forKey: .notifyTargets) ?? [],
+                              notifyDeliveries: try c.decodeIfPresent([String: ReviewDelivery].self, forKey: .notifyDeliveries) ?? [:])
     }
 
-    enum ExtraKeys: String, CodingKey { case callbackUrl, decisionFile, hasCallbackToken, fileError }
+    enum ExtraKeys: String, CodingKey { case callbackUrl, decisionFile, hasCallbackToken, fileError, notifyTargets, notifyDeliveries }
 
     public func encode(to encoder: any Encoder) throws {
         try stored.item.encode(to: encoder)
@@ -51,6 +105,8 @@ public struct AgentReview: Codable, Sendable {
         try c.encodeIfPresent(stored.decisionFile, forKey: .decisionFile)
         if stored.hasCallbackToken { try c.encode(true, forKey: .hasCallbackToken) }
         try c.encodeIfPresent(stored.fileError, forKey: .fileError)
+        if !stored.notifyTargets.isEmpty { try c.encode(stored.notifyTargets, forKey: .notifyTargets) }
+        if !stored.notifyDeliveries.isEmpty { try c.encode(stored.notifyDeliveries, forKey: .notifyDeliveries) }
     }
 }
 
@@ -86,6 +142,7 @@ public final class ReviewDesk {
     @ObservationIgnored private let core: any HostCore
     @ObservationIgnored private let tokens: any ReviewTokenStoring
     @ObservationIgnored private let transport: any ReviewWebhookTransport
+    @ObservationIgnored private let notifier: any ReviewNotifyTransport
     @ObservationIgnored private let localDeviceName: String
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let sleep: @Sendable (TimeInterval) async throws -> Void
@@ -106,6 +163,7 @@ public final class ReviewDesk {
 
     public init(paths: HostPaths, core: any HostCore, tokens: any ReviewTokenStoring = KeychainReviewTokenStore(),
                 transport: any ReviewWebhookTransport = URLSessionReviewWebhookTransport(),
+                notifier: any ReviewNotifyTransport = ProcessReviewNotifyTransport(),
                 localDeviceName: String = "Mac",
                 now: @escaping @Sendable () -> Date = { Date() },
                 sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
@@ -113,6 +171,7 @@ public final class ReviewDesk {
         self.core = core
         self.tokens = tokens
         self.transport = transport
+        self.notifier = notifier
         let trimmed = localDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         self.localDeviceName = trimmed.isEmpty ? "Mac" : trimmed
         self.now = now
@@ -120,9 +179,14 @@ public final class ReviewDesk {
         self.file = JSONFile(url: paths.reviewsFile)
     }
 
+    /// Mac 내부 표준 결정 스냅샷 경로(`agent/review-decisions/<id>.json`).
+    public func canonicalDecisionFileURL(for id: String) -> URL {
+        paths.reviewDecisionURL(forID: id)
+    }
+
     // MARK: 수명
 
-    /// 저장된 목록을 읽고 오래된 닫힌 항목을 지운다. 보내다 만 웹훅은 이어 보낸다.
+    /// 저장된 목록을 읽고 오래된 닫힌 항목을 지운다. 보내다 만 웹훅·에이전트 푸시는 이어 보낸다.
     public func load() {
         do {
             reviews = try file.load() ?? []
@@ -131,7 +195,9 @@ public final class ReviewDesk {
             reviews = []
         }
         purge()
-        for stored in reviews where stored.item.decision != nil && stored.item.delivery?.state == .pending { startDelivery(stored.id) }
+        for stored in reviews where stored.item.decision != nil && Self.hasPendingDelivery(stored) {
+            startDelivery(stored.id)
+        }
     }
 
     /// 공유를 시작했다. 저장된 비철회 항목을 코어에 게시하고 실패한 항목 id를 돌려준다.
@@ -151,8 +217,9 @@ public final class ReviewDesk {
 
     /// 봇·사용자의 등록 내용을 받는다. 같은 봇의 같은 `itemId`면 새 수정본으로 바꾸고 대기로 되돌린다.
     @discardableResult
-    public func register(_ spec: ReviewSpec, project: ResourceProject?) async throws(ReviewDeskFailure) -> StoredReview {
-        try Self.validate(spec)
+    public func register(_ spec: ReviewSpec, project: ResourceProject?, caller: ReviewCallerContext? = nil) async throws(ReviewDeskFailure) -> StoredReview {
+        let resolvedNotifyTargets = ReviewCallerContext.resolve(spec: spec, caller: caller)
+        try Self.validate(spec, notifyTargets: resolvedNotifyTargets)
         // 등록은 한 번에 하나씩 한다. 미디어를 복사·검사하는 동안 메인 액터를 놓으므로, 같은 항목의 두 등록이 사본 폴더와 수정본 번호를 엇갈려 쓰지 않게 한다.
         await acquireRegistration()
         defer { releaseRegistration() }
@@ -219,7 +286,7 @@ public final class ReviewDesk {
             media: inspection.media,
             decision: nil,
             history: [],
-            delivery: spec.callbackUrl == nil ? nil : ReviewDelivery(state: .pending),
+            delivery: (spec.callbackUrl == nil && resolvedNotifyTargets.isEmpty) ? nil : ReviewDelivery(state: .pending),
             checklist: combinedChecklist,
             optionGroups: spec.optionGroups,
             draft: nil,
@@ -246,7 +313,8 @@ public final class ReviewDesk {
             callbackUrl: spec.callbackUrl,
             decisionFile: spec.decisionFile,
             hasCallbackToken: spec.callbackToken?.isEmpty == false,
-            mediaSources: staged.sources
+            mediaSources: staged.sources,
+            notifyTargets: resolvedNotifyTargets
         )
         if isActive {
             do {
@@ -265,6 +333,7 @@ public final class ReviewDesk {
         tokens.setToken(spec.callbackToken, for: id)
         reviews.removeAll { $0.id == id }
         reviews.insert(stored, at: 0)
+        writeCanonicalSnapshot(item: item)
         save()
         onNotify?(item)
         return stored
@@ -278,19 +347,22 @@ public final class ReviewDesk {
         reviews[index].item.state = .withdrawn
         reviews[index].item.draft = nil
         reviews[index].item.updatedAt = RDTimestamp.string(now())
+        writeCanonicalSnapshot(item: reviews[index].item)
         save()
         await republish(reviews[index])
     }
 
-    /// 마지막 답을 웹훅으로 다시 보낸다(시도 횟수를 처음부터 센다).
+    /// 마지막 답을 웹훅·에이전트 푸시 대상으로 다시 보낸다(시도 횟수를 처음부터 센다).
     public func redeliver(_ id: String) throws(ReviewDeskFailure) {
         guard let index = reviews.firstIndex(where: { $0.id == id }) else { throw ReviewDeskFailure("검토 항목이 없습니다: \(id)") }
-        guard reviews[index].callbackUrl != nil else { throw ReviewDeskFailure("이 검토에는 callbackUrl이 없습니다.") }
+        guard reviews[index].hasPushDelivery else { throw ReviewDeskFailure("이 검토에는 전달 대상(callbackUrl 또는 notify)이 없습니다.") }
         guard let decision = reviews[index].item.decision else { throw ReviewDeskFailure("아직 받은 답이 없습니다.") }
-        reviews[index].item.delivery = ReviewDelivery(state: .pending)
-        if let path = reviews[index].decisionFile { writeFile(index, ReviewDecisionDocument(item: reviews[index].item, decision: decision), path: path) }
+        let doc = ReviewDecisionDocument(item: reviews[index].item, decision: decision)
+        if let path = reviews[index].decisionFile { writeFile(index, doc, path: path) }
+        writeCanonicalSnapshot(item: reviews[index].item, decision: decision)
+        prepareDeliveries(at: index, for: decision.decision, forceAllNotifyTargets: true)
         save()
-        startDelivery(id)
+        startDelivery(id, syncInitialDelivery: true)
     }
 
     /// 검토 id나 `itemId`로 찾는다.
@@ -487,17 +559,22 @@ public final class ReviewDesk {
         var updatedStored = reviews[index]
         updatedStored.item = decidedItem
         if !alreadyRecorded, let decision = decidedItem.decision, updatedStored.item.decision?.decisionId == macRequest.decisionId {
-            updatedStored.item.delivery = updatedStored.callbackUrl == nil ? nil : ReviewDelivery(state: .pending)
             reviews[index] = updatedStored
-            if let path = updatedStored.decisionFile {
-                writeFile(index, ReviewDecisionDocument(item: updatedStored.item, decision: decision), path: path)
+            let doc = ReviewDecisionDocument(item: reviews[index].item, decision: decision)
+            if let path = reviews[index].decisionFile {
+                writeFile(index, doc, path: path)
             }
+            writeCanonicalSnapshot(item: reviews[index].item, decision: decision)
+            let hasActive = prepareDeliveries(at: index, for: decision.decision, forceAllNotifyTargets: false)
             save()
             if isActive, let d = reviews[index].item.delivery {
                 try? await core.updateReviewDelivery(id: id, delivery: d)
             }
-            if reviews[index].callbackUrl != nil {
+            if hasActive {
                 startDelivery(id)
+            } else {
+                deliveries[id]?.cancel()
+                deliveries[id] = nil
             }
         } else {
             reviews[index] = updatedStored
@@ -532,7 +609,6 @@ public final class ReviewDesk {
             item.decision = record
             item.state = event.decision.resultingState
             item.updatedAt = event.decidedAt
-            item.delivery = reviews[index].callbackUrl == nil ? nil : ReviewDelivery(state: .pending)
             if event.decision == .hold {
                 let hasStructured = !record.note.isEmpty
                     || (record.checklist?.isEmpty == false)
@@ -562,12 +638,36 @@ public final class ReviewDesk {
         }
         if item.history.count > ReviewItem.maxHistory { item.history.removeLast(item.history.count - ReviewItem.maxHistory) }
         reviews[index].item = item
-        if isCurrentRevision, let path = reviews[index].decisionFile {
-            writeFile(index, ReviewDecisionDocument(item: item, decision: record), path: path)
+        var shouldStartDelivery = false
+        if isCurrentRevision {
+            let doc = ReviewDecisionDocument(item: item, decision: record)
+            if let path = reviews[index].decisionFile {
+                writeFile(index, doc, path: path)
+            }
+            writeCanonicalSnapshot(item: item, decision: record)
+            shouldStartDelivery = prepareDeliveries(at: index, for: event.decision, forceAllNotifyTargets: false)
         }
         save()
         let stored = reviews[index]
-        if isCurrentRevision && stored.callbackUrl != nil { startDelivery(stored.id) }
+        if isCurrentRevision {
+            if shouldStartDelivery {
+                startDelivery(stored.id)
+            } else {
+                // iPhone 호스트(`HostReviews.applyDecision`)가 hold에서도 delivery를 pending으로 올리므로,
+                // 실제 보낼 대상이 없을 때(notify-only + onHold=false)는 추적되는 delivery 태스크로 `.none`을 동기화한다.
+                deliveries[stored.id]?.cancel()
+                if isActive, let delivery = stored.item.delivery {
+                    let reviewID = stored.id
+                    deliveries[reviewID] = Task { [weak self] in
+                        defer { if self?.deliveries[reviewID]?.isCancelled == false { self?.deliveries[reviewID] = nil } }
+                        guard let self, !Task.isCancelled else { return }
+                        try? await self.core.updateReviewDelivery(id: reviewID, delivery: delivery)
+                    }
+                } else {
+                    deliveries[stored.id] = nil
+                }
+            }
+        }
     }
 
     private func writeFile(_ index: Int, _ document: ReviewDecisionDocument, path: String) {
@@ -579,11 +679,73 @@ public final class ReviewDesk {
         }
     }
 
-    // MARK: 웹훅
+    private func writeCanonicalSnapshot(item: ReviewItem, decision: ReviewDecision? = nil) {
+        let snapshot = ReviewDecisionStateSnapshot(item: item, decision: decision)
+        try? ReviewWebhook.writeCanonicalSnapshot(snapshot, to: paths.reviewDecisionURL(forID: item.id))
+    }
 
-    private func startDelivery(_ id: String) {
+    /// 결정에 맞춰 웹훅·푸시 대상별 전달 상태를 초기화한다. 보낼 대상이 하나 이상이면 true.
+    @discardableResult
+    private func prepareDeliveries(at index: Int, for decision: ReviewDecisionKind, forceAllNotifyTargets: Bool) -> Bool {
+        let hasWebhook = reviews[index].callbackUrl != nil
+        reviews[index].webhookDelivery = hasWebhook ? ReviewDelivery(state: .pending) : nil
+
+        var notifyStates: [String: ReviewDelivery] = [:]
+        for target in reviews[index].notifyTargets where forceAllNotifyTargets || target.triggers(for: decision) {
+            notifyStates[target.deliveryKey] = ReviewDelivery(state: .pending)
+        }
+        reviews[index].notifyDeliveries = notifyStates
+
+        let hasActive = hasWebhook || !notifyStates.isEmpty
+        if hasActive {
+            reviews[index].item.delivery = Self.aggregateDelivery(for: reviews[index])
+        } else {
+            reviews[index].item.delivery = reviews[index].hasPushDelivery ? ReviewDelivery(state: .none) : nil
+        }
+        return hasActive
+    }
+
+    private static func hasPendingDelivery(_ stored: StoredReview) -> Bool {
+        if stored.webhookDelivery?.state == .pending { return true }
+        if stored.notifyDeliveries.values.contains(where: { $0.state == .pending }) { return true }
+        // 업그레이드 이전 저장된 웹훅 pending 항목 호환.
+        if stored.webhookDelivery == nil && stored.notifyDeliveries.isEmpty && stored.callbackUrl != nil && stored.item.delivery?.state == .pending {
+            return true
+        }
+        return false
+    }
+
+    private static func aggregateDelivery(for stored: StoredReview) -> ReviewDelivery {
+        var states: [ReviewDelivery] = []
+        if let webhook = stored.webhookDelivery { states.append(webhook) }
+        for target in stored.notifyTargets {
+            if let delivery = stored.notifyDeliveries[target.deliveryKey] {
+                states.append(delivery)
+            }
+        }
+        guard !states.isEmpty else { return ReviewDelivery(state: .none) }
+        let totalAttempts = states.map(\.attempts).max() ?? 0
+        let latestAt = states.compactMap(\.at).max()
+        let firstError = states.first(where: { $0.state == .failed })?.lastError
+            ?? states.first(where: { $0.state == .pending && $0.lastError != nil })?.lastError
+        let state: ReviewDeliveryState
+        if states.contains(where: { $0.state == .pending }) {
+            state = .pending
+        } else if states.contains(where: { $0.state == .failed }) {
+            state = .failed
+        } else if states.allSatisfy({ $0.state == .delivered }) {
+            state = .delivered
+        } else {
+            state = .none
+        }
+        return ReviewDelivery(state: state, attempts: totalAttempts, at: latestAt, lastError: firstError)
+    }
+
+    // MARK: 웹훅·에이전트 푸시 전달
+
+    private func startDelivery(_ id: String, syncInitialDelivery: Bool = false) {
         deliveries[id]?.cancel()
-        deliveries[id] = Task { [weak self] in await self?.runDelivery(id) }
+        deliveries[id] = Task { [weak self] in await self?.runDelivery(id, syncInitialDelivery: syncInitialDelivery) }
     }
 
     /// 다 보낼 때까지(또는 여섯 번 실패할 때까지) 기다렸다 보낸다.
@@ -594,38 +756,105 @@ public final class ReviewDesk {
         }
     }
 
-    private func runDelivery(_ id: String) async {
+    private func runDelivery(_ id: String, syncInitialDelivery: Bool = false) async {
         defer { if deliveries[id]?.isCancelled == false { deliveries[id] = nil } }
+        if syncInitialDelivery, isActive, let initial = reviews.first(where: { $0.id == id })?.item.delivery {
+            try? await core.updateReviewDelivery(id: id, delivery: initial)
+        }
         while !Task.isCancelled {
-            guard let stored = reviews.first(where: { $0.id == id }), let decision = stored.item.decision,
-                  let raw = stored.callbackUrl, let url = URL(string: raw), let delivery = stored.item.delivery, delivery.state == .pending else { return }
-            guard let wait = ReviewWebhook.delay(afterAttempts: delivery.attempts) else { return }
+            guard let initialIndex = reviews.firstIndex(where: { $0.id == id }) else { return }
+            // 업그레이드 이전 저장된 레거시 웹훅 pending 항목을 개별 상태로 승격한다.
+            if reviews[initialIndex].webhookDelivery == nil && reviews[initialIndex].notifyDeliveries.isEmpty,
+               reviews[initialIndex].callbackUrl != nil, let legacy = reviews[initialIndex].item.delivery, legacy.state == .pending {
+                reviews[initialIndex].webhookDelivery = legacy
+            }
+            let stored = reviews[initialIndex]
+            guard let decision = stored.item.decision else { return }
+
+            let pendingWebhook = (stored.callbackUrl != nil && stored.webhookDelivery?.state == .pending)
+            let pendingNotify = stored.notifyTargets.filter { stored.notifyDeliveries[$0.deliveryKey]?.state == .pending }
+            guard pendingWebhook || !pendingNotify.isEmpty else { return }
+
+            var attemptCounts: [Int] = []
+            if pendingWebhook { attemptCounts.append(stored.webhookDelivery?.attempts ?? 0) }
+            for target in pendingNotify {
+                attemptCounts.append(stored.notifyDeliveries[target.deliveryKey]?.attempts ?? 0)
+            }
+            let minAttempts = attemptCounts.min() ?? 0
+            guard let wait = ReviewWebhook.delay(afterAttempts: minAttempts) else { return }
             if wait > 0 {
                 do { try await sleep(wait) } catch { return }
             }
-            guard !Task.isCancelled, let fresh = reviews.first(where: { $0.id == id }), fresh.item.decision?.decisionId == decision.decisionId else { return }
-            let request = ReviewWebhook.request(url: url, document: ReviewDecisionDocument(item: fresh.item, decision: decision),
-                                                token: stored.hasCallbackToken ? tokens.token(for: id) : nil)
-            var failure: String?
-            do {
-                let status = try await transport.post(request)
-                if !(200..<300).contains(status) { failure = ReviewWebhook.failureText(status: status) }
-            } catch {
-                failure = ReviewWebhook.failureText(error)
+            guard !Task.isCancelled, let freshIndex = reviews.firstIndex(where: { $0.id == id }),
+                  reviews[freshIndex].item.decision?.decisionId == decision.decisionId else { return }
+            let fresh = reviews[freshIndex]
+            let document = ReviewDecisionDocument(item: fresh.item, decision: decision)
+            let canonicalFile = paths.reviewDecisionURL(forID: fresh.id).path
+            let preferredDecisionFile = fresh.decisionFile ?? canonicalFile
+
+            // 1. 웹훅(pending인 경우에만 전송하고, 완료 즉시 저장해 앱 종료 시 중복 전송을 막는다).
+            if let raw = fresh.callbackUrl, fresh.webhookDelivery?.state == .pending {
+                let failure: String?
+                if let url = URL(string: raw) {
+                    let request = ReviewWebhook.request(
+                        url: url,
+                        document: document,
+                        token: fresh.hasCallbackToken ? tokens.token(for: id) : nil
+                    )
+                    do {
+                        let status = try await transport.post(request)
+                        failure = (200..<300).contains(status) ? nil : ReviewWebhook.failureText(status: status)
+                    } catch {
+                        failure = ReviewWebhook.failureText(error)
+                    }
+                } else {
+                    failure = String(localized: "웹훅 주소가 올바르지 않음")
+                }
+                guard !Task.isCancelled, let idx = reviews.firstIndex(where: { $0.id == id }),
+                      reviews[idx].item.decision?.decisionId == decision.decisionId else { return }
+                var next = reviews[idx].webhookDelivery ?? ReviewDelivery(state: .pending)
+                next.attempts += 1
+                next.at = RDTimestamp.string(now())
+                next.lastError = failure
+                let unparseable = (URL(string: raw) == nil)
+                next.state = failure == nil ? .delivered : ((unparseable || next.attempts >= ReviewWebhook.maxAttempts) ? .failed : .pending)
+                reviews[idx].webhookDelivery = next
+                let aggregate = Self.aggregateDelivery(for: reviews[idx])
+                reviews[idx].item.delivery = aggregate
+                save()
+                if isActive { try? await core.updateReviewDelivery(id: id, delivery: aggregate) }
             }
-            guard !Task.isCancelled, let index = reviews.firstIndex(where: { $0.id == id }),
-                  reviews[index].item.decision?.decisionId == decision.decisionId else { return }
-            var next = reviews[index].item.delivery ?? ReviewDelivery(state: .pending)
-            next.attempts += 1
-            next.at = RDTimestamp.string(now())
-            next.lastError = failure
-            next.state = failure == nil ? .delivered : (next.attempts >= ReviewWebhook.maxAttempts ? .failed : .pending)
-            reviews[index].item.delivery = next
-            save()
-            if isActive {
-                try? await core.updateReviewDelivery(id: id, delivery: next)
+
+            // 2. 에이전트 푸시(Paseo / Orca — 대상 하나를 보낼 때마다 즉시 저장해 중간 종료 시 성공한 대상을 재전송하지 않는다).
+            let targetsToSend: [ReviewNotifyTarget] = reviews.first(where: { $0.id == id }).map { current in
+                current.notifyTargets.filter { current.notifyDeliveries[$0.deliveryKey]?.state == .pending }
+            } ?? []
+            for target in targetsToSend {
+                guard !Task.isCancelled else { return }
+                let idempotencyKey = "rd-review-\(decision.decisionId)-\(target.deliveryHash)"
+                let failure = await notifier.deliver(
+                    target,
+                    document: document,
+                    decisionFilePath: preferredDecisionFile,
+                    idempotencyKey: idempotencyKey
+                )
+                guard !Task.isCancelled, let idx = reviews.firstIndex(where: { $0.id == id }),
+                      reviews[idx].item.decision?.decisionId == decision.decisionId else { return }
+                var next = reviews[idx].notifyDeliveries[target.deliveryKey] ?? ReviewDelivery(state: .pending)
+                next.attempts += 1
+                next.at = RDTimestamp.string(now())
+                next.lastError = failure
+                next.state = failure == nil ? .delivered : (next.attempts >= ReviewWebhook.maxAttempts ? .failed : .pending)
+                reviews[idx].notifyDeliveries[target.deliveryKey] = next
+                let aggregate = Self.aggregateDelivery(for: reviews[idx])
+                reviews[idx].item.delivery = aggregate
+                save()
+                if isActive { try? await core.updateReviewDelivery(id: id, delivery: aggregate) }
             }
-            if next.state != .pending { return }
+
+            guard !Task.isCancelled, let idx = reviews.firstIndex(where: { $0.id == id }),
+                  reviews[idx].item.decision?.decisionId == decision.decisionId else { return }
+            if reviews[idx].item.delivery?.state != .pending { return }
         }
     }
 
@@ -643,6 +872,7 @@ public final class ReviewDesk {
             deliveries[id] = nil
             tokens.setToken(nil, for: id)
             try? FileManager.default.removeItem(at: paths.reviewsDir.appendingPathComponent(id, isDirectory: true))
+            try? FileManager.default.removeItem(at: paths.reviewDecisionURL(forID: id))
             if isActive { Task { [core] in try? await core.unpublishReview(id: id) } }
         }
         reviews.removeAll { remove.contains($0.id) }
@@ -957,7 +1187,7 @@ public final class ReviewDesk {
     }
 
     /// 등록 내용의 형식 검사(파일을 읽기 전).
-    static func validate(_ spec: ReviewSpec) throws(ReviewDeskFailure) {
+    static func validate(_ spec: ReviewSpec, notifyTargets: [ReviewNotifyTarget] = []) throws(ReviewDeskFailure) {
         guard ReviewRules.isValidTitle(spec.title) else { throw ReviewDeskFailure("title은 1~200바이트이고 제어 문자가 없어야 합니다.") }
         if let summary = spec.summary, !ReviewRules.isValidSummary(summary) { throw ReviewDeskFailure("summary는 8KiB 이하여야 합니다.") }
         if let url = spec.reviewUrl, !ReviewRules.isValidReviewURL(url) { throw ReviewDeskFailure("reviewUrl은 https 주소여야 합니다(8KiB 이하).") }
@@ -976,6 +1206,20 @@ public final class ReviewDesk {
             let parent = URL(fileURLWithPath: path).deletingLastPathComponent().path
             guard path.hasPrefix("/"), !path.hasSuffix("/"), FileManager.default.fileExists(atPath: parent, isDirectory: &isDirectory), isDirectory.boolValue else {
                 throw ReviewDeskFailure("decisionFile은 있는 폴더 안의 절대 경로여야 합니다: \(path)")
+            }
+        }
+        guard notifyTargets.count <= ReviewRules.maxNotifyTargets else {
+            throw ReviewDeskFailure("notify 대상은 최대 \(ReviewRules.maxNotifyTargets)개까지 지정할 수 있습니다.")
+        }
+        for target in notifyTargets {
+            if let problem = ReviewRules.validateNotifyTarget(target) {
+                throw ReviewDeskFailure(problem)
+            }
+            if case .paseo(_, let home?, _, _) = target {
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: home, isDirectory: &isDir), isDir.boolValue else {
+                    throw ReviewDeskFailure("notify(paseo)의 home 폴더를 찾을 수 없습니다: \(home)")
+                }
             }
         }
         guard spec.media.count <= ReviewRules.maxMedia else { throw ReviewDeskFailure("미디어는 \(ReviewRules.maxMedia)개까지 붙일 수 있습니다.") }

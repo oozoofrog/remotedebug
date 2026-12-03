@@ -60,7 +60,7 @@ struct ReviewAgentTests {
         let request = try #require(AgentMCPServer.tools.first { $0["name"] as? String == "remotedebug_review_request" })
         let properties = try #require((request["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
         #expect(Set(properties.keys) == ["title", "summary", "review_url", "metadata", "media", "checklist", "option_groups",
-                                         "item_id", "source_bot", "project", "callback_url", "callback_token", "decision_file"])
+                                         "item_id", "source_bot", "project", "callback_url", "callback_token", "decision_file", "notify"])
         let mediaSchema = try #require((properties["media"] as? [String: Any])?["items"] as? [String: Any])
         let mediaProps = try #require(mediaSchema["properties"] as? [String: Any])
         #expect(mediaProps["entry_point"] != nil)
@@ -81,12 +81,41 @@ struct ReviewAgentTests {
         #expect(calls[2] == ["review-show", "SE-0010", "", ""])
     }
 
+    @Test func mcpForwardsCallerContextAndResponseIncludesWaitGuidance() async throws {
+        let w = try ReviewDeskWorld()
+        w.desk.load()
+        let model = projects(w)
+
+        // Paseo 호출자 환경 자동 감지 확인
+        let sent = SentCommands()
+        let server = AgentMCPServer(environment: ["PASEO_AGENT_ID": "agent_paseo_1"]) { command, path, scheme, project in
+            sent.append([command, path, scheme, project])
+            let response = await model.handleAgentRequest("\(command)\n\(path)\n\(scheme)\n\(project)\n")
+            return (try? JSONEncoder().encode(response)) ?? Data()
+        }
+        _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"remotedebug_review_request","arguments":{"title":"Paseo 자동 푸시","review_url":"https://example.com/p"}}}"#.utf8))
+        let caller = ReviewCallerContext.decode(try #require(sent.all.first?[3]))
+        #expect(caller?.paseoAgentId == "agent_paseo_1")
+
+        let paseoReview = try #require(w.desk.reviews.first)
+        #expect(paseoReview.notifyTargets == [.paseo(agentId: "agent_paseo_1")])
+
+        // 단독 환경(호출자 환경 없음)은 waitCommand와 폴링 금지 안내를 돌려준다.
+        let standalone = await model.handleAgentRequest("review\n\n{\"title\":\"단독 검토\",\"review_url\":\"https://example.com/s\"}\n\n")
+        #expect(standalone.ok)
+        #expect(standalone.waitCommand?.contains("review-wait ") == true)
+        #expect(standalone.decisionFile?.hasSuffix(".json") == true)
+        #expect(standalone.deliveryGuidance?.contains("waitCommand") == true)
+    }
+
     @Test func scriptsAndSkillNameTheReviewCommands() {
-        let script = AgentScript.text(agentDir: "/tmp/agent", bundleID: "com.example.rd")
+        let script = AgentScript.text(agentDir: "/tmp/agent", bundleID: "com.example.rd", executablePath: "/Applications/RemoteDebug.app/Contents/MacOS/RemoteDebug")
         #expect(script.contains("review <검토 JSON 파일> | reviews [pending|held|done|all] [봇]"))
+        #expect(script.contains("review-wait"))
+        #expect(script.contains("exec \"$app\" --review-wait \"$@\""))
         #expect(script.contains("  review) case \"$path\" in"))
         let skill = AgentScript.globalSkill(script: "/tmp/rd")
-        #expect(skill.contains("remotedebug_review_request") && skill.contains("review-redeliver <검토 id>"))
+        #expect(skill.contains("remotedebug_review_request") && skill.contains("review-redeliver <검토 id>") && skill.contains("review-wait <검토 id>"))
     }
 }
 

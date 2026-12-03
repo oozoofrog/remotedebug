@@ -808,6 +808,7 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
     public var callbackUrl: String?
     public var callbackToken: String?
     public var decisionFile: String?
+    public var notify: ReviewNotifySpec?
     public var checklist: [ReviewChecklistItem]
     public var optionGroups: [ReviewOptionGroup]
 
@@ -823,6 +824,7 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
         callbackUrl: String? = nil,
         callbackToken: String? = nil,
         decisionFile: String? = nil,
+        notify: ReviewNotifySpec? = nil,
         checklist: [ReviewChecklistItem] = [],
         optionGroups: [ReviewOptionGroup] = []
     ) {
@@ -837,13 +839,14 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
         self.callbackUrl = callbackUrl
         self.callbackToken = callbackToken
         self.decisionFile = decisionFile
+        self.notify = notify
         self.checklist = checklist
         self.optionGroups = optionGroups
     }
 
     /// camelCase와 MCP의 snake_case를 모두 받는다.
     enum CodingKeys: String, CodingKey {
-        case title, summary, reviewUrl, metadata, media, itemId, sourceBot, project, callbackUrl, callbackToken, decisionFile
+        case title, summary, reviewUrl, metadata, media, itemId, sourceBot, project, callbackUrl, callbackToken, decisionFile, notify
         case checklist, optionGroups, optionGroupsSnake = "option_groups"
         case reviewUrlSnake = "review_url", itemIdSnake = "item_id", sourceBotSnake = "source_bot"
         case callbackUrlSnake = "callback_url", callbackTokenSnake = "callback_token", decisionFileSnake = "decision_file"
@@ -866,6 +869,7 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
         callbackUrl = try text(.callbackUrl, .callbackUrlSnake)
         callbackToken = try text(.callbackToken, .callbackTokenSnake)
         decisionFile = try text(.decisionFile, .decisionFileSnake)
+        notify = try c.decodeIfPresent(ReviewNotifySpec.self, forKey: .notify)
         checklist = try c.decodeIfPresent([ReviewChecklistItem].self, forKey: .checklist) ?? []
         optionGroups = try c.decodeIfPresent([ReviewOptionGroup].self, forKey: .optionGroups)
             ?? c.decodeIfPresent([ReviewOptionGroup].self, forKey: .optionGroupsSnake)
@@ -885,6 +889,7 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
         try c.encodeIfPresent(callbackUrl, forKey: .callbackUrl)
         try c.encodeIfPresent(callbackToken, forKey: .callbackToken)
         try c.encodeIfPresent(decisionFile, forKey: .decisionFile)
+        try c.encodeIfPresent(notify, forKey: .notify)
         if !checklist.isEmpty { try c.encode(checklist, forKey: .checklist) }
         if !optionGroups.isEmpty { try c.encode(optionGroups, forKey: .optionGroups) }
     }

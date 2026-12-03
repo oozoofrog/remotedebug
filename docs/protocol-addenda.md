@@ -1266,7 +1266,7 @@ P절의 알림에 종류 `review`를 더한다. 묶지 않고 등록·새 수정
 - 자동 검증: 스테이징 시 백그라운드에서 JSON 구문, VTT 타임스탬프·큐, HTML·웹 번들 내 깨진 상대 링크, 영상·오디오 길이/트랙/해상도, 이미지 크기, PDF 쪽수·텍스트 줄 수를 검사해 `source: "system"`, `required: false` 체크리스트 항목으로 붙인다.
 - 정리: 닫힌 항목(`approved`, `revisionRequested`, `withdrawn`)은 마지막으로 바뀐 지 14일이 지나거나 100개를 넘으면 오래된 것부터 사본·토큰과 함께 지운다. `pending`·`held`는 저절로 지우지 않는다.
 - 화면: 사이드바 최상위 **검토** 구역에 배치한다. **검수 대기** 칸과 **완료된 항목** 칸, 다종 콘텐츠 검수 캔버스(영상/오디오+VTT, 이미지/좌표 주석, PDF 페이지/텍스트 diff, 격리 `rd-bundle://bundle/...` 웹 번들 미리보기), 우측 인스펙터(체크리스트·후보 선택·주석·부분 판정·초안 동기화·**승인/수정 요청/보류** 로컬 결정), 새 검토 생성 시트와 **파일** 목록의 `"검토 요청으로 보내기…"` 메뉴, **다시 전달**, **철회**를 제공한다.
-- 에이전트 명령: `rd review <검토 JSON 파일>`, `rd reviews [pending|held|done|all] [봇]`, `rd review-show <검토 id|itemId>`, `rd review-withdraw <검토 id>`, `rd review-redeliver <검토 id>`. MCP: `remotedebug_review_request`, `remotedebug_reviews`, `remotedebug_review_withdraw`, `remotedebug_review_redeliver`. **답을 정하는 명령과 도구는 여전히 없다.**
+- 에이전트 명령: `rd review <검토 JSON 파일>`, `rd reviews [pending|held|done|all] [봇]`, `rd review-show <검토 id|itemId>`, `rd review-withdraw <검토 id>`, `rd review-redeliver <검토 id>`, `rd review-wait <검토 id|itemId> [--revision N] [--after-decision <decisionId>] [--include-hold] [--timeout 초]`. MCP: `remotedebug_review_request`, `remotedebug_reviews`, `remotedebug_review_withdraw`, `remotedebug_review_redeliver`. **답을 정하는 명령과 도구는 여전히 없다.**
 - 등록 JSON(camelCase와 snake_case를 모두 받는다):
 
 ```json
@@ -1277,12 +1277,13 @@ P절의 알림에 종류 `review`를 더한다. 묶지 않고 등록·새 수정
  "checklist": [{"id": "tone", "title": "색감 확인", "required": true}],
  "optionGroups": [{"id": "thumb", "title": "썸네일 선택", "required": true, "multiSelect": false, "options": [{"id": "a", "label": "A안", "mediaIds": ["m1"]}]}],
  "itemId": "SE-0010", "sourceBot": "스위프티", "project": "SampleApp",
+ "notify": ["auto", {"kind": "orca", "target": "bot:스위프티", "chat": "dbbfcdff-b96b-4bd0-9c3d-21257f6b3131"}],
  "callbackUrl": "http://127.0.0.1:47123/hooks/review", "callbackToken": "선택", "decisionFile": "/Users/me/out/SE-0010.decision.json"}
 ```
 
   `media[].path`는 절대 경로다. 폴더 경로면 Mac 앱이 `entryPoint`를 검증한 뒤 `webBundle` `.zip`으로 자동 포장한다. `id`가 없으면 `m1`, `m2` … 순서다. `project`는 H.6의 구역 규칙을 따른다. 256KiB까지.
 
-### U.9 결정 파일과 웹훅
+### U.9 결정 파일, 웹훅, 무토큰 에이전트 푸시·대기
 
 봇에 보내는 문서다(코어 이벤트가 아니다).
 
@@ -1290,9 +1291,16 @@ P절의 알림에 종류 `review`를 더한다. 묶지 않고 등록·새 수정
 {"type": "rd.review.decision", "version": 1, "reviewId": "rv_3f9a1c2e7b10", "itemId": "SE-0010", "sourceBot": "스위프티", "title": "SE-0010 초안", "revision": 2, "decision": "revise", "note": "1:05 자막 위치를 위로", "decidedAt": "2026-12-01T02:05:00Z", "via": "app", "decisionId": "4E1C…", "device": {"id": "d_9c2e41b7", "name": "시험용 iPhone"}, "checklist": [{"id": "tone", "state": "needsFix", "note": "0:32 어두움"}], "annotations": [{"id": "a1", "mediaId": "main", "anchor": {"kind": "timecode", "seconds": 65.0}, "body": "자막 위치 조정"}], "mediaDecisions": [{"mediaId": "main", "decision": "revise"}], "selections": {"hero": ["opt-a"]}}
 ```
 
-- `decisionFile`: 답마다 위 JSON으로 바꿔 쓴다(임시 파일 → 이름 바꾸기, 권한 0600). 폴더는 등록할 때 있어야 한다. 쓰지 못하면 Mac 화면과 `fileError`에 남긴다.
+- 표준 스냅샷 파일: 등록·결정·철회 때마다 Mac 앱이 `agent/review-decisions/<reviewId>.json`(폴더 `0700`, 파일 `0600`)을 원자적으로 갱신한다(`type: "rd.review.state"`). 닫힌 항목을 `purge`할 때 함께 지운다.
+- `decisionFile`: 답마다 위 `rd.review.decision` JSON으로 바꿔 쓴다(임시 파일 → 이름 바꾸기, 권한 0600). 폴더는 등록할 때 있어야 한다. 쓰지 못하면 Mac 화면과 `fileError`에 남긴다.
 - `callbackUrl`: `http`·`https`이고 호스트가 `127.0.0.1`, `::1`, `localhost`인 주소만 받는다. 위 JSON을 `POST`한다. 머리말 `Content-Type: application/json`, `X-RD-Event: review.decision`, `X-RD-Delivery: <decisionId>`(받는 쪽이 중복을 거른다), 토큰이 있으면 `Authorization: Bearer <토큰>`. 10초 제한, 리다이렉트를 따르지 않는다. 2xx면 `delivered`.
-- 실패하면 5초, 30초, 2분, 10분, 30분 뒤 다시 보낸다(모두 6번). 그래도 실패하면 `failed`와 `lastError`(`HTTP 500`, `연결 거부`, `시간 초과` 등)다. 앱을 다시 열면 `pending`인 전달을 이어 간다. **다시 전달**·`rd review-redeliver`는 횟수를 처음부터 세고 같은 `X-RD-Delivery`로 보낸다.
+- `notify`(무토큰 에이전트 푸시·협업, 최대 4개, Mac에만 보관하며 iPhone `ReviewItem`에 넣지 않는다):
+  - `notify`를 생략하고 `callbackUrl`도 없거나 `"auto"`를 주면 MCP(`RemoteDebug --mcp`)·`rd review` 호출자 프로세스 환경에서 `PASEO_AGENT_ID`(`PASEO_HOME`), `ORCA_SESSION_ID`, `ORCA_BOT_NAME`(`ORCA_CHAT_ID`), `ORCA_TERMINAL_HANDLE`을 자동 감지한다. `"none"`·`[]`는 자동 푸시를 끈다. 여러 에이전트 협업 시 `["auto", {"kind":"orca",...}]`처럼 배열로 지정한다.
+  - **Paseo (`kind: "paseo"`)**: 셸 없이 신뢰 경로의 `paseo`를 직접 실행(`paseo send <agentId> --prompt-file <0600 임시 파일> --behavior queue --no-wait [--home <home>]`, 20초 제한). Mac GUI 앱 실행 시 사람 기본값(`interrupt`)으로 턴을 끊지 않도록 `--behavior`를 항상 명시한다.
+  - **Orca (`kind: "orca"`)**: 셸 없이 신뢰 경로의 `orca`를 직접 실행(`orca orchestration send --to <target> --type handoff|question|decision_gate --subject <제목> --body-file <0600 임시 파일> --retry-request rd-review-<decisionId>-<해시> --environment local [--chat <id>] [--item <n>] --json`). `status`·`worker_done`·`@` 브로드캐스트·선두 `-` 옵션 주입을 거부하고, 자식 환경에서 `ORCA_CLI_COMMAND`·`ORCA_ENVIRONMENT`·`ORCA_PAIRING_CODE`·`PASEO_HOST`·`PASEO_AGENT_ID`를 제거한다.
+  - **토큰 절약**: `notify` 대상은 기본값(`onHold: false`)으로 최종 결정(`approve`, `revise`)만 깨우고 `hold`는 건너뛴다(이때 iPhone이 `"전달 중"`에 걸리지 않도록 호스트 `delivery`를 `none`으로 동기화한다). 깨우기 본문은 짧은 요약과 `decisionFile` 경로만 싣는다(점진적 공개).
+- **단독 Claude Code / Antigravity 무토큰 대기 (`rd review-wait`)**: `rd review-wait <id|itemId> [--revision N] [--after-decision <decisionId>] [--include-hold] [--timeout 초]`는 Mac 앱의 `--review-wait` 헤드리스 모드로 `agent/review-decisions/`를 `kqueue` 감시한다(CPU·LLM 토큰 소모 0, 앱 재시작에도 유지). `remotedebug_review_request` 응답은 `decisionFile`, `waitCommand`, `deliveryGuidance`를 돌려준다.
+- 실패하면 5초, 30초, 2분, 10분, 30분 뒤 다시 보낸다(모두 6번). 대상별(`webhookDelivery`, `notifyDeliveries`)로 상태를 추적해 부분 실패 시 이미 성공한 대상은 중복 깨우지 않는다. 그래도 실패하면 `failed`와 `lastError`(`HTTP 500`, `연결 거부`, `시간 초과`, `paseo를 찾지 못함`, `orca 종료 코드 1` 등 안전한 짧은 문구만)다. 앱을 다시 열면 `pending`인 전달을 이어 간다. **다시 전달**·`rd review-redeliver`는 횟수를 처음부터 세고 같은 `decisionId` 멱등 키로 다시 보낸다.
 
 ### U.10 iPhone 앱
 
@@ -1308,7 +1316,7 @@ P절의 알림에 종류 `review`를 더한다. 묶지 않고 등록·새 수정
 - 에이전트 통로(MCP·CLI)에는 답을 정하거나 초안을 확정하는 명령이 없어 봇이 자기 초안을 승인할 수 없다.
 - 잠금 화면의 승인·보류는 기기 잠금 해제(Face ID·암호)가 있어야 실행되며, 필수 체크리스트·후보 선택이 있는 항목(`rd.review.inspect`)은 잠금 화면 승인을 열지 않는다.
 - 로컬 웹 번들(`webBundle`)은 추출 단계에서 심볼릭 링크·상위 경로 탐색·비정상 압축 비율을 차단하고, 비영구 `WKWebView`와 사용자 지정 스킴(`rd-bundle://bundle/...`), CSP, `WKContentRuleList`(루프백, RFC1918 사설망, 링크 로컬 `169.254/16`, `.local`/mDNS, CGNAT/Tailscale `100.64/10`, 페어링된 Mac 호스트 차단; 외부 `https://` 정적 자산·CDN은 허용)로 호스트/로컬 네트워크 접근을 막는다.
-- 웹훅은 이 Mac의 주소로만 간다. 토큰은 키체인에만 있다.
+- 웹훅은 이 Mac의 주소로만 간다. 토큰은 키체인에만 있다. `notify`(Paseo·Orca 푸시) 대상도 로컬 Mac에만 실행되며 셸 보간 없이 허용 목록과 인자 검증으로 제한하고, iPhone `ReviewItem`에 노출하지 않는다.
 
 ### U.12 확인하지 못한 것
 

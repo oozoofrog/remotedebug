@@ -165,32 +165,36 @@ public final class ProjectsModel {
 
     /// 에이전트가 검토 요청을 넣고 보는 통로(docs/protocol-addenda.md U.8). 답(승인·수정 요청·보류)을 정하는 길은 없다.
     public struct ReviewChannel: Sendable {
-        public var register: @MainActor (ReviewSpec, ResourceProject?) async -> Result<StoredReview, ReviewDeskFailure>
+        public var register: @MainActor (ReviewSpec, ResourceProject?, ReviewCallerContext?) async -> Result<StoredReview, ReviewDeskFailure>
         /// 거르기(pending, held, done, all)와 봇 이름.
         public var list: @MainActor (String, String) -> [StoredReview]
         /// 검토 id나 itemId로 찾는다.
         public var find: @MainActor (String) -> StoredReview?
         public var withdraw: @MainActor (String) async -> ReviewDeskFailure?
         public var redeliver: @MainActor (String) -> ReviewDeskFailure?
+        /// Mac 내부 표준 결정 스냅샷 파일 경로(`agent/review-decisions/<id>.json`).
+        public var decisionFile: @MainActor (String) -> String?
 
-        public init(register: @escaping @MainActor (ReviewSpec, ResourceProject?) async -> Result<StoredReview, ReviewDeskFailure>,
+        public init(register: @escaping @MainActor (ReviewSpec, ResourceProject?, ReviewCallerContext?) async -> Result<StoredReview, ReviewDeskFailure>,
                     list: @escaping @MainActor (String, String) -> [StoredReview],
                     find: @escaping @MainActor (String) -> StoredReview?,
                     withdraw: @escaping @MainActor (String) async -> ReviewDeskFailure?,
-                    redeliver: @escaping @MainActor (String) -> ReviewDeskFailure?) {
+                    redeliver: @escaping @MainActor (String) -> ReviewDeskFailure?,
+                    decisionFile: @escaping @MainActor (String) -> String? = { _ in nil }) {
             self.register = register
             self.list = list
             self.find = find
             self.withdraw = withdraw
             self.redeliver = redeliver
+            self.decisionFile = decisionFile
         }
 
         /// `ReviewDesk`에 잇는다.
         @MainActor public static func desk(_ desk: ReviewDesk) -> ReviewChannel {
             ReviewChannel(
-                register: { [weak desk] spec, project in
+                register: { [weak desk] spec, project, caller in
                     guard let desk else { return .failure(ReviewDeskFailure("RemoteDebug가 준비되지 않았습니다.")) }
-                    do throws(ReviewDeskFailure) { return .success(try await desk.register(spec, project: project)) }
+                    do throws(ReviewDeskFailure) { return .success(try await desk.register(spec, project: project, caller: caller)) }
                     catch { return .failure(error) }
                 },
                 list: { [weak desk] filter, bot in desk?.list(filter: filter, bot: bot) ?? [] },
@@ -202,11 +206,12 @@ public final class ProjectsModel {
                 redeliver: { [weak desk] id in
                     guard let desk else { return ReviewDeskFailure("RemoteDebug가 준비되지 않았습니다.") }
                     do throws(ReviewDeskFailure) { try desk.redeliver(id); return nil } catch { return error }
-                })
+                },
+                decisionFile: { [weak desk] id in desk?.canonicalDecisionFileURL(for: id).path })
         }
 
         public static let unavailable = ReviewChannel(
-            register: { _, _ in .failure(ReviewDeskFailure("검토 요청을 받을 수 없습니다.")) }, list: { _, _ in [] }, find: { _ in nil },
+            register: { _, _, _ in .failure(ReviewDeskFailure("검토 요청을 받을 수 없습니다.")) }, list: { _, _ in [] }, find: { _ in nil },
             withdraw: { _ in ReviewDeskFailure("검토 요청을 받을 수 없습니다.") }, redeliver: { _ in ReviewDeskFailure("검토 요청을 받을 수 없습니다.") })
     }
 
@@ -773,13 +778,19 @@ public final class ProjectsModel {
         var review: AgentReview?
         /// `reviews`의 목록.
         var reviews: [AgentReview]?
+        /// 검토 결정 스냅샷 JSON 경로(토큰 절약용 상세 읽기·대기).
+        var decisionFile: String?
+        /// 단독 Claude Code·Antigravity용 무토큰 백그라운드 대기 명령(`rd review-wait ...`).
+        var waitCommand: String?
+        /// 에이전트가 폴링 없이 결과를 기다리도록 안내하는 짧은 한 줄.
+        var deliveryGuidance: String?
     }
 
     var crashLogsDir: URL { root.appendingPathComponent("CrashLogs", isDirectory: true) }
 
-    /// 검토 요청 명령(addenda U.8). `review`는 둘째 줄이 등록 JSON 파일 경로이거나 셋째 줄이 한 줄 JSON이다.
+    /// 검토 요청 명령(addenda U.8). `review`는 둘째 줄이 등록 JSON 파일 경로이거나 셋째 줄이 한 줄 JSON이고, 넷째 줄은 호출자 환경 JSON이다.
     /// `reviews`는 둘째 줄이 거르기, 셋째 줄이 봇 이름이다. 나머지는 둘째 줄이 검토 id다.
-    func reviewResponse(_ command: String, path: String, argument: String) async -> AgentResponse {
+    func reviewResponse(_ command: String, path: String, argument: String, callerRaw: String = "") async -> AgentResponse {
         let key = path.trimmingCharacters(in: .whitespaces)
         switch command {
         case "review":
@@ -804,14 +815,34 @@ public final class ProjectsModel {
             }
             let spec: ReviewSpec
             do { spec = try JSONDecoder().decode(ReviewSpec.self, from: data) }
-            catch { return AgentResponse(ok: false, error: "검토 JSON을 읽지 못했습니다. title, media, checklist, optionGroups 모양을 확인하세요.") }
+            catch { return AgentResponse(ok: false, error: "검토 JSON을 읽지 못했습니다. title, media, checklist, optionGroups, notify 모양을 확인하세요.") }
             let project: ResourceProject?
             switch resourceArea(named: spec.project ?? "") {
             case .success(let found): project = found
             case .failure(let failure): return AgentResponse(ok: false, error: failure.message)
             }
-            switch await reviewChannel.register(spec, project) {
-            case .success(let stored): return AgentResponse(ok: true, sharing: hostStatus().sharing, review: AgentReview(stored: stored))
+            let caller = ReviewCallerContext.decode(callerRaw)
+            switch await reviewChannel.register(spec, project, caller) {
+            case .success(let stored):
+                let canonicalFile = reviewChannel.decisionFile(stored.id)
+                let waitCommand = "\(AgentScript.quoted(agentScript.path)) review-wait \(stored.id) --revision \(stored.item.revision)"
+                let guidance: String
+                if !stored.notifyTargets.isEmpty {
+                    let labels = stored.notifyTargets.map(\.displayLabel).joined(separator: ", ")
+                    guidance = "자동 푸시 설정됨(\(labels)). 폴링이나 waitCommand 없이 턴을 마치면 검토 결과가 날 때 바로 깨워집니다."
+                } else if stored.callbackUrl != nil {
+                    guidance = "웹훅(callbackUrl) 전달이 설정돼 있습니다. 폴링 없이 웹훅 결과를 기다리세요."
+                } else {
+                    guidance = "자동 푸시 대상이 없습니다. 폴링하지 말고 Claude Code(run_in_background)·Antigravity(run_command 백그라운드)에서 waitCommand를 실행한 뒤 턴을 마치거나, Orca 봇·채팅·Paseo 환경이면 notify를 지정하세요."
+                }
+                return AgentResponse(
+                    ok: true,
+                    sharing: hostStatus().sharing,
+                    review: AgentReview(stored: stored),
+                    decisionFile: stored.decisionFile ?? canonicalFile,
+                    waitCommand: waitCommand,
+                    deliveryGuidance: guidance
+                )
             case .failure(let failure): return AgentResponse(ok: false, error: failure.message)
             }
         case "reviews":
@@ -819,7 +850,7 @@ public final class ProjectsModel {
                                  reviews: reviewChannel.list(key, argument.trimmingCharacters(in: .whitespaces)).map(AgentReview.init(stored:)))
         case "review-show":
             guard let stored = reviewChannel.find(key) else { return AgentResponse(ok: false, error: "검토 항목이 없습니다: \(key)") }
-            return AgentResponse(ok: true, review: AgentReview(stored: stored))
+            return AgentResponse(ok: true, review: AgentReview(stored: stored), decisionFile: stored.decisionFile ?? reviewChannel.decisionFile(stored.id))
         case "review-withdraw":
             guard let stored = reviewChannel.find(key) else { return AgentResponse(ok: false, error: "검토 항목이 없습니다: \(key)") }
             if let failure = await reviewChannel.withdraw(stored.id) { return AgentResponse(ok: false, error: failure.message) }
@@ -965,7 +996,8 @@ public final class ProjectsModel {
     var responsesDir: URL { agentDir.appendingPathComponent("responses", isDirectory: true) }
 
     /// 에이전트가 부르는 명령 스크립트(`rd`)와 요청·응답 폴더를 만든다. 요청은 이 사용자만 쓸 수 있다.
-    public func installAgentScript(bundleID: String = Bundle.main.bundleIdentifier ?? "com.oozoofrog.app.RemoteDebugMac") {
+    public func installAgentScript(bundleID: String = Bundle.main.bundleIdentifier ?? "com.oozoofrog.app.RemoteDebugMac",
+                                   executablePath: String = Bundle.main.executablePath ?? "") {
         let fm = FileManager.default
         do {
             for dir in [agentDir, requestsDir, responsesDir] {
@@ -975,7 +1007,7 @@ public final class ProjectsModel {
             for dir in [requestsDir, responsesDir] {
                 for item in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] { try? fm.removeItem(at: item) }
             }
-            try Data(AgentScript.text(agentDir: agentDir.path, bundleID: bundleID).utf8).write(to: agentScript, options: [.atomic])
+            try Data(AgentScript.text(agentDir: agentDir.path, bundleID: bundleID, executablePath: executablePath).utf8).write(to: agentScript, options: [.atomic])
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agentScript.path)
             try Data("\(ProcessInfo.processInfo.processIdentifier)\n".utf8).write(to: agentDir.appendingPathComponent("pid"), options: [.atomic])
         } catch {
@@ -1166,7 +1198,7 @@ public final class ProjectsModel {
         case "issues":
             return issuesResponse()
         case "review", "reviews", "review-show", "review-withdraw", "review-redeliver":
-            return await reviewResponse(command, path: path, argument: scheme)
+            return await reviewResponse(command, path: path, argument: scheme, callerRaw: command == "review" ? area : "")
         case "connect", "schemes", "build", "feedback", "update-setup", "issue-target":
             guard !path.isEmpty else { return AgentResponse(ok: false, error: "프로젝트 경로가 필요합니다.") }
             lastError = nil
@@ -1252,25 +1284,37 @@ enum AgentScript {
         "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    static func text(agentDir: String, bundleID: String) -> String {
+    static func text(agentDir: String, bundleID: String, executablePath: String = "") -> String {
         """
         #!/bin/sh
         # RemoteDebug Mac 앱에 명령을 보낸다. 앱이 이 파일을 실행할 때마다 새로 쓴다.
-        # 사용법: rd status | pair | pair-app | requests | deny <요청 id> | push <파일> [프로젝트] | link <주소> [이름] [프로젝트] | files [프로젝트] | unpush <파일 id> | review <검토 JSON 파일> | reviews [pending|held|done|all] [봇] | review-show <검토 id> | review-withdraw <검토 id> | review-redeliver <검토 id> | connect <경로> | schemes <경로> | build <경로> [스킴] [업데이트 내역|내역 파일] | feedback <경로> [메일] | update-setup <경로> | checklist <번들 ID> [항목 JSON 파일|clear] | reports [feedback|crash] [앱] | report <기록 id> | handled <기록 id> [undo] | issue <기록 id> [confirm] | issues | issue-target <경로>
+        # 사용법: rd status | pair | pair-app | requests | deny <요청 id> | push <파일> [프로젝트] | link <주소> [이름] [프로젝트] | files [프로젝트] | unpush <파일 id> | review <검토 JSON 파일> | reviews [pending|held|done|all] [봇] | review-show <검토 id> | review-withdraw <검토 id> | review-redeliver <검토 id> | review-wait <검토 id> [옵션] | connect <경로> | schemes <경로> | build <경로> [스킴] [업데이트 내역|내역 파일] | feedback <경로> [메일] | update-setup <경로> | checklist <번들 ID> [항목 JSON 파일|clear] | reports [feedback|crash] [앱] | report <기록 id> | handled <기록 id> [undo] | issue <기록 id> [confirm] | issues | issue-target <경로>
         dir=\(quoted(agentDir))
         bundle=\(quoted(bundleID))
-        [ $# -ge 1 ] || { echo "사용법: rd status | pair | pair-app | requests | deny <요청 id> | push <파일> [프로젝트] | link <주소> [이름] [프로젝트] | files [프로젝트] | unpush <파일 id> | review <검토 JSON 파일> | reviews [pending|held|done|all] [봇] | review-show <검토 id> | review-withdraw <검토 id> | review-redeliver <검토 id> | connect <경로> | schemes <경로> | build <경로> [스킴] [업데이트 내역|내역 파일] | feedback <경로> [메일] | update-setup <경로> | checklist <번들 ID> [항목 JSON 파일|clear] | reports [feedback|crash] [앱] | report <기록 id> | handled <기록 id> [undo] | issue <기록 id> [confirm] | issues | issue-target <경로>" >&2; exit 2; }
+        app=\(quoted(executablePath))
+        [ $# -ge 1 ] || { echo "사용법: rd status | pair | pair-app | requests | deny <요청 id> | push <파일> [프로젝트] | link <주소> [이름] [프로젝트] | files [프로젝트] | unpush <파일 id> | review <검토 JSON 파일> | reviews [pending|held|done|all] [봇] | review-show <검토 id> | review-withdraw <검토 id> | review-redeliver <검토 id> | review-wait <검토 id> [옵션] | connect <경로> | schemes <경로> | build <경로> [스킴] [업데이트 내역|내역 파일] | feedback <경로> [메일] | update-setup <경로> | checklist <번들 ID> [항목 JSON 파일|clear] | reports [feedback|crash] [앱] | report <기록 id> | handled <기록 id> [undo] | issue <기록 id> [confirm] | issues | issue-target <경로>" >&2; exit 2; }
         cmd=$1
+        if [ "$cmd" = "review-wait" ]; then
+          shift
+          [ -n "$app" ] && [ -x "$app" ] || { echo '{"ok":false,"error":"RemoteDebug 실행 파일을 찾지 못했습니다. RemoteDebug Mac 앱을 다시 열어 rd 스크립트를 갱신하세요."}'; exit 1; }
+          exec "$app" \(ReviewDecisionWaiter.argument) "$@"
+        fi
         path=${2:-}
         scheme=${3:-}
         # 구역(프로젝트 이름이나 경로): push는 셋째, link는 넷째, files는 둘째 인자다. 비우면 push·link는 공통, files는 전체다.
         # build의 넷째 인자는 업데이트 내역이다. 파일 경로면 그 파일의 글을 쓴다. 같은 넷째 줄에 실어 보낸다.
+        # review의 넷째 줄은 호출자 에이전트 환경(Paseo·Orca 자동 푸시 감지용) JSON이다.
         project=
+        json_esc() { printf '%s' "$1" | tr '\\r\\n' '  ' | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g'; }
         case "$cmd" in
           push) project=$scheme; scheme= ;;
           link) project=${4:-} ;;
           files) project=$path; path= ;;
           build) project=${4:-}; [ -f "$project" ] && project=$(cat "$project") ;;
+          review)
+            if [ -n "${PASEO_AGENT_ID:-}${ORCA_TERMINAL_HANDLE:-}${ORCA_SESSION_ID:-}${ORCA_BOT_NAME:-}" ]; then
+              project="{\\"paseoAgentId\\":\\"$(json_esc "${PASEO_AGENT_ID:-}")\\",\\"paseoHome\\":\\"$(json_esc "${PASEO_HOME:-}")\\",\\"orcaTerminalHandle\\":\\"$(json_esc "${ORCA_TERMINAL_HANDLE:-}")\\",\\"orcaSessionId\\":\\"$(json_esc "${ORCA_SESSION_ID:-}")\\",\\"orcaBotName\\":\\"$(json_esc "${ORCA_BOT_NAME:-}")\\",\\"orcaChatId\\":\\"$(json_esc "${ORCA_CHAT_ID:-}")\\"}"
+            fi ;;
         esac
         # checklist의 셋째 인자는 항목 JSON 파일이다(clear와 빈 값은 그대로).
         case "$cmd" in
@@ -1319,8 +1363,9 @@ enum AgentScript {
         \(rd) push <파일> \(project)     # 파일을 iPhone RemoteDebug 앱의 이 프로젝트 구역으로 보낸다(프로젝트를 빼면 공통 구역)
         \(rd) link <주소> <이름> \(project)  # 링크(https://…, 앱스킴://…)를 이 프로젝트 구역으로 보낸다(이름은 ''로 비울 수 있다)
         \(rd) files \(project)           # 이 프로젝트 구역에 보낸 파일·링크(프로젝트를 빼면 전체)
-        \(rd) review <검토 JSON 파일>      # 초안(동영상·오디오·이미지·문서·HTML 웹번들·체크리스트·후보)을 Mac·iPhone 검토함에 올린다. 답은 사용자가 정하고 callbackUrl·decisionFile로 온다
+        \(rd) review <검토 JSON 파일>      # 초안(동영상·오디오·이미지·문서·HTML 웹번들·체크리스트·후보)을 Mac·iPhone 검토함에 올린다. Paseo·Orca는 notify로 자동 푸시(무토큰), 단독 에이전트는 응답의 waitCommand 사용
         \(rd) reviews [pending|done|all]  # 검토 목록과 답(review-show <id>, review-withdraw <id>, review-redeliver <id>)
+        \(rd) review-wait <id> [--revision N] [--include-hold] [--timeout 초]  # 단독 Claude Code·Antigravity용 무토큰 백그라운드 kqueue 대기(폴링 금지)
         \(rd) feedback \(project) [메일]  # 이 앱에 크래시·피드백 보내기를 붙이는 안내와 넣을 코드
         \(rd) update-setup \(project)     # 이 앱의 Debug 빌드에서 업데이트 정보를 확인하고 RemoteDebug 앱으로 설치하는 안내와 코드
         \(rd) reports feedback            # 앱에서 받은 피드백 목록(reports crash는 크래시 기록, report <id>는 원문)

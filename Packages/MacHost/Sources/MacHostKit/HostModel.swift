@@ -210,6 +210,7 @@ public final class HostModel {
         advertiser: (any DirectAdvertising)? = nil,
         reviewTokens: any ReviewTokenStoring = KeychainReviewTokenStore(),
         reviewWebhook: any ReviewWebhookTransport = URLSessionReviewWebhookTransport(),
+        reviewNotifier: any ReviewNotifyTransport = ProcessReviewNotifyTransport(),
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.core = core
@@ -240,6 +241,7 @@ public final class HostModel {
             core: core,
             tokens: reviewTokens,
             transport: reviewWebhook,
+            notifier: reviewNotifier,
             localDeviceName: localName.isEmpty ? "Mac" : localName,
             now: now
         )

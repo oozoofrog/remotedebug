@@ -116,11 +116,22 @@ public enum ReviewWebhook {
 
     /// 결정 파일을 원자적으로 쓴다(임시 파일 → 이름 바꾸기, 권한 0600).
     public static func writeDecisionFile(_ document: ReviewDecisionDocument, to path: String) throws {
-        let url = URL(fileURLWithPath: path)
+        try writeAtomicJSON(document.encoded(), to: URL(fileURLWithPath: path))
+    }
+
+    /// Mac 앱 내부 `agent/review-decisions/<id>.json` 스냅샷을 원자적으로 쓴다(폴더 0700, 파일 0600).
+    public static func writeCanonicalSnapshot(_ snapshot: ReviewDecisionStateSnapshot, to url: URL) throws {
+        let fm = FileManager.default
+        let parent = url.deletingLastPathComponent()
+        try fm.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try writeAtomicJSON(snapshot.encoded(), to: url)
+    }
+
+    private static func writeAtomicJSON(_ data: Data, to url: URL) throws {
         let fm = FileManager.default
         let temp = url.deletingLastPathComponent().appendingPathComponent("." + url.lastPathComponent + ".\(UUID().uuidString.prefix(8)).tmp")
         defer { try? fm.removeItem(at: temp) }
-        guard fm.createFile(atPath: temp.path, contents: document.encoded(), attributes: [.posixPermissions: 0o600]) else {
+        guard fm.createFile(atPath: temp.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
             throw CocoaError(.fileWriteNoPermission)
         }
         if rename(temp.path, url.path) != 0 { throw CocoaError(.fileWriteUnknown) }

@@ -49,6 +49,12 @@ public struct HostPaths: Sendable, Hashable {
     public var reviewsFile: URL { root.appendingPathComponent("reviews.json") }
     /// 검토 미디어의 사본(`<reviewId>/<mediaId>.<확장자>`). 코어가 읽을 수 있게 게시 폴더 안에 둔다.
     public var reviewsDir: URL { publishedDir.appendingPathComponent("Reviews", isDirectory: true) }
+    /// 검토 상태·결정 스냅샷 폴더(`review-wait` kqueue 감시 및 에이전트 상세 읽기용, 0700).
+    public var reviewDecisionsDir: URL { root.appendingPathComponent("agent/review-decisions", isDirectory: true) }
+
+    public func reviewDecisionURL(forID id: String) -> URL {
+        reviewDecisionsDir.appendingPathComponent("\(id).json")
+    }
 
     public func resourceURL(forID id: String) -> URL {
         filesDir.appendingPathComponent(id)

@@ -67,18 +67,24 @@ public struct AgentMCPServer: Sendable {
     let deviceLogsDir: URL?
     /// iPhone 크래시 기록 폴더(`CrashLogs`). 앱을 거치지 않고 직접 읽는다.
     let crashLogsDir: URL?
+    /// 호출자 프로세스의 환경 변수(Paseo·Orca 자동 푸시 감지용). 테스트가 주입한다.
+    let environment: [String: String]
 
-    public init(deviceLogsDir: URL? = nil, crashLogsDir: URL? = nil, send: @escaping Send) {
+    public init(deviceLogsDir: URL? = nil, crashLogsDir: URL? = nil,
+                environment: [String: String] = ProcessInfo.processInfo.environment,
+                send: @escaping Send) {
         self.send = send
         self.deviceLogsDir = deviceLogsDir
         self.crashLogsDir = crashLogsDir
+        self.environment = environment
     }
 
     /// `channel.agentDir`의 상위 폴더(앱 상태 폴더)의 `DeviceLogs`를 읽는다.
-    public init(channel: AgentChannel) {
+    public init(channel: AgentChannel, environment: [String: String] = ProcessInfo.processInfo.environment) {
         let root = channel.agentDir.deletingLastPathComponent()
         self.init(deviceLogsDir: root.appendingPathComponent("DeviceLogs", isDirectory: true),
-                  crashLogsDir: root.appendingPathComponent("CrashLogs", isDirectory: true)) {
+                  crashLogsDir: root.appendingPathComponent("CrashLogs", isDirectory: true),
+                  environment: environment) {
             await channel.send(command: $0, path: $1, scheme: $2, project: $3)
         }
     }
@@ -191,7 +197,7 @@ public struct AgentMCPServer: Sendable {
         ],
         [
             "name": "remotedebug_review_request",
-            "description": "봇이 만든 초안(동영상, 오디오, 이미지, 썸네일, VTT 자막, 문서·PDF·마크다운·JSON·코드, HTML·웹 번들 폴더, 일반 첨부 파일, 웹 주소)과 검증 체크리스트·A/B 선택 그룹을 RemoteDebug 검토함에 올리고 페어링한 iPhone에 알림을 보낸다. 사용자가 Mac 앱이나 iPhone 앱에서 승인(approve), 수정 요청(revise), 보류(hold)로 답하면 callback_url(이 Mac의 주소만)로 POST하고 decision_file에 JSON(rd.review.decision v1 + 구조화 응답)을 쓴다. 답은 remotedebug_reviews로도 읽는다. 같은 source_bot의 같은 item_id를 다시 보내면 새 수정본(revision)이 되고 이전 수정본과의 비교 이력을 유지하며 대기로 돌아간다. 이 도구로 답을 정할 수는 없다(사용자만 정한다).",
+            "description": "봇·에이전트가 만든 초안(동영상, 오디오, 이미지, 썸네일, VTT 자막, 문서·PDF·마크다운·JSON·코드, HTML·웹 번들 폴더, 일반 첨부 파일, 웹 주소)과 검증 체크리스트·A/B 선택 그룹을 RemoteDebug 검토함에 올리고 페어링한 iPhone에 알림을 보낸다. 사용자가 Mac·iPhone 앱에서 승인(approve), 수정 요청(revise), 보류(hold)로 답하면 토큰 낭비 없이 바로 전달된다: Paseo(PASEO_AGENT_ID)와 Orca 터미널은 notify를 비워도 자동 감지돼 검토 결과로 바로 깨워 주고, Orca 봇·채팅·협업 에이전트는 notify에 지정할 수 있다(기본값은 승인·수정 요청만 깨우고 보류는 건너뜀). 단독 Claude Code·Antigravity 환경에서는 폴링하지 말고 응답의 waitCommand(rd review-wait)를 백그라운드 실행한 뒤 턴을 마치면 결정 즉시 깨워진다. callback_url·decision_file도 함께 지원한다. 같은 source_bot의 같은 item_id를 다시 보내면 새 수정본(revision)이 된다. 이 도구로 답을 정할 수는 없다(사용자만 정한다).",
             "inputSchema": ["type": "object", "properties": [
                 "title": ["type": "string", "description": "검토 제목(200바이트까지)"],
                 "summary": ["type": "string", "description": "요약(선택, 8KB까지, 여러 줄)"],
@@ -230,6 +236,7 @@ public struct AgentMCPServer: Sendable {
                 "callback_url": ["type": "string", "description": "답을 POST할 이 Mac의 주소(선택, http(s)://127.0.0.1·localhost·[::1]만)"],
                 "callback_token": ["type": "string", "description": "callback_url에 Authorization: Bearer로 싣는 값(선택). Mac 키체인에만 둔다"],
                 "decision_file": ["type": "string", "description": "답을 JSON으로 쓸 절대 경로(선택). 폴더는 있어야 한다"],
+                "notify": ["description": "검토 결과를 푸시로 깨울 에이전트 대상(선택, 최대 4개). 생략(callback_url 없을 때) 또는 \"auto\"면 호출자의 Paseo(PASEO_AGENT_ID)·Orca 환경을 자동 감지한다. \"none\" 또는 []면 자동 푸시 끔. 객체 또는 배열([\"auto\", {...}]): Paseo는 {kind:\"paseo\", agent_id, home?, behavior?:\"queue\"|\"steer\"|\"interrupt\", on_hold?}, Orca는 {kind:\"orca\", target:\"bot:<이름>|orca_session_id:<id>|dispatch:<id>|run:<id>|<터미널핸들>\", chat?, item?, message_type?:\"handoff\"|\"question\"|\"decision_gate\", on_hold?}."],
             ] as [String: Any], "required": ["title"]] as [String: Any],
         ],
         [
@@ -250,7 +257,7 @@ public struct AgentMCPServer: Sendable {
         ],
         [
             "name": "remotedebug_review_redeliver",
-            "description": "마지막 답을 callback_url로 다시 보내고 decision_file을 다시 쓴다(전달에 실패했을 때).",
+            "description": "마지막 답을 callback_url·notify 대상(Paseo·Orca)으로 다시 보내고 decision_file을 다시 쓴다(전달에 실패했을 때).",
             "inputSchema": ["type": "object", "properties": [
                 "id": ["type": "string", "description": "검토 id나 item_id"],
             ] as [String: Any], "required": ["id"]] as [String: Any],
@@ -403,13 +410,14 @@ public struct AgentMCPServer: Sendable {
                 return result(["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]], "isError": !ok])
             }
             if name == "remotedebug_review_request" {
-                // 셋째 줄: 등록 내용(한 줄 JSON). 키 이름은 MCP의 snake_case 그대로 넘긴다(Mac이 둘 다 읽는다).
+                // 셋째 줄: 등록 내용(한 줄 JSON). 넷째 줄: 호출자 환경 JSON(Paseo·Orca 자동 푸시 감지).
                 var spec = arguments
                 spec.removeValue(forKey: "confirm")
                 guard let json = try? JSONSerialization.data(withJSONObject: spec) else {
                     return Self.encode(["jsonrpc": "2.0", "id": id, "error": ["code": -32602, "message": "검토 내용을 읽을 수 없습니다."]])
                 }
-                let data = await send("review", "", String(decoding: json, as: UTF8.self), "")
+                let caller = ReviewCallerContext.current(environment: environment).encodedOneLine()
+                let data = await send("review", "", String(decoding: json, as: UTF8.self), caller)
                 let ok = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["ok"] as? Bool ?? false
                 return result(["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]], "isError": !ok])
             }
@@ -599,8 +607,12 @@ extension AgentScript {
         - `remotedebug_push_file`: `file_path`(절대 경로)의 파일을 iPhone RemoteDebug 앱으로 보낸다. 같은 이름의 이전 파일은 바뀐다. `project`(선택)에 연결한 프로젝트의 이름이나 `.xcodeproj`·`.xcworkspace` 경로를 주면 iPhone 파일 탭의 그 프로젝트 구역에, 비우면 공통 구역에 넣는다. 작업 중인 프로젝트의 파일이면 그 프로젝트를 준다. 사용자는 iPhone 앱의 파일 탭에서 받아 파일 앱이나 공유 시트로 다른 앱에 넘긴다.
         - `remotedebug_push_link`: `url`(https://… 또는 앱스킴://… 딥 링크), `title`(선택), `project`(선택, 위와 같다)를 iPhone으로 보낸다. 사용자가 iPhone 파일 탭의 링크를 눌러 Safari나 디버그 중인 앱으로 연다.
         - `remotedebug_files`: 보낸 파일·링크 목록. 항목의 `project`가 구역이고 없으면 공통이다. `project`(선택)를 주면 그 구역만 본다.
-        - `remotedebug_review_request`: 봇이 만든 초안(동영상, 오디오, 이미지, VTT 자막, 문서·PDF·마크다운·JSON·코드, HTML·웹 번들 폴더, 일반 첨부 파일, 선택 `review_url`)과 `checklist`·`option_groups`를 RemoteDebug 검토함에 올린다. `media`는 `file_path`, `role`(primary·thumbnail), `label`, `id`, `for_media`(자막 대상), `entry_point`(웹 번들 폴더·웹 번들 `.zip` 시작 HTML). 사용자가 Mac·iPhone 앱에서 승인·수정 요청·보류와 체크리스트·고정 코멘트·후보 선택으로 답하면 `callback_url`(이 Mac 주소만)로 POST하고 `decision_file`에 JSON을 쓴다. 같은 `source_bot`·`item_id`로 다시 보내면 새 수정본이 된다. 답은 사용자만 정한다: 에이전트는 답을 정하는 도구가 없다.
-        - `remotedebug_reviews`(`id`, `state`, `source_bot`), `remotedebug_review_withdraw`(`id`), `remotedebug_review_redeliver`(`id`): 검토 목록과 답, 철회, 웹훅 다시 보내기.
+        - `remotedebug_review_request`: 봇·에이전트가 만든 초안(동영상, 오디오, 이미지, VTT 자막, 문서·PDF·마크다운·JSON·코드, HTML·웹 번들 폴더, 일반 첨부 파일, 선택 `review_url`)과 `checklist`·`option_groups`를 RemoteDebug 검토함에 올린다. `media`는 `file_path`, `role`(primary·thumbnail), `label`, `id`, `for_media`(자막 대상), `entry_point`(웹 번들 폴더·웹 번들 `.zip` 시작 HTML). **토큰을 아끼며 검토 결과를 바로 받기(폴링 금지)**:
+          - **Paseo(Claude·Antigravity·Codex)**: `PASEO_AGENT_ID`가 자동 감지돼 `notify`를 생략해도 검토가 승인·수정 요청되면 `paseo send --behavior queue --no-wait`로 바로 깨워진다. 응답의 `deliveryGuidance`에 자동 푸시가 표시되면 `waitCommand` 없이 턴을 마친다.
+          - **Orca(봇·채팅·터미널·워크플로)**: 터미널(`ORCA_TERMINAL_HANDLE`)은 자동 감지되고, 봇·채팅·협업 에이전트는 `notify: {"kind":"orca","target":"bot:<이름>|orca_session_id:<id>|dispatch:<id>|run:<id>","chat?":"..."}`(또는 `["auto", {...}]` 다중 협업)으로 지정한다.
+          - **단독 Claude Code / Antigravity**: `notify` 대상이 없으면 응답의 `waitCommand`(`rd review-wait <id> --revision <N>`)를 백그라운드 실행(`run_in_background: true` / `run_command`)하고 턴을 마친다. kqueue 이벤트 대기라 LLM 토큰과 CPU를 쓰지 않고 결정 즉시 깨워진다.
+          - `callback_url`(이 Mac 주소만)·`decision_file`도 함께 지원한다. 같은 `source_bot`·`item_id`로 다시 보내면 새 수정본이 된다. 답은 사용자만 정한다: 에이전트는 답을 정하는 도구가 없다.
+        - `remotedebug_reviews`(`id`, `state`, `source_bot`), `remotedebug_review_withdraw`(`id`), `remotedebug_review_redeliver`(`id`): 검토 목록과 답, 철회, 웹훅·에이전트 푸시 다시 보내기.
         - `remotedebug_status`
 
         도구가 보이지 않으면 같은 일을 하는 명령을 쓴다. JSON 한 줄을 출력하고 성공하면 종료 코드 0이다.
@@ -627,6 +639,7 @@ extension AgentScript {
         \(rd) review-show <검토 id|item_id>
         \(rd) review-withdraw <검토 id>
         \(rd) review-redeliver <검토 id>
+        \(rd) review-wait <검토 id> [--revision N] [--include-hold] [--timeout 초]
         ```
 
         ## 결과 읽기

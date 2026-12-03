@@ -279,13 +279,25 @@ struct ReviewsView: View {
     }
 
     @ViewBuilder private func delivery(_ stored: StoredReview) -> some View {
-        if stored.callbackUrl != nil || stored.decisionFile != nil {
+        if stored.hasPushDelivery || stored.decisionFile != nil {
             VStack(alignment: .leading, spacing: 4) {
                 Text("봇에 전달").font(.headline)
                 if let url = stored.callbackUrl {
                     Text(verbatim: url).font(.caption.monospaced()).textSelection(.enabled)
-                    if stored.item.decision != nil, let delivery = stored.item.delivery {
+                    if stored.item.decision != nil, let delivery = stored.webhookDelivery ?? stored.item.delivery {
                         Text(ReviewText.delivery(delivery)).foregroundStyle(delivery.state == .failed ? .red : .secondary)
+                    }
+                }
+                ForEach(stored.notifyTargets, id: \.deliveryKey) { target in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(verbatim: target.displayLabel).font(.caption.monospaced()).textSelection(.enabled)
+                        if stored.item.decision != nil {
+                            if let status = stored.notifyDeliveries[target.deliveryKey] {
+                                Text(ReviewText.delivery(status)).font(.caption).foregroundStyle(status.state == .failed ? .red : .secondary)
+                            } else if stored.item.decision?.decision == .hold && !target.onHold {
+                                Text("보류 시 건너뜀").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
                 if let path = stored.decisionFile {
@@ -298,7 +310,7 @@ struct ReviewsView: View {
 
     private func actions(_ stored: StoredReview) -> some View {
         HStack {
-            if stored.callbackUrl != nil && stored.item.decision != nil {
+            if stored.hasPushDelivery && stored.item.decision != nil {
                 Button("다시 전달") {
                     do throws(ReviewDeskFailure) { try desk.redeliver(stored.id) } catch { actionError = error.message }
                 }

@@ -9,22 +9,26 @@ import UserNotifications
 
 // 앱 대상에는 진입점·수명 주기·실제 코어 연결만 둔다. 화면과 미리보기는 MacHostUI(Swiftail 노드를 링크하지 않는다)에 있다.
 
-/// 진입점. `--mcp` 인자로 띄우면 창 없이 MCP 서버로 돌며, 명령은 실행 중인 앱에 넘긴다.
+/// 진입점. `--mcp` 인자로 띄우면 창 없이 MCP 서버로 돌고, `--review-wait` 인자로 띄우면 검토 결과를 kqueue로 기다린다.
 @main
 enum RemoteDebugEntry {
     static func main() {
-        guard CommandLine.arguments.contains(AgentMCPServer.argument) else {
-            RemoteDebugMacApp.main()
-            return
+        if CommandLine.arguments.contains(AgentMCPServer.argument) {
+            guard let paths = try? HostPaths.applicationSupport() else { exit(1) }
+            let channel = AgentChannel(agentDir: paths.root.appendingPathComponent("agent", isDirectory: true),
+                                       bundleID: Bundle.main.bundleIdentifier ?? "com.oozoofrog.app.RemoteDebugMac")
+            Task.detached {
+                await AgentMCPServer(channel: channel).run()
+                exit(0)
+            }
+            dispatchMain()
         }
-        guard let paths = try? HostPaths.applicationSupport() else { exit(1) }
-        let channel = AgentChannel(agentDir: paths.root.appendingPathComponent("agent", isDirectory: true),
-                                   bundleID: Bundle.main.bundleIdentifier ?? "com.oozoofrog.app.RemoteDebugMac")
-        Task.detached {
-            await AgentMCPServer(channel: channel).run()
-            exit(0)
+        if let waitIndex = CommandLine.arguments.firstIndex(of: ReviewDecisionWaiter.argument) {
+            guard let paths = try? HostPaths.applicationSupport() else { exit(1) }
+            let waitArguments = Array(CommandLine.arguments.dropFirst(waitIndex + 1))
+            exit(ReviewDecisionWaiter.runCLI(arguments: waitArguments, paths: paths))
         }
-        dispatchMain()
+        RemoteDebugMacApp.main()
     }
 }
 
