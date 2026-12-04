@@ -46,11 +46,20 @@ final class AppServices {
         self.opener = opener
         self.installer = GuardedInstaller(tunnel: tunnel, role: .store)
         let logBook = DeviceLogBook(fileURL: DeviceLogBook.defaultFileURL())
+        #if DEBUG && targetEnvironment(simulator)
+        let simBootstrap = Self.simulatorDirectBootstrap()
+        let pairedStore: any PairedHostStoring = simBootstrap?.store
+            ?? UserDefaultsPairedHostStore(defaults: SharedContainer.defaults, legacy: .standard)
+        let activeDirect: DirectRoute = simBootstrap?.route ?? directConnection.route
+        #else
+        let pairedStore: any PairedHostStoring = UserDefaultsPairedHostStore(defaults: SharedContainer.defaults, legacy: .standard)
+        let activeDirect: DirectRoute = directConnection.route
+        #endif
         self.model = ClientModel(
             deviceName: UIDevice.current.name,
             client: ClientInfo(osVersion: UIDevice.current.systemVersion, appVersion: appVersion),
             // 업데이트 앱이 같은 Mac을 보도록 공용 설정에 둔다. 예전 값은 처음 한 번 옮긴다.
-            store: UserDefaultsPairedHostStore(defaults: SharedContainer.defaults, legacy: .standard),
+            store: pairedStore,
             opener: opener,
             tunnel: tunnel,
             pairingService: SwiftailPairingService(
@@ -65,7 +74,7 @@ final class AppServices {
             pairingLinkBase: PairingLinkBase.fromInfo(Bundle.main.infoDictionary),
             logBook: logBook,
             crashBook: CrashBook(directory: CrashBook.defaultDirectory()),
-            direct: directConnection.route,
+            direct: activeDirect,
             // 알림 스위치와 등록 기록은 이 앱 전용 설정에 둔다(업데이트 앱은 알림을 쓰지 않는다).
             push: bundleID.isEmpty ? nil : PushSetup(store: UserDefaultsPushSettingsStore(), bundleId: bundleID),
             reviewOutbox: FileReviewOutboxStore.standard(),
@@ -117,6 +126,60 @@ final class AppServices {
             transfers.endStale(keeping: Set(active))
         }
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private struct SimulatorDirectConfig: Decodable {
+        var hostId: String
+        var hostName: String
+        var fqdn: String
+        var directId: String
+        var deviceId: String
+        var token: String
+        var spki: String
+        var port: Int
+        var address: String?
+    }
+
+    private struct SimulatorLoopbackNetwork: LocalNetworkChecking {
+        let isOnLocalNetwork = true
+    }
+
+    private static func simulatorDirectBootstrap() -> (store: InMemoryPairedHostStore, route: DirectRoute)? {
+        guard let raw = ProcessInfo.processInfo.environment["RD_SIM_DIRECT_JSON"]?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let data = raw.data(using: .utf8),
+              let config = try? JSONDecoder().decode(SimulatorDirectConfig.self, from: data) else {
+            return nil
+        }
+        DirectEndpoint.allowsSimulatorLoopback = true
+        let store = InMemoryPairedHostStore(
+            host: PairedHost(
+                hostId: config.hostId,
+                hostName: config.hostName,
+                fqdn: config.fqdn,
+                pairedAt: .now
+            )
+        )
+        let credential = DirectCredential(
+            hostId: config.hostId,
+            directId: config.directId,
+            deviceId: config.deviceId,
+            token: config.token,
+            spki: config.spki,
+            port: config.port,
+            lastAddress: config.address ?? "127.0.0.1",
+            lastLink: .network
+        )
+        let route = DirectRoute(
+            store: InMemoryDirectCredentialStore(credential),
+            browser: BonjourDirectBrowser(),
+            network: SimulatorLoopbackNetwork(),
+            transports: PinnedTransportFactory()
+        )
+        return (store, route)
+    }
+    #endif
 }
 
 /// 아래 탭. 알림을 누르면 알림 종류에 맞는 탭으로 간다.
@@ -227,10 +290,12 @@ struct RootView: View {
             Tab("빌드", systemImage: "shippingbox", value: PhoneTab.builds) {
                 buildsScreen(state)
             }
-            Tab("파일", systemImage: "doc.on.doc", value: PhoneTab.files) {
-                FilesScreen(state: state, actions: actions)
+            if FilesFeature.isEnabled {
+                Tab("파일", systemImage: "doc.on.doc", value: PhoneTab.files) {
+                    FilesScreen(state: state, actions: actions)
+                }
+                .badge(state.fileDownloads.values.filter { $0 == .downloading }.count)
             }
-            .badge(state.fileDownloads.values.filter { $0 == .downloading }.count)
             // Mac이 검토 요청을 지원할 때만(GET /v1/reviews가 200) 또는 현재 Mac에 전송 대기 답/초안이 있을 때 보인다.
             if ReviewFeature.isEnabled && (model.reviewsSupported || model.hasActiveHostPendingReviews) {
                 Tab("검토", systemImage: "checkmark.seal", value: PhoneTab.reviews) {
@@ -263,7 +328,7 @@ struct RootView: View {
             PushNotifications.shared.pendingOpen = nil
             switch open.target {
             case .builds: tab = .builds
-            case .files: tab = .files
+            case .files: if FilesFeature.isEnabled { tab = .files }
             case .reviews: tab = .reviews
             case .unchanged: break
             }

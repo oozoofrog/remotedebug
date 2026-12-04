@@ -18,6 +18,10 @@ final class ReviewDraftEditor {
 
     var selectedMediaID: String?
     var selectedRevision: Int?
+    var loopPlaybackOverride: Bool?
+    var isMediaCurrentlyPlaying = false
+    var shouldAutoplayOnMediaSwitch = false
+    var isGalleryPresented = false
     var pendingSeekMediaID: String?
     var pendingSeekTime: Double?
     var pendingJumpMediaID: String?
@@ -46,8 +50,12 @@ final class ReviewDraftEditor {
         reviewID = item.id
         revision = item.revision
         if switchedReview {
-            selectedMediaID = item.media.first(where: { $0.kind != .subtitle })?.id
+            selectedMediaID = item.inspectableMedia.first?.id
             selectedRevision = nil
+            loopPlaybackOverride = nil
+            isMediaCurrentlyPlaying = false
+            shouldAutoplayOnMediaSwitch = false
+            isGalleryPresented = false
             draftAnnotationAnchor = .general()
             draftAnnotationMediaID = nil
             draftAnnotationBody = ""
@@ -152,6 +160,18 @@ final class ReviewDraftEditor {
         scheduleSave()
     }
 
+    /// 15초 이하 짧은 클립은 기본 무한 반복 재생을 켜고, 사용자가 토글한 경우 그 선택을 우선한다.
+    func effectiveLooping(for media: ReviewMedia) -> Bool {
+        loopPlaybackOverride ?? ((media.durationSeconds ?? .infinity) <= 15)
+    }
+
+    /// 현재 재생 중이었다면 다른 후보·첨부로 옮겨도 자연스럽게 재생을 이어 간다.
+    func selectMedia(_ mediaID: String) {
+        guard selectedMediaID != mediaID else { return }
+        shouldAutoplayOnMediaSwitch = isMediaCurrentlyPlaying
+        selectedMediaID = mediaID
+    }
+
     func mediaVerdict(for mediaID: String) -> ReviewDecisionKind? {
         mediaDecisions.first(where: { $0.mediaId == mediaID })?.verdict
     }
@@ -218,9 +238,24 @@ struct ReviewInspectorView: View {
     var onError: (String) -> Void
 
     @Environment(HostModel.self) private var model
+    @State private var showsPassedSystemChecks = false
+    @State private var showsExtraHumanChecks = false
+    @State private var showsMediaVerdicts = false
+    @State private var showsAnnotations = false
 
     private var desk: ReviewDesk { model.reviewDesk }
     private var isEditable: Bool { stored.item.state.isOpen }
+    private var isChoiceMode: Bool { stored.item.effectiveMode == .choice }
+
+    private var nonOptionMedia: [ReviewMedia] {
+        let bound = stored.item.optionBoundMediaIDs
+        return stored.item.inspectableMedia.filter { !bound.contains($0.id) }
+    }
+
+    private func selectedChoiceOption(in group: ReviewOptionGroup) -> ReviewOption? {
+        guard let selectedID = editor.selections[group.id]?.first else { return nil }
+        return group.options.first { $0.id == selectedID }
+    }
 
     private var approvalBlockers: [String] {
         ReviewRules.approvalBlockers(
@@ -244,62 +279,137 @@ struct ReviewInspectorView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                checklistSection
-                optionGroupsSection
-                mediaVerdictsSection
-                annotationsSection
-                decisionSection
+                if isChoiceMode {
+                    optionGroupsSection
+                    decisionSection
+                    checklistSection
+                    annotationsSection
+                } else {
+                    checklistSection
+                    optionGroupsSection
+                    mediaVerdictsSection
+                    annotationsSection
+                    decisionSection
+                }
             }
             .padding(14)
+        }
+        .onAppear {
+            if !editor.annotations.isEmpty { showsAnnotations = true }
+            if !editor.mediaDecisions.isEmpty { showsMediaVerdicts = true }
         }
     }
 
     @ViewBuilder
     private var checklistSection: some View {
-        if !stored.item.checklist.isEmpty {
+        let human = stored.item.humanChecklist
+        let sysIssues = stored.item.systemCheckIssues
+        let sysPassed = stored.item.systemChecklist.filter { $0.autoStatus != .fail && $0.autoStatus != .warn }
+
+        if !human.isEmpty || !sysIssues.isEmpty || !sysPassed.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("검증 체크리스트").font(.headline)
-                ForEach(stored.item.checklist) { check in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .top, spacing: 6) {
-                            statusBadge(for: check)
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 4) {
-                                    Text(check.title).font(.subheadline.weight(.medium))
-                                    if check.required {
-                                        Text("필수")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(.red)
-                                    }
-                                }
-                                if let detail = check.detail {
-                                    Text(detail).font(.caption).foregroundStyle(.secondary)
-                                }
-                                if let msg = check.autoMessage {
-                                    Text(msg).font(.caption).foregroundStyle(autoColor(check.autoStatus))
-                                }
+                if !human.isEmpty || !sysIssues.isEmpty {
+                    Text("검증 체크리스트").font(.headline)
+                }
+                ForEach(sysIssues) { check in
+                    systemCheckRow(check)
+                        .padding(8)
+                        .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                }
+                if !human.isEmpty {
+                    if isChoiceMode {
+                        DisclosureGroup("추가 확인 항목 (\(human.count)개)", isExpanded: $showsExtraHumanChecks) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(human) { humanCheckCard($0) }
                             }
-                            Spacer(minLength: 0)
+                            .padding(.top, 4)
                         }
-                        if check.source != .system || isEditable {
-                            Picker("상태", selection: Binding(
-                                get: { editor.checklistState(for: check.id) },
-                                set: { editor.setChecklistState($0, for: check.id) { editor.scheduleAutosave(for: stored, desk: desk) } }
-                            )) {
-                                Text("미확인").tag(ReviewChecklistState.unchecked)
-                                Text("통과").tag(ReviewChecklistState.passed)
-                                Text("실패").tag(ReviewChecklistState.failed)
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .disabled(!isEditable)
-                        }
+                        .font(.subheadline)
+                    } else {
+                        ForEach(human) { humanCheckCard($0) }
                     }
-                    .padding(8)
-                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+                }
+                if !sysPassed.isEmpty {
+                    DisclosureGroup("자동 점검 통과 (\(sysPassed.count)개)", isExpanded: $showsPassedSystemChecks) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(sysPassed) { check in
+                                systemCheckRow(check)
+                            }
+                        }
+                        .padding(.top, 4)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
             }
         }
+    }
+
+    private func systemCheckRow(_ check: ReviewChecklistItem) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            statusBadge(for: check)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(check.title).font(.subheadline.weight(.medium))
+                if let msg = check.autoMessage {
+                    Text(msg).font(.caption).foregroundStyle(autoColor(check.autoStatus))
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func humanCheckCard(_ check: ReviewChecklistItem) -> some View {
+        let currentState = editor.checklistState(for: check.id)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 6) {
+                statusBadge(for: check)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(check.title).font(.subheadline.weight(.medium))
+                        if check.required {
+                            Text("필수")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.red)
+                        }
+                    }
+                    if let detail = check.detail {
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if isEditable {
+                HStack(spacing: 6) {
+                    checkToggleButton(title: "통과", target: .passed, current: currentState, color: .green, id: check.id)
+                    checkToggleButton(title: "실패", target: .failed, current: currentState, color: .red, id: check.id)
+                    Spacer()
+                }
+            }
+        }
+        .padding(8)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func checkToggleButton(
+        title: LocalizedStringKey,
+        target: ReviewChecklistState,
+        current: ReviewChecklistState,
+        color: Color,
+        id: String
+    ) -> some View {
+        let active = current == target
+        return Button {
+            let next: ReviewChecklistState = active ? .unchecked : target
+            editor.setChecklistState(next, for: id) { editor.scheduleAutosave(for: stored, desk: desk) }
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .foregroundStyle(active ? .white : .primary)
+                .background(active ? color : Color.secondary.opacity(0.16), in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -311,37 +421,42 @@ struct ReviewInspectorView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(group.title).font(.subheadline.weight(.semibold))
-                            if group.required { Text("필수").font(.caption2.weight(.semibold)).foregroundStyle(.red) }
+                            if group.required && !isChoiceMode { Text("필수").font(.caption2.weight(.semibold)).foregroundStyle(.red) }
                             Spacer()
-                            Text("최대 \(group.maxSelections)개").font(.caption).foregroundStyle(.secondary)
+                            if group.maxSelections > 1 {
+                                Text("최대 \(group.maxSelections)개").font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                         ForEach(group.options) { option in
                             let chosen = (editor.selections[group.id] ?? []).contains(option.id)
                             Button {
+                                if let mid = option.mediaId {
+                                    editor.selectMedia(mid)
+                                }
                                 guard isEditable else { return }
                                 editor.toggleOption(option.id, in: group) {
                                     editor.scheduleAutosave(for: stored, desk: desk)
                                 }
-                                if let mid = option.mediaId {
-                                    editor.selectedMediaID = mid
-                                }
                             } label: {
                                 HStack {
                                     Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(chosen ? RDTheme.tint : .secondary)
+                                        .foregroundStyle(chosen ? .green : .secondary)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(option.label).font(.subheadline)
+                                        Text(option.label).font(.subheadline.weight(chosen ? .semibold : .regular))
                                         if let desc = option.description {
                                             Text(desc).font(.caption).foregroundStyle(.secondary)
                                         }
                                     }
                                     Spacer()
                                 }
-                                .padding(6)
-                                .background(chosen ? RDTheme.tint.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                                .padding(8)
+                                .background(chosen ? Color.green.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .strokeBorder(chosen ? Color.green.opacity(0.6) : .clear, lineWidth: 1)
+                                )
                             }
                             .buttonStyle(.plain)
-                            .disabled(!isEditable)
                         }
                     }
                     .padding(8)
@@ -353,37 +468,54 @@ struct ReviewInspectorView: View {
 
     @ViewBuilder
     private var mediaVerdictsSection: some View {
-        let primary = stored.item.media.filter { $0.kind != .subtitle }
-        if primary.count > 1 {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("첨부별 부분 판정").font(.headline)
-                ForEach(primary) { media in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(media.displayName).font(.subheadline).lineLimit(1)
-                        Picker("판정", selection: Binding<ReviewDecisionKind?>(
-                            get: { editor.mediaVerdict(for: media.id) },
-                            set: { editor.setMediaVerdict($0, for: media.id) { editor.scheduleAutosave(for: stored, desk: desk) } }
-                        )) {
-                            Text("미지정").tag(Optional<ReviewDecisionKind>.none)
-                            Text("승인").tag(Optional(ReviewDecisionKind.approve))
-                            Text("수정").tag(Optional(ReviewDecisionKind.revise))
-                            Text("보류").tag(Optional(ReviewDecisionKind.hold))
+        if !isChoiceMode && nonOptionMedia.count > 1 {
+            DisclosureGroup("첨부별 부분 판정 (선택)", isExpanded: $showsMediaVerdicts) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(nonOptionMedia) { media in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(media.displayName).font(.subheadline).lineLimit(1)
+                            Picker("판정", selection: Binding<ReviewDecisionKind?>(
+                                get: { editor.mediaVerdict(for: media.id) },
+                                set: { editor.setMediaVerdict($0, for: media.id) { editor.scheduleAutosave(for: stored, desk: desk) } }
+                            )) {
+                                Text("미지정").tag(Optional<ReviewDecisionKind>.none)
+                                Text("승인").tag(Optional(ReviewDecisionKind.approve))
+                                Text("수정").tag(Optional(ReviewDecisionKind.revise))
+                                Text("보류").tag(Optional(ReviewDecisionKind.hold))
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .disabled(!isEditable)
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .disabled(!isEditable)
+                        .padding(6)
+                        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
                     }
-                    .padding(6)
-                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
                 }
+                .padding(.top, 4)
             }
+            .font(.subheadline)
         }
     }
 
+    @ViewBuilder
     private var annotationsSection: some View {
+        if isChoiceMode {
+            DisclosureGroup("세부 코멘트 (\(editor.annotations.count))", isExpanded: $showsAnnotations) {
+                annotationsContent
+                    .padding(.top, 4)
+            }
+            .font(.subheadline)
+        } else {
+            annotationsContent
+        }
+    }
+
+    private var annotationsContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("세부 코멘트 (\(editor.annotations.count))").font(.headline)
+                if !isChoiceMode {
+                    Text("세부 코멘트 (\(editor.annotations.count))").font(.headline)
+                }
                 Spacer()
                 if editor.draftAnnotationAnchor.kind != .general || editor.draftAnnotationMediaID != nil {
                     Button("위치 초기화") {
@@ -447,7 +579,7 @@ struct ReviewInspectorView: View {
     private var decisionSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("검토 의견 및 결정").font(.headline)
+                Text(isChoiceMode ? "최종 결정" : "검토 의견 및 결정").font(.headline)
                 Spacer()
                 if editor.isSavingDraft {
                     ProgressView().controlSize(.mini)
@@ -463,59 +595,123 @@ struct ReviewInspectorView: View {
                 .font(.caption)
             }
 
-            TextField("전체 메모(수정 요청 시 세부 코멘트가 없으면 필수)", text: Binding(
-                get: { editor.note },
-                set: {
-                    editor.note = $0
-                    editor.scheduleAutosave(for: stored, desk: desk)
-                }
-            ), axis: .vertical)
-            .lineLimit(3...6)
+            TextField(
+                isChoiceMode ? "메모 남기기(선택)" : "전체 메모(수정 요청 시 세부 코멘트가 없으면 필수)",
+                text: Binding(
+                    get: { editor.note },
+                    set: {
+                        editor.note = $0
+                        editor.scheduleAutosave(for: stored, desk: desk)
+                    }
+                ),
+                axis: .vertical
+            )
+            .lineLimit(isChoiceMode ? 1...3 : 3...6)
             .textFieldStyle(.roundedBorder)
             .disabled(!isEditable)
 
-            if !approvalBlockers.isEmpty && isEditable {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(approvalBlockers, id: \.self) { blocker in
-                        Label(blocker, systemImage: "exclamationmark.circle")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
+            if isChoiceMode && isEditable {
+                HStack(spacing: 6) {
+                    ForEach(["모두 부자연스러움", "다시 만들어 주세요"], id: \.self) { phrase in
+                        Button(phrase) {
+                            editor.note = editor.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                ? phrase
+                                : "\(editor.note)\n\(phrase)"
+                            editor.scheduleAutosave(for: stored, desk: desk)
+                        }
+                        .controlSize(.small)
                     }
                 }
-                .padding(8)
-                .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             }
 
             if isEditable {
-                HStack(spacing: 8) {
+                if isChoiceMode, let choiceGroup = stored.item.primaryChoiceGroup {
+                    let picked = selectedChoiceOption(in: choiceGroup)
+                    let nonChoiceBlockers = approvalBlockers.filter { !$0.contains(choiceGroup.title) }
+                    if !nonChoiceBlockers.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(nonChoiceBlockers, id: \.self) { blocker in
+                                Label(blocker, systemImage: "exclamationmark.circle")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                        .padding(8)
+                        .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    }
                     Button {
                         Task { await submit(.approve) }
                     } label: {
-                        Text("승인")
+                        Text(picked.map { "‘\($0.label)’ 채택" } ?? "후보를 먼저 골라주세요")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.green)
-                    .disabled(!approvalBlockers.isEmpty || editor.isSubmittingDecision)
+                    .controlSize(.large)
+                    .disabled(picked == nil || !approvalBlockers.isEmpty || editor.isSubmittingDecision)
 
-                    Button {
-                        Task { await submit(.revise) }
-                    } label: {
-                        Text("수정 요청")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.blue)
-                    .disabled(!canRevise || editor.isSubmittingDecision)
+                    HStack(spacing: 8) {
+                        Button {
+                            Task { await submit(.revise) }
+                        } label: {
+                            Text("모두 별로 · 수정 요청")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!canRevise || editor.isSubmittingDecision)
 
-                    Button {
-                        Task { await submit(.hold) }
-                    } label: {
-                        Text("보류")
-                            .frame(maxWidth: .infinity)
+                        Button {
+                            Task { await submit(.hold) }
+                        } label: {
+                            Text("보류")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(editor.isSubmittingDecision)
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(editor.isSubmittingDecision)
+                } else {
+                    if !approvalBlockers.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(approvalBlockers, id: \.self) { blocker in
+                                Label(blocker, systemImage: "exclamationmark.circle")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                        .padding(8)
+                        .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    }
+
+                    HStack(spacing: 8) {
+                        Button {
+                            Task { await submit(.approve) }
+                        } label: {
+                            Text("승인")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.green)
+                        .disabled(!approvalBlockers.isEmpty || editor.isSubmittingDecision)
+
+                        Button {
+                            Task { await submit(.revise) }
+                        } label: {
+                            Text("수정 요청")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.blue)
+                        .disabled(!canRevise || editor.isSubmittingDecision)
+
+                        Button {
+                            Task { await submit(.hold) }
+                        } label: {
+                            Text("보류")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(editor.isSubmittingDecision)
+                    }
                 }
             }
         }

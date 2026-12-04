@@ -1,6 +1,31 @@
 import CryptoKit
 import Foundation
 
+/// 파일 공유 기능을 화면과 에이전트 도구에 내보일지. 검토와 별개로 단순 파일·링크 전달용 파일 탭을 유지한다.
+public enum FilesFeature {
+    public static let isEnabled = true
+}
+
+/// 파일 탭 분류 범주(미디어·문서·링크·기타).
+public enum ResourceCategory: String, CaseIterable, Sendable, Hashable, Identifiable {
+    case media
+    case document
+    case link
+    case other
+
+    public var id: String { rawValue }
+
+    public static func classify(fileName: String, isLink: Bool) -> ResourceCategory {
+        if isLink { return .link }
+        guard let detected = ReviewRules.mediaType(forName: fileName, allowGeneric: true) else { return .other }
+        switch detected.kind {
+        case .video, .audio, .image: return .media
+        case .document, .subtitle, .webBundle: return .document
+        case .file: return .other
+        }
+    }
+}
+
 /// 파일·링크가 속한 프로젝트 구역(docs/protocol-addenda.md H.6). 없으면 공통 구역이다.
 public struct ResourceProject: Codable, Sendable, Hashable, Identifiable {
     public static let maxIDBytes = 64
@@ -76,6 +101,8 @@ public struct ResourceDescriptor: Codable, Sendable, Hashable, Identifiable {
     }
 
     public var isLink: Bool { link != nil }
+    /// 탐색·분류용 범주(미디어·문서·링크·기타).
+    public var category: ResourceCategory { ResourceCategory.classify(fileName: name, isLink: isLink) }
 
     enum CodingKeys: String, CodingKey { case id, name, size, sha256, publishedAt, link, project }
 

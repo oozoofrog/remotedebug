@@ -715,11 +715,15 @@ import Testing
 
     @Test func toolListScriptAndGuidanceNameTheIssueCommands() throws {
         let names = AgentMCPServer.tools.compactMap { $0["name"] as? String }
-        #expect(names == ["remotedebug_status", "remotedebug_pairing_code", "remotedebug_pairing_offer", "remotedebug_pair_requests", "remotedebug_pair_decide",
-                          "remotedebug_push_file", "remotedebug_push_link", "remotedebug_files", "remotedebug_schemes", "remotedebug_build",
-                          "remotedebug_feedback_setup", "remotedebug_update_setup", "remotedebug_feedback_checklist", "remotedebug_feedback_issue",
-                          "remotedebug_device_logs", "remotedebug_import_diagnostics", "remotedebug_crash_logs",
-                          "remotedebug_review_request", "remotedebug_reviews", "remotedebug_review_withdraw", "remotedebug_review_redeliver"])
+        var expectedNames = ["remotedebug_status", "remotedebug_pairing_code", "remotedebug_pairing_offer", "remotedebug_pair_requests", "remotedebug_pair_decide",
+                             "remotedebug_push_file", "remotedebug_push_link", "remotedebug_files", "remotedebug_schemes", "remotedebug_build",
+                             "remotedebug_feedback_setup", "remotedebug_update_setup", "remotedebug_feedback_checklist", "remotedebug_feedback_issue",
+                             "remotedebug_device_logs", "remotedebug_import_diagnostics", "remotedebug_crash_logs",
+                             "remotedebug_review_request", "remotedebug_reviews", "remotedebug_review_withdraw", "remotedebug_review_redeliver"]
+        if !FilesFeature.isEnabled {
+            expectedNames.removeAll { ["remotedebug_push_file", "remotedebug_push_link", "remotedebug_files"].contains($0) }
+        }
+        #expect(names == expectedNames)
         let tool = try #require(AgentMCPServer.tools.first { $0["name"] as? String == "remotedebug_feedback_issue" })
         let schema = try #require(tool["inputSchema"] as? [String: Any])
         let properties = try #require(schema["properties"] as? [String: Any])

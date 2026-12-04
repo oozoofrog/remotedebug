@@ -1184,7 +1184,8 @@ Authorization: RD-Device <deviceId>.<token>
 | `sourceBot` | 선택. 64바이트 이하, 제어 문자 없음. 표시용이고 권한이 아니다 |
 | `title` | 1~200바이트, 제어 문자 없음 |
 | `summary` | 선택. 8KiB 이하(줄바꿈 가능) |
-| `reviewUrl` | 선택. 8KiB 이하의 `https://` 주소 |
+| `reviewUrl` | 선택. 8KiB 이하의 `https://`, `http://`, 또는 안전한 앱 딥 링크(`앱스킴://…`; `javascript:`, `data:`, `file:`, `blob:`, `vbscript:`, `about:`, `rd-bundle:` 등 위험 스킴 차단) |
+| `mode` | 선택. `"standard"`(일반 검수) 또는 `"choice"`(최적 후보 1개 선택). 생략해도 `checklist`에 필수 사람 항목이 없고 `optionGroups`가 단일 선택 그룹 1개면 UI에서 자동으로 `choice` 모드로 동작한다 |
 | `metadata` | 선택. 32개까지. `key` 1~64바이트, `value` 1KiB 이하. 입력은 `{"key","value"}`와 `["키","값"]`을 모두 받는다 |
 | `media` | 0~16개. `reviewUrl`이나 첨부 미디어가 하나 이상 있어야 한다 |
 | `media[].kind` | 확장자로 정한다: `video`(mp4, mov, m4v), `audio`(mp3, m4a, wav, aac, aiff, caf, flac), `image`(png, jpg, jpeg, heic, gif, webp), `subtitle`(vtt, `text/vtt; charset=utf-8`), `document`(pdf, md, markdown, json, txt, swift, ts, js, html 제외 텍스트·코드), `webBundle`(`.html`/`.htm` 파일 또는 폴더를 `entryPoint` 기준 `.zip`으로 묶은 번들 — 일반 `.zip` 파일은 `file`), `file`(기타 첨부) |
@@ -1193,7 +1194,7 @@ Authorization: RD-Device <deviceId>.<token>
 | `media[].forMedia` | 선택. 자막에만. 그 자막이 붙는 미디어 id. 없으면 모든 영상·오디오에 쓴다 |
 | `media[].entryPoint` | 선택. `webBundle` 시작 HTML 상대 경로(기본 `index.html`). 상위 경로(`..`) 금지 |
 | `media[].durationSeconds`, `dimensions`, `pageCount`, `lineCount` | 선택. Mac 앱이 스테이징 후 백그라운드에서 채우는 보조 정보 |
-| 크기 | 하나 2GiB, 자막 2MiB, 모두 합쳐 6GiB 이하 |
+| 크기 | 하나 4GiB, 자막 2MiB, 모두 합쳐 8GiB 이하 |
 | `checklist` | 선택. 64개까지. `id`, `title`, `required`, `source`(`bot`/`user`/`system`), `autoStatus`(`passed`/`warning`/`failed`), `autoDetail`, `forMedia`. 자동 검증(`system`) 항목은 `required: false`다 |
 | `optionGroups` | 선택. 16개까지(그룹당 선택지 16개까지). `id`, `title`, `required`, `multiSelect`, `options`(`id`, `label`, `description`, `mediaIds`) |
 | `draft` | 선택. 진행 중인 임시 검증 상태(`version`, `revision`, `updatedAt`, `deviceId`, `deviceName`, `note`, `checklist`, `annotations`, `mediaDecisions`, `selections`) |
@@ -1265,8 +1266,8 @@ P절의 알림에 종류 `review`를 더한다. 묶지 않고 등록·새 수정
 - 저장: `reviews.json`(목록·초안·이전 수정본 메타데이터, 받을 곳 포함), 미디어 사본 `Published/Reviews/<id>/rev-<수정본>/<미디어 id>.<확장자>`(이전 단일 평면 경로도 호환 읽기). 새 수정본이 올라오면 직전 수정본 전체와 텍스트 비교 가능한 최대 5개 수정본만 남기고 오래된 바이너리는 정리한다. `callbackToken`은 키체인(서비스 `RemoteDebug.reviewCallback`, 계정 = 검토 id)에만 두고 파일·로그·에이전트 응답에 넣지 않는다.
 - 자동 검증: 스테이징 시 백그라운드에서 JSON 구문, VTT 타임스탬프·큐, HTML·웹 번들 내 깨진 상대 링크, 영상·오디오 길이/트랙/해상도, 이미지 크기, PDF 쪽수·텍스트 줄 수를 검사해 `source: "system"`, `required: false` 체크리스트 항목으로 붙인다.
 - 정리: 닫힌 항목(`approved`, `revisionRequested`, `withdrawn`)은 마지막으로 바뀐 지 14일이 지나거나 100개를 넘으면 오래된 것부터 사본·토큰과 함께 지운다. `pending`·`held`는 저절로 지우지 않는다.
-- 화면: 사이드바 최상위 **검토** 구역에 배치한다. **검수 대기** 칸과 **완료된 항목** 칸, 다종 콘텐츠 검수 캔버스(영상/오디오+VTT, 이미지/좌표 주석, PDF 페이지/텍스트 diff, 격리 `rd-bundle://bundle/...` 웹 번들 미리보기), 우측 인스펙터(체크리스트·후보 선택·주석·부분 판정·초안 동기화·**승인/수정 요청/보류** 로컬 결정), 새 검토 생성 시트와 **파일** 목록의 `"검토 요청으로 보내기…"` 메뉴, **다시 전달**, **철회**를 제공한다.
-- 에이전트 명령: `rd review <검토 JSON 파일>`, `rd reviews [pending|held|done|all] [봇]`, `rd review-show <검토 id|itemId>`, `rd review-withdraw <검토 id>`, `rd review-redeliver <검토 id>`, `rd review-wait <검토 id|itemId> [--revision N] [--after-decision <decisionId>] [--include-hold] [--timeout 초]`. MCP: `remotedebug_review_request`, `remotedebug_reviews`, `remotedebug_review_withdraw`, `remotedebug_review_redeliver`. **답을 정하는 명령과 도구는 여전히 없다.**
+- 화면: 사이드바 최상위 **파일**(`FilesFeature.isEnabled = true`)과 **검토** 구역에 배치한다. **파일** 화면은 검색, 분류(`전체`/`미디어`/`문서`/`링크`/`기타`), 구역 필터, 정렬(`최신순`/`이름순`/`크기순`), 인스펙터·Quick Look 미리보기와 `"검토 요청으로 보내기…"` 승격으로 전달·참고용 파일/링크를 다루고, **검토** 화면은 승인·수정·후보 선택이 필요한 검수 대상을 다룬다. 검토 캔버스는 **검수 대기**·**완료된 항목** 칸, 다종 콘텐츠 검수(영상/오디오+VTT·무한 반복 재생(15초 이하 클립 기본 켜짐)·후보/참고 구분·전체 화면 라이트박스 갤러리 `크게 보기`, 이미지/좌표 주석, PDF 페이지/텍스트 diff, 격리 `rd-bundle://bundle/...` 웹 번들 미리보기), 우측 인스펙터(`choice` 모드 시 인라인 채택 CTA, `source == "system"` 읽기 전용·통과 항목 접기, 체크리스트·후보 선택·주석·부분 판정·초안 동기화·**승인/수정 요청/보류** 로컬 결정), 새 검토 생성 시트, **다시 전달**, **철회**를 제공한다.
+- 에이전트 명령: `rd review <검토 JSON 파일>`, `rd reviews [pending|held|done|all] [봇]`, `rd review-show <검토 id|itemId>`, `rd review-withdraw <검토 id>`, `rd review-redeliver <검토 id>`, `rd review-wait <검토 id|itemId> [--revision N] [--after-decision <decisionId>] [--include-hold] [--timeout 초]`. MCP: `remotedebug_review_request`, `remotedebug_reviews`, `remotedebug_review_withdraw`, `remotedebug_review_redeliver`(전달·참고용 파일/링크는 **파일** 탭 도구 `remotedebug_push_file`·`remotedebug_push_link`·`remotedebug_files`와 `rd push`/`rd link`/`rd files`를 사용한다). **답을 정하는 명령과 도구는 여전히 없다.**
 - 등록 JSON(camelCase와 snake_case를 모두 받는다):
 
 ```json
@@ -1304,8 +1305,9 @@ P절의 알림에 종류 `review`를 더한다. 묶지 않고 등록·새 수정
 
 ### U.10 iPhone 앱
 
+- **파일** 탭(`FilesFeature.isEnabled = true`): 검색, 분류 필터(`전체`/`미디어`/`문서`/`링크`/`기타`), 구역 필터, 받은 파일만 보기, 정렬(`최신순`/`이름순`/`크기순`), 목록/격자 전환, 원탭 Quick Look 미리보기를 제공해 결정이 필요 없는 참고·전달용 파일과 링크를 빠르게 탐색하고 열 수 있다.
 - **검토** 탭: Mac이 `GET /v1/reviews`에 200으로 답한 적이 있을 때만 보인다. 배지는 열린 검토와 보내지 못한 답의 수다. 검토 요청 하나가 한 줄(썸네일, 제목, 봇·프로젝트·첨부 수·시각, 상태)이다. **검수 대기** 칸을 위에 펼쳐 두고 **완료된 항목** 칸은 접어 둔다. 탭이 보이는 동안 대기 항목이 있으면 10초마다 새로 받는다(직접 연결이나 이미 연결된 VPN으로만).
-- 상세: 영상·오디오(`.vtt` 자막 겹쳐 보기, 타임라인 점프, 재생 구간 탭 주석), 이미지(확대·핀 좌표 주석), 문서(Markdown·JSON·코드 줄 번호 주석·이전 수정본 줄 단위 diff·PDF 페이지), 로컬 웹 번들(`rd-bundle://bundle/...` 비영구 웹 보기 + 로컬망 차단 규칙), `reviewUrl`(임시 웹 보기 + Safari)을 모두 지원한다. 우측/하단 검증 섹션에서 체크리스트(자동 점검 결과 접기 포함), 후보 선택, 첨부별 부분 판정, 타임라인·좌표·줄·페이지 주석을 편집하면 1초 디바운스로 `PUT /v1/reviews/{id}/draft`에 자동 동기화된다. 아래에 **보류**, **수정 요청**(메모·주석 시트), **승인**.
+- 상세: 영상·오디오(`.vtt` 자막 겹쳐 보기, 타임라인 점프, 재생 구간 탭 주석, 무한 반복 재생 — 15초 이하 클립 자동 켜짐 및 첨부 전환 시 사용자 토글 유지), 이미지(확대·핀 좌표 주석), 문서(Markdown·JSON·코드 줄 번호 주석·이전 수정본 줄 단위 diff·PDF 페이지), 로컬 웹 번들(`rd-bundle://bundle/...` 비영구 웹 보기 + 로컬망 차단 규칙), `reviewUrl`(`https://` 임시 웹 보기 + `http://`·커스텀 앱 딥 링크 `앱스킴://…` 전용 카드·앱에서 열기·복사·공유·주소 구성 분해), 다중 첨부 전체 화면 스와이프 페이징 갤러리(`TabView(.page)` 및 인라인 `"이 후보 선택"`)를 모두 지원한다. 모든 첨부 미디어에서 `ShareLink`(공유·파일 앱/사진 저장)와 QuickLook 미리보기를 제공한다(스트리밍 영상·오디오는 원탭 저장 후 즉시 공유). `choice` 모드(명시 또는 단일 선택 후보 비교 자동 전환)에서는 후보 전환·선택을 뷰포트 안에 결합하고 `‘<후보>’ 채택` 1단계 결정 바를 제공하며, `source == "system"` 통과 항목은 읽기 전용으로 접어 두고 여분의 첨부별 부분 판정/체크리스트 UI 노이즈를 최소화한다. 우측/하단 검증 섹션에서 체크리스트, 후보 선택, 첨부별 부분 판정, 타임라인·좌표·줄·페이지 주석을 편집하면 1초 디바운스로 `PUT /v1/reviews/{id}/draft`에 자동 동기화된다. 아래에 **보류**, **수정 요청**(메모·주석·빠른 입력 시트), **승인**.
 - 보낼 답과 초안 대기열: Mac에 닿지 못한 답과 동기화되지 못한 초안은 앱 지원 디렉터리 JSON 파일(`Application Support/RemoteDebug/review-outbox.json`, `review-drafts.json`, 기존 설정 값 자동 이전)에 둔다. 검토마다 마지막 답·초안 하나를 두고, 답은 7일이 지나면 버린다. 앱이 목록을 새로 받을 때 같은 `decisionId` 또는 최신 `baseVersion`으로 다시 보낸다. 409(`review_changed`, `review_closed`, `verification_incomplete`, `draft_conflict`)·403이면 충돌·사유를 항목에 안내한다.
 - 영상·오디오 스트리밍: 아직 저장하지 않은 첨부는 iPhone이 필요한 구간만 `Range`로 받아 재생한다. 첫 조각은 256 KiB, 이후 조각은 512 KiB 이하다. 요청마다 `If-Match: "<sha256>"`를 보내 Mac의 파일이 바뀌면 412로 멈춘다. 전송은 기존 고정 인증서 또는 Tailnet 경로를 그대로 쓰고, `Range` 요청을 보내는 동안과 재생·버퍼링 중에만 VPN 임대를 잡는다. 백그라운드 오디오를 지원한다(오디오 세션 `.playback`, `UIBackgroundModes`의 `audio`). 첨부를 저장하면 이후 재생은 로컬 파일로 전환한다. 영상은 전체 화면 재생과 WebVTT 자막을 Mac과 iPhone 모두에서 지원한다.
 - 받은 미디어는 목록에서 빠졌거나 7일 넘게 닫혀 있는 검토의 것을 지우고, 이전 SHA-256 캐시도 정리한다.
@@ -1320,9 +1322,9 @@ P절의 알림에 종류 `review`를 더한다. 묶지 않고 등록·새 수정
 
 ### U.12 확인하지 못한 것
 
-- 실제 iPhone에서: 잠금 화면 승인·보류·검증 안내(`authenticationRequired`, 20초 한도), 앱이 꺼진 상태에서 버튼으로 깨어나는 경우, 큰 동영상·오디오 받기와 자막 겹쳐 보기, PDF·웹 번들 터치 주석/미리보기.
+- 실제 iPhone에서: 잠금 화면 승인·보류·검증 안내(`authenticationRequired`, 20초 한도), 앱이 꺼진 상태에서 버튼으로 깨어나는 경우, 큰 동영상·오디오 받기와 자막 겹쳐 보기·무한 반복 재생·전체 화면 스와이프 페이징 갤러리 제스처, PDF·웹 번들 터치 주석/미리보기, 파일 탭 격자/QuickLook 탐색.
 - Orca 웹훅이 받는 본문 모양(이 저장소에는 정의가 없다. U.9의 JSON을 그대로 보낸다).
-- 시험: `ReviewTests`·`ReviewTransportTests`(SwiftailHost), `ReviewModelTests`·`ReviewBundleTests`·`ReviewVerificationTests`·`ReviewDiffTests`·`ReviewWebIsolationTests`·`ReviewWebBundleArchiveTests`(RemoteDebugKit), `ReviewDeskTests`·`ReviewVerificationDeskTests`·`ReviewAutoVerifierTests`·`ReviewPushTests`·`ReviewAgentTests`·`ReviewMacWebIsolationTests`·`ReviewsViewTests`(MacHost), `ReviewInboxTests`·`ReviewVerificationClientTests`·`ReviewPushOpenTests`(PhoneClient).
+- 시험: `ReviewTests`·`ReviewTransportTests`(SwiftailHost), `ResourceAreaTests`·`ReviewModelTests`·`ReviewBundleTests`·`ReviewVerificationTests`·`ReviewDiffTests`·`ReviewWebIsolationTests`·`ReviewWebBundleArchiveTests`(RemoteDebugKit), `ReviewDeskTests`·`ReviewVerificationDeskTests`·`ReviewAutoVerifierTests`·`ReviewPushTests`·`ReviewAgentTests`·`ReviewMacWebIsolationTests`·`ReviewsViewTests`(MacHost), `ReviewInboxTests`·`ReviewVerificationClientTests`·`ReviewPushOpenTests`(PhoneClient), `MediaStreamLoaderTests`(RemoteDebugPhoneTests).
 
 ## V. 키 없는 에이전트 페어링, 대리 승인, 네이티브 iPad 지원
 

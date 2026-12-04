@@ -308,6 +308,40 @@ struct MediaStreamLoaderTests {
         playback.stop()
     }
 
+    @Test("재생: 무한 반복(isLooping)은 사용자 토글만 콜백을 호출하고 stop 뒤에도 유지된다")
+    @MainActor
+    func playbackLoopStatePersistsAndNotifiesOnUserToggle() {
+        let book = LeaseBook()
+        let playback = MediaPlayback()
+        var toggled: [Bool] = []
+        playback.onUserToggleLoop = { toggled.append($0) }
+
+        #expect(!playback.isLooping)
+        playback.setLooping(true)
+        #expect(playback.isLooping)
+        #expect(toggled.isEmpty)
+
+        playback.stream(makeLoader(lease: book.makeLease()))
+        #expect(playback.isLooping)
+        playback.toggleLoop()
+        #expect(!playback.isLooping)
+        #expect(toggled == [false])
+
+        playback.toggleLoop()
+        #expect(playback.isLooping)
+        #expect(toggled == [false, true])
+
+        if let item = playback.player?.currentItem {
+            playback.seek(to: 5)
+            #expect(playback.current == 5)
+            NotificationCenter.default.post(name: .AVPlayerItemDidPlayToEndTime, object: item)
+            #expect(playback.current == 0)
+        }
+
+        playback.stop()
+        #expect(playback.isLooping)
+    }
+
     @Test("오류 문구: AVFoundation 일반 오류 안의 실제 원인을 꺼낸다")
     func underlyingErrorMessage() {
         let root = NSError(domain: MediaStreamLoaderTests.testDomain, code: 1, userInfo: [NSLocalizedDescriptionKey: "실제 원인"])

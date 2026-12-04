@@ -256,7 +256,9 @@ struct ReviewTests {
         let mutations: [(inout ReviewPublishRequest) -> Void] = [
             { $0.item.id = "../x" },
             { $0.item.title = "" },
-            { $0.item.reviewUrl = "http://example.com" },
+            { $0.item.reviewUrl = "javascript:alert(1)" },
+            { $0.item.reviewUrl = "file:///etc/passwd" },
+            { $0.item.reviewUrl = "http://" },
             { $0.item.reviewUrl = nil; $0.item.media.removeAll() },
             { $0.item.itemId = "bad id" },
             { $0.item.revision = 0 },

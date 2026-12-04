@@ -1,6 +1,7 @@
 import PhoneClientKit
 import RDModels
 import SwiftUI
+import UIKit
 
 /// 검토 상세(docs/protocol-addenda.md U.10): 첨부 뷰어·체크리스트·A/B 선택·세부 코멘트·동기화 초안·최종 결정.
 struct ReviewDetailView: View {
@@ -17,9 +18,9 @@ struct ReviewDetailView: View {
     private var inspectableMedia: [ReviewMedia] {
         guard let item else { return [] }
         if let rev = draft.selectedRevision, let snap = item.revisionSnapshot(rev) {
-            return snap.media.filter { $0.kind != .subtitle }
+            return snap.inspectableMedia
         }
-        return item.media.filter { $0.kind != .subtitle }
+        return item.inspectableMedia
     }
 
     private var activeMedia: ReviewMedia? {
@@ -29,12 +30,25 @@ struct ReviewDetailView: View {
         return inspectableMedia.first
     }
 
+    private var isChoiceMode: Bool { item?.effectiveMode == .choice }
+
+    private func selectedChoiceOption(in group: ReviewOptionGroup) -> ReviewOption? {
+        guard let selectedID = draft.selections[group.id]?.first else { return nil }
+        return group.options.first { $0.id == selectedID }
+    }
+
     var body: some View {
         Group {
             if let item {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         header(item)
+                        if isChoiceMode, let summary = item.summary {
+                            Text(summary)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
                         mediaAndRevisionControls(item)
 
                         if let media = activeMedia {
@@ -45,14 +59,33 @@ struct ReviewDetailView: View {
                                 revision: draft.selectedRevision,
                                 draft: draft
                             )
-                        }
-                        if let raw = item.reviewUrl, let url = URL(string: raw) {
-                            externalLinkSection(url: url)
+                            if isChoiceMode,
+                               item.state.isOpen,
+                               let choiceGroup = item.primaryChoiceGroup,
+                               let activeOption = item.option(forMediaID: media.id, in: choiceGroup) {
+                                inlineCandidatePickButton(option: activeOption, in: choiceGroup, item: item)
+                            }
                         }
 
-                        details(item)
-                        ReviewVerificationSections(model: model, item: item, draft: draft)
-                        noteAndDraftStatus(item)
+                        if isChoiceMode, let choiceGroup = item.primaryChoiceGroup {
+                            choiceQuestionSection(choiceGroup, item: item)
+                        }
+
+                        if let raw = item.reviewUrl, let url = URL(string: raw) {
+                            ReviewLinkCard(
+                                raw: raw,
+                                url: url,
+                                extraBlockedHosts: model.host.map { [$0.fqdn] } ?? []
+                            )
+                        }
+
+                        if isChoiceMode {
+                            choiceSecondarySections(item)
+                        } else {
+                            details(item)
+                            ReviewVerificationSections(model: model, item: item, draft: draft)
+                            noteAndDraftStatus(item)
+                        }
                     }
                     .padding()
                 }
@@ -60,6 +93,16 @@ struct ReviewDetailView: View {
                     if item.state.isOpen { actionBar(item) }
                 }
                 .sheet(isPresented: $showsRevise) { reviseSheet(item) }
+                .fullScreenCover(isPresented: $draft.isFullScreenGallery) {
+                    ReviewFullScreenGallery(
+                        model: model,
+                        item: item,
+                        mediaList: inspectableMedia,
+                        revision: draft.selectedRevision,
+                        draft: draft,
+                        onClose: { draft.isFullScreenGallery = false }
+                    )
+                }
                 .onAppear { draft.sync(with: item) }
                 .onChange(of: item) { _, next in
                     draft.sync(with: next)
@@ -102,19 +145,76 @@ struct ReviewDetailView: View {
         if inspectableMedia.count > 1 || !item.revisions.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 if inspectableMedia.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(inspectableMedia) { media in
-                                let selected = activeMedia?.id == media.id
-                                Button {
-                                    draft.selectedMediaID = media.id
-                                } label: {
-                                    Label(media.displayName, systemImage: ReviewWords.symbol(media.kind))
-                                        .font(.caption.weight(.medium))
-                                        .padding(.horizontal, 10).padding(.vertical, 6)
-                                        .background(selected ? PhoneTheme.tint.opacity(0.18) : Color.secondary.opacity(0.12), in: Capsule())
+                    if isChoiceMode, let choiceGroup = item.primaryChoiceGroup {
+                        let mediaByID = Dictionary(uniqueKeysWithValues: inspectableMedia.map { ($0.id, $0) })
+                        let candidatePairs: [(option: ReviewOption, media: ReviewMedia)] = choiceGroup.options.compactMap { opt in
+                            guard let mid = opt.mediaId, let media = mediaByID[mid] else { return nil }
+                            return (opt, media)
+                        }
+                        let referenceList = item.referenceMedia(for: choiceGroup, in: inspectableMedia)
+                        if !candidatePairs.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(candidatePairs, id: \.option.id) { pair in
+                                        let viewing = activeMedia?.id == pair.media.id
+                                        let picked = (draft.selections[choiceGroup.id] ?? []).contains(pair.option.id)
+                                        Button {
+                                            draft.selectMedia(pair.media.id)
+                                        } label: {
+                                            HStack(spacing: 5) {
+                                                Image(systemName: picked ? "checkmark.circle.fill" : ReviewWords.symbol(pair.media.kind))
+                                                    .foregroundStyle(picked ? .green : (viewing ? PhoneTheme.tint : .secondary))
+                                                Text(pair.option.label)
+                                                    .lineLimit(1)
+                                            }
+                                            .font(.caption.weight(.semibold))
+                                            .padding(.horizontal, 12).padding(.vertical, 7)
+                                            .background(viewing ? PhoneTheme.tint.opacity(0.18) : Color.secondary.opacity(0.10), in: Capsule())
+                                            .overlay(
+                                                Capsule().strokeBorder(picked ? .green.opacity(0.75) : (viewing ? PhoneTheme.tint : .clear), lineWidth: 1.5)
+                                            )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
                                 }
-                                .buttonStyle(.plain)
+                            }
+                        }
+                        if !referenceList.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    Text("참고")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                    ForEach(referenceList) { media in
+                                        let selected = activeMedia?.id == media.id
+                                        Button {
+                                            draft.selectMedia(media.id)
+                                        } label: {
+                                            Label(media.displayName, systemImage: ReviewWords.symbol(media.kind))
+                                                .font(.caption)
+                                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                                .background(selected ? PhoneTheme.tint.opacity(0.16) : Color.secondary.opacity(0.08), in: Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(inspectableMedia) { media in
+                                    let selected = activeMedia?.id == media.id
+                                    Button {
+                                        draft.selectMedia(media.id)
+                                    } label: {
+                                        Label(media.displayName, systemImage: ReviewWords.symbol(media.kind))
+                                            .font(.caption.weight(.medium))
+                                            .padding(.horizontal, 10).padding(.vertical, 6)
+                                            .background(selected ? PhoneTheme.tint.opacity(0.18) : Color.secondary.opacity(0.12), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                         }
                     }
@@ -136,14 +236,116 @@ struct ReviewDetailView: View {
         }
     }
 
-    private func externalLinkSection(url: URL) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ReviewExternalWebView(url: url, extraBlockedHosts: model.host.map { [$0.fqdn] } ?? [])
-                .frame(height: 360)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            Link(destination: url) { Label("Safari에서 열기", systemImage: "safari") }.font(.footnote)
+    private func inlineCandidatePickButton(option: ReviewOption, in group: ReviewOptionGroup, item: ReviewItem) -> some View {
+        let isPicked = (draft.selections[group.id] ?? []).contains(option.id)
+        return Button {
+            draft.toggleOption(option.id, in: group) {
+                draft.scheduleAutosave(item: item, model: model)
+            }
+        } label: {
+            Label(
+                isPicked ? String(localized: "선택된 후보: \(option.label)") : String(localized: "이 후보 선택: \(option.label)"),
+                systemImage: isPicked ? "checkmark.circle.fill" : "circle"
+            )
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(isPicked ? .green : PhoneTheme.tint)
+        .controlSize(.regular)
+    }
+
+    private func choiceQuestionSection(_ group: ReviewOptionGroup, item: ReviewItem) -> some View {
+        let isEditable = item.state.isOpen
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(group.title).font(.headline)
+            VStack(spacing: 8) {
+                ForEach(group.options) { option in
+                    let chosen = (draft.selections[group.id] ?? []).contains(option.id)
+                    Button {
+                        if let mid = option.mediaId { draft.selectMedia(mid) }
+                        guard isEditable else { return }
+                        draft.toggleOption(option.id, in: group) {
+                            draft.scheduleAutosave(item: item, model: model)
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundStyle(chosen ? .green : .secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(option.label)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                if let desc = option.description {
+                                    Text(desc)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            if option.mediaId != nil {
+                                Image(systemName: activeMedia?.id == option.mediaId ? "play.circle.fill" : "play.circle")
+                                    .foregroundStyle(activeMedia?.id == option.mediaId ? PhoneTheme.tint : .secondary)
+                            }
+                        }
+                        .padding(12)
+                        .background(
+                            chosen ? Color.green.opacity(0.12) : Color.secondary.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(chosen ? Color.green.opacity(0.7) : .clear, lineWidth: 1.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
+
+    @ViewBuilder
+    private func choiceSecondarySections(_ item: ReviewItem) -> some View {
+        noteAndDraftStatus(item)
+        ReviewVerificationSections(model: model, item: item, draft: draft, hidesPrimaryChoiceGroup: true)
+        if !item.metadata.isEmpty || item.decision != nil || !item.history.isEmpty {
+            DisclosureGroup("상세 정보") {
+                VStack(alignment: .leading, spacing: 14) {
+                    if !item.metadata.isEmpty {
+                        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                            ForEach(Array(item.metadata.enumerated()), id: \.offset) { _, entry in
+                                GridRow {
+                                    Text(entry.key).foregroundStyle(.secondary)
+                                    Text(entry.value).textSelection(.enabled)
+                                }
+                            }
+                        }
+                        .font(.caption)
+                    }
+                    if let decision = item.decision {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("답").font(.subheadline.weight(.semibold))
+                            decisionRow(decision, item: item)
+                            if let delivery = item.delivery, let text = ReviewWords.delivery(delivery) {
+                                Text(text).font(.footnote).foregroundStyle(delivery.state == .failed ? .orange : .secondary)
+                            }
+                        }
+                    }
+                    if !item.history.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("이전 답 \(item.history.count)개").font(.subheadline.weight(.semibold))
+                            ForEach(Array(item.history.enumerated()), id: \.offset) { _, dec in decisionRow(dec, item: item) }
+                        }
+                    }
+                }
+                .padding(.top, 6)
+            }
+            .font(.subheadline)
+        }
+    }
+
+    // 링크 카드는 `ReviewLinkCard`에서 처리한다(https 웹 미리보기 + http·커스텀 딥 링크 열기·주소 분해).
 
     @ViewBuilder private func details(_ item: ReviewItem) -> some View {
         if let summary = item.summary {
@@ -168,7 +370,7 @@ struct ReviewDetailView: View {
         if let decision = item.decision {
             VStack(alignment: .leading, spacing: 6) {
                 Text("답").font(.headline)
-                decisionRow(decision)
+                decisionRow(decision, item: item)
                 if let delivery = item.delivery, let text = ReviewWords.delivery(delivery) {
                     Text(text).font(.footnote).foregroundStyle(delivery.state == .failed ? .orange : .secondary)
                 }
@@ -177,7 +379,7 @@ struct ReviewDetailView: View {
         if !item.history.isEmpty {
             DisclosureGroup("이전 답 \(item.history.count)개") {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(item.history.enumerated()), id: \.offset) { _, decision in decisionRow(decision) }
+                    ForEach(Array(item.history.enumerated()), id: \.offset) { _, decision in decisionRow(decision, item: item) }
                 }
             }
         }
@@ -186,7 +388,8 @@ struct ReviewDetailView: View {
     private func noteAndDraftStatus(_ item: ReviewItem) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("전체 메모").font(.headline)
+                Text(isChoiceMode ? "메모 남기기(선택)" : "전체 메모")
+                    .font(isChoiceMode ? .subheadline.weight(.medium) : .headline)
                 Spacer()
                 if draft.isSavingDraft {
                     ProgressView().controlSize(.mini)
@@ -199,7 +402,7 @@ struct ReviewDetailView: View {
                     get: { draft.note },
                     set: { draft.note = $0; draft.scheduleAutosave(item: item, model: model) }
                 ), axis: .vertical)
-                .lineLimit(2...5)
+                .lineLimit(isChoiceMode ? 1...3 : 2...5)
                 .textFieldStyle(.roundedBorder)
             } else if !draft.note.isEmpty {
                 Text(draft.note).foregroundStyle(.secondary)
@@ -207,9 +410,17 @@ struct ReviewDetailView: View {
         }
     }
 
-    private func decisionRow(_ decision: ReviewDecision) -> some View {
+    private func decisionRow(_ decision: ReviewDecision, item: ReviewItem) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("\(ReviewWords.decision(decision.decision)) · 수정본 \(String(decision.revision)) · \(decision.deviceName)")
+            if let selections = decision.selections, !selections.isEmpty {
+                let labels = item.selectedOptionLabels(from: selections)
+                if !labels.isEmpty {
+                    Text("선택: \(labels.joined(separator: ", "))")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(PhoneTheme.tint)
+                }
+            }
             if !decision.note.isEmpty { Text(decision.note).foregroundStyle(.secondary).textSelection(.enabled) }
             if let date = decision.decidedAtDate { Text(date, format: .dateTime).font(.caption).foregroundStyle(.secondary) }
         }
@@ -222,36 +433,66 @@ struct ReviewDetailView: View {
             mediaDecisions: draft.mediaDecisions,
             selections: draft.selections
         )
-        let canDirectRevise = ReviewRules.canRevise(
-            note: draft.note,
-            annotations: draft.annotations,
-            checklist: draft.checklist,
-            mediaDecisions: draft.mediaDecisions,
-            item: item
-        )
 
-        return VStack(spacing: 6) {
-            if !blockers.isEmpty, let first = blockers.first {
-                Label(first, systemImage: "exclamationmark.circle")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .lineLimit(1)
-            }
-            HStack(spacing: 10) {
-                Button { send(item, .hold, note: draft.note) } label: { Text("보류").frame(maxWidth: .infinity) }
+        return VStack(spacing: 8) {
+            if isChoiceMode, let choiceGroup = item.primaryChoiceGroup {
+                let picked = selectedChoiceOption(in: choiceGroup)
+                let nonChoiceBlockers = blockers.filter { !$0.contains(choiceGroup.title) }
+                if !nonChoiceBlockers.isEmpty, let first = nonChoiceBlockers.first {
+                    Label(first, systemImage: "exclamationmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                }
+                Button {
+                    send(item, .approve, note: draft.note)
+                } label: {
+                    Text(picked.map { String(localized: "‘\($0.label)’ 채택") } ?? String(localized: "후보를 먼저 골라주세요"))
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(picked == nil || !blockers.isEmpty || sending)
+
+                HStack(spacing: 10) {
+                    Button { showsRevise = true } label: {
+                        Text("모두 별로 · 수정 요청").frame(maxWidth: .infinity)
+                    }
                     .buttonStyle(.bordered)
-                Button { showsRevise = true } label: { Text("수정 요청").frame(maxWidth: .infinity) }
+                    .controlSize(.regular)
+
+                    Button { send(item, .hold, note: draft.note) } label: {
+                        Text("보류").frame(maxWidth: .infinity)
+                    }
                     .buttonStyle(.bordered)
-                Button { send(item, .approve, note: draft.note) } label: { Text("승인").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!blockers.isEmpty)
+                    .controlSize(.regular)
+                }
+                .disabled(sending)
+            } else {
+                if !blockers.isEmpty, let first = blockers.first {
+                    Label(first, systemImage: "exclamationmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                }
+                HStack(spacing: 10) {
+                    Button { send(item, .hold, note: draft.note) } label: { Text("보류").frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered)
+                    Button { showsRevise = true } label: { Text("수정 요청").frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered)
+                    Button { send(item, .approve, note: draft.note) } label: { Text("승인").frame(maxWidth: .infinity) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!blockers.isEmpty)
+                }
+                .controlSize(.large)
+                .disabled(sending)
             }
-            .controlSize(.large)
-            .disabled(sending)
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
-        .background(.bar)
+        .background(.regularMaterial)
+        .overlay(alignment: .top) { Divider() }
         .overlay(alignment: .top) { if sending { ProgressView().offset(y: -18) } }
     }
 
@@ -266,6 +507,25 @@ struct ReviewDetailView: View {
 
         return NavigationStack {
             Form {
+                if isChoiceMode {
+                    Section("빠른 입력") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach([String(localized: "모두 부자연스러움"), String(localized: "다시 만들어 주세요")], id: \.self) { phrase in
+                                    Button(phrase) {
+                                        if draft.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                            draft.note = phrase
+                                        } else {
+                                            draft.note += "\n\(phrase)"
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                            }
+                        }
+                    }
+                }
                 Section {
                     TextEditor(text: $draft.note).frame(minHeight: 140)
                 } header: {
@@ -322,5 +582,105 @@ struct ReviewDetailView: View {
                 notice = message
             }
         }
+    }
+}
+
+/// 검토 링크 카드: `https://`는 임시 웹 미리보기와 함께, `http://`·커스텀 앱 딥 링크(`앱스킴://…`)는 웹 뷰 없이 열기·복사·공유·주소 구성 분해로 보여 준다.
+private struct ReviewLinkCard: View {
+    let raw: String
+    let url: URL
+    let extraBlockedHosts: [String]
+
+    @Environment(\.openURL) private var openURL
+    @State private var openFailed = false
+    @State private var copied = false
+
+    private var isHTTPS: Bool { ReviewRules.isHTTPSReviewURL(raw) }
+    private var isWeb: Bool { ReviewRules.isWebReviewURL(raw) }
+    private var components: URLComponents? { URLComponents(url: url, resolvingAgainstBaseURL: false) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if isHTTPS {
+                ReviewExternalWebView(url: url, extraBlockedHosts: extraBlockedHosts)
+                    .frame(height: 360)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            } else {
+                Label(isWeb ? "외부 웹 주소" : "앱 딥 링크", systemImage: isWeb ? "safari" : "arrow.up.forward.app")
+                    .font(.headline)
+                Text(raw)
+                    .font(.callout.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    openFailed = false
+                    openURL(url) { accepted in openFailed = !accepted }
+                } label: {
+                    Label(isWeb ? "Safari에서 열기" : "앱에서 열기", systemImage: isWeb ? "safari" : "arrow.up.forward.app")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                ShareLink(item: url) {
+                    Label("공유", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    UIPasteboard.general.string = raw
+                    copied = true
+                } label: {
+                    Label(copied ? "복사함" : "주소 복사", systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            if openFailed {
+                Label("이 주소를 열 수 있는 앱이 없습니다. 그 스킴을 쓰는 앱이 설치돼 있는지 확인하세요.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+
+            if let components {
+                let parts: [(String, String?)] = [
+                    (String(localized: "스킴"), components.scheme),
+                    (String(localized: "호스트"), components.host),
+                    (String(localized: "포트"), components.port.map(String.init)),
+                    (String(localized: "경로"), components.path.isEmpty ? nil : components.path),
+                    (String(localized: "프래그먼트"), components.fragment),
+                ].filter { $0.1?.isEmpty == false }
+                let queryItems = components.queryItems ?? []
+                if !parts.isEmpty || !queryItems.isEmpty {
+                    DisclosureGroup("주소 구성") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(parts, id: \.0) { label, value in
+                                LabeledContent(label) {
+                                    Text(value ?? "")
+                                        .font(.caption.monospaced())
+                                        .textSelection(.enabled)
+                                }
+                            }
+                            ForEach(Array(queryItems.enumerated()), id: \.offset) { _, item in
+                                LabeledContent("?\(item.name)") {
+                                    Text(item.value ?? String(localized: "(값 없음)"))
+                                        .font(.caption.monospaced())
+                                        .textSelection(.enabled)
+                                }
+                            }
+                        }
+                        .font(.caption)
+                        .padding(.top, 4)
+                    }
+                    .font(.caption)
+                }
+            }
+        }
+        .padding(isHTTPS ? 0 : 12)
+        .background(isHTTPS ? Color.clear : Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
     }
 }

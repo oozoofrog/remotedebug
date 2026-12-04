@@ -23,9 +23,12 @@ public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable 
         }
     }
 
-    /// 매일 쓰는 화면: 앱, 보낸 파일, 검토, 기기.
+    /// 매일 쓰는 화면: 앱, 검토, 기기(파일 공유는 `FilesFeature.isEnabled`일 때만 표시).
     static var daily: [SidebarItem] {
-        [.apps, .files] + (ReviewFeature.isEnabled ? [.reviews] : []) + [.devices]
+        [.apps]
+            + (FilesFeature.isEnabled ? [.files] : [])
+            + (ReviewFeature.isEnabled ? [.reviews] : [])
+            + [.devices]
     }
     /// 가끔 보는 화면: 기록과 연결 상태. 에이전트 요청은 기능을 켰을 때만 보인다.
     static var occasional: [SidebarItem] {
@@ -114,39 +117,14 @@ public struct RootView: View {
                     .padding(10)
             }
         } detail: {
-            detail
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    VStack(spacing: 0) {
-                        if let request = Self.noticeRequest(model: model, selection: selection, showingPairing: showingPairing) {
-                            PairRequestNotice(request: request) { selection = .devices }
-                        }
-                        // 빌드 화면의 시작하기 카드가 같은 원인과 버튼을 보여 주는 동안에는 띄우지 않는다.
-                        if SharingIssueBanner.shows(model.guidance, selection: selection),
-                           !(selection == .apps && SetupChecklistCard.coversSharing(model, hidden: checklistHidden)) {
-                            SharingIssueBanner(guidance: model.guidance)
-                        }
-                        if let message = model.lastError {
-                            ErrorBanner(message: message) { model.lastError = nil }
-                        }
-                        if model.isMigratingFeedbackKeys || model.diagnosticsImports > 0 {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                if model.isMigratingFeedbackKeys {
-                                    Text("기존 진단 키를 이전하는 중… 키체인 접근 요청이 표시되면 응답하세요.")
-                                } else {
-                                    Text("암호화된 진단을 복호화하는 중…")
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
-                        }
-                        if !model.diagnosticsImportErrors.isEmpty {
-                            ErrorBanner(message: model.diagnosticsImportErrors.joined(separator: "\n")) {
-                                model.diagnosticsImportErrors.removeAll()
-                            }
-                        }
-                    }
+            GeometryReader { proxy in
+                VStack(spacing: 0) {
+                    topNoticeBanners
+                    detail
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+            }
         }
         .fileImporter(isPresented: $showingImporter, allowedContentTypes: BuildFileTypes.importable,
                       allowsMultipleSelection: true) { result in
@@ -212,6 +190,39 @@ public struct RootView: View {
 
     private var importer: ImportQueue.Importer {
         { [model] url, mode in await model.importBuild(url, mode: mode) }
+    }
+
+    @ViewBuilder private var topNoticeBanners: some View {
+        VStack(spacing: 0) {
+            if let request = Self.noticeRequest(model: model, selection: selection, showingPairing: showingPairing) {
+                PairRequestNotice(request: request) { selection = .devices }
+            }
+            // 빌드 화면의 시작하기 카드가 같은 원인과 버튼을 보여 주는 동안에는 띄우지 않는다.
+            if SharingIssueBanner.shows(model.guidance, selection: selection),
+               !(selection == .apps && SetupChecklistCard.coversSharing(model, hidden: checklistHidden)) {
+                SharingIssueBanner(guidance: model.guidance)
+            }
+            if let message = model.lastError {
+                ErrorBanner(message: message) { model.lastError = nil }
+            }
+            if model.isMigratingFeedbackKeys || model.diagnosticsImports > 0 {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    if model.isMigratingFeedbackKeys {
+                        Text("기존 진단 키를 이전하는 중… 키체인 접근 요청이 표시되면 응답하세요.")
+                    } else {
+                        Text("암호화된 진단을 복호화하는 중…")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+            }
+            if !model.diagnosticsImportErrors.isEmpty {
+                ErrorBanner(message: model.diagnosticsImportErrors.joined(separator: "\n")) {
+                    model.diagnosticsImportErrors.removeAll()
+                }
+            }
+        }
     }
 
     @ViewBuilder private var detail: some View {
@@ -350,7 +361,7 @@ struct PairRequestNotice: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.bar)
+        .background(.bar, ignoresSafeAreaEdges: [])
         .overlay(alignment: .bottom) { Divider() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("페어링 요청")
@@ -413,7 +424,10 @@ struct StopSharingMenu: View {
     }
 
     static func confirmationMessage(installs: Int) -> String {
-        String(localized: "iPhone이 받고 있는 설치 \(installs)건이 끊깁니다. 공유를 다시 시작할 때까지 iPhone에서 빌드와 파일을 받을 수 없습니다.")
+        if FilesFeature.isEnabled {
+            return String(localized: "iPhone이 받고 있는 설치 \(installs)건이 끊깁니다. 공유를 다시 시작할 때까지 iPhone에서 빌드와 파일을 받을 수 없습니다.")
+        }
+        return String(localized: "iPhone이 받고 있는 설치 \(installs)건이 끊깁니다. 공유를 다시 시작할 때까지 iPhone에서 빌드와 검토 항목을 받을 수 없습니다.")
     }
 }
 
@@ -474,7 +488,7 @@ struct SharingIssueBanner: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.bar)
+        .background(.bar, ignoresSafeAreaEdges: [])
         .overlay(alignment: .bottom) { Divider() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("공유 문제")
@@ -599,7 +613,7 @@ struct ErrorBanner: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.bar)
+        .background(.bar, ignoresSafeAreaEdges: [])
         .overlay(alignment: .bottom) { Divider() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("오류")

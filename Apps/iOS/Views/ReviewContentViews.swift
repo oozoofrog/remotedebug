@@ -13,9 +13,19 @@ struct ReviewMediaViewerSection: View {
     let media: ReviewMedia
     let revision: Int?
     @Bindable var draft: iOSReviewDraftState
+    var allowsFullScreen: Bool = true
+
+    @State private var quickLookURL: URL?
 
     private var effectiveRevision: Int { revision ?? item.revision }
     private var mediaTaskID: String { "\(item.id)-\(media.id)-\(media.sha256)-\(effectiveRevision)" }
+
+    private var localMediaURL: URL? {
+        if case .ready(let url) = model.reviewMediaState(for: item, media: media, revision: revision) {
+            return url
+        }
+        return model.cachedReviewMediaURL(for: item, media: media, revision: revision)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -38,9 +48,21 @@ struct ReviewMediaViewerSection: View {
                     ReviewGenericFileSection(model: model, item: item, media: media, revision: revision)
                 }
             }
-            if item.state.isOpen {
-                HStack {
-                    Spacer()
+            HStack(spacing: 10) {
+                if isAvailableInSelectedRevision && media.kind != .file {
+                    exportControls
+                }
+                if allowsFullScreen && isAvailableInSelectedRevision && item.inspectableMedia.count > 1
+                    && media.kind != .video && media.kind != .image {
+                    Button {
+                        draft.isFullScreenGallery = true
+                    } label: {
+                        Label("전체 화면", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+                    .font(.caption)
+                }
+                Spacer()
+                if item.state.isOpen && item.effectiveMode != .choice {
                     Button("이 첨부에 코멘트") {
                         draft.beginAnnotation(mediaId: media.id, anchor: .media())
                     }
@@ -49,6 +71,42 @@ struct ReviewMediaViewerSection: View {
             }
         }
         .id(mediaTaskID)
+        .sheet(isPresented: Binding(get: { quickLookURL != nil }, set: { if !$0 { quickLookURL = nil } })) {
+            if let quickLookURL {
+                iOSQuickLookSheet(url: quickLookURL)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var exportControls: some View {
+        if let url = localMediaURL {
+            ShareLink(item: url) {
+                Label("공유·저장", systemImage: "square.and.arrow.up")
+            }
+            .font(.caption)
+            Button {
+                quickLookURL = url
+            } label: {
+                Label("미리보기", systemImage: "eye")
+            }
+            .font(.caption)
+        } else if case .downloading(let received, let total) = model.reviewMediaState(for: item, media: media, revision: revision) {
+            HStack(spacing: 6) {
+                ProgressView(value: Double(received), total: Double(max(total, 1)))
+                    .frame(width: 60)
+                Text("저장 중")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } else if media.kind == .video || media.kind == .audio {
+            Button {
+                Task { await model.loadReviewMedia(item, media, revision: revision) }
+            } label: {
+                Label("공유용 파일 받기", systemImage: "arrow.down.circle")
+            }
+            .font(.caption)
+        }
     }
 
     private var isAvailableInSelectedRevision: Bool {
@@ -73,9 +131,7 @@ private struct ReviewPlayableSection: View {
     @State private var cues: [WebVTT.Cue] = []
     @State private var subtitleError: String?
     @State private var showsCaptions = true
-    /// 전체 화면 동안에는 같은 `MediaPlayback`을 덮개 화면이 쓰고, 안쪽 플레이어는 자리 표시로 바꾼다.
-    @State private var isFullScreen = false
-    /// 재생을 준비한 `taskKey`. 전체 화면에서 돌아올 때 `.task`가 다시 돌아도 재생을 새로 만들지 않는다.
+    /// 재생을 준비한 `taskKey`. 전체 화면에서 돌아올 때 다시 연결한다.
     @State private var preparedKey: String?
     @State private var subtitlesKey: String?
 
@@ -98,7 +154,10 @@ private struct ReviewPlayableSection: View {
                     source: isSaved ? .local : .streaming,
                     cues: cues,
                     showsCaptions: $showsCaptions,
-                    isFullScreen: $isFullScreen,
+                    isFullScreen: Binding(
+                        get: { draft.isFullScreenGallery },
+                        set: { opening in if opening { openGallery() } }
+                    ),
                     fullScreenAccessibilityID: "review.video.fullscreen",
                     height: MediaHeight.video.value(compact: 260, for: sizeClass),
                     retry: retry
@@ -112,16 +171,30 @@ private struct ReviewPlayableSection: View {
                 sourceBar
                 audioBox
             }
-            if item.state.isOpen && playback.player != nil {
-                HStack {
+            if playback.player != nil {
+                HStack(spacing: 10) {
                     Text(WebVTT.format(current))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("현재 시점에 코멘트") {
-                        draft.beginAnnotation(mediaId: media.id, anchor: .timecode(current))
+                    Button {
+                        playback.toggleLoop()
+                    } label: {
+                        Label("반복", systemImage: "repeat")
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .foregroundStyle(playback.isLooping ? .white : .secondary)
+                            .background(playback.isLooping ? PhoneTheme.tint : Color.secondary.opacity(0.14), in: Capsule())
                     }
-                    .font(.subheadline)
+                    .buttonStyle(.plain)
+                    .accessibilityValue(playback.isLooping ? Text("켬") : Text("끔"))
+                    Spacer()
+                    if item.state.isOpen && item.effectiveMode != .choice {
+                        Button("현재 시점에 코멘트") {
+                            draft.beginAnnotation(mediaId: media.id, anchor: .timecode(current))
+                        }
+                        .font(.subheadline)
+                    }
                 }
             }
             if !cues.isEmpty {
@@ -153,9 +226,15 @@ private struct ReviewPlayableSection: View {
                 playback.switchToLocal(url)
             }
         }
-        .onChange(of: taskKey) {
-            // 첨부·수정본이 바뀌면 전체 화면을 닫는다. `prepare`가 이전 재생을 멈추고 임대를 돌려준다.
-            isFullScreen = false
+        .onChange(of: playback.isPlaying, initial: true) { _, playing in
+            if !draft.isFullScreenGallery {
+                draft.isMediaCurrentlyPlaying = playing
+            }
+        }
+        .onChange(of: draft.isFullScreenGallery) { _, isOpen in
+            if !isOpen {
+                Task { await prepare(force: true) }
+            }
         }
         .onChange(of: draft.pendingSeekTime) { _, seek in
             guard let seek, draft.pendingSeekMediaID == nil || draft.pendingSeekMediaID == media.id else { return }
@@ -164,25 +243,18 @@ private struct ReviewPlayableSection: View {
             draft.pendingSeekMediaID = nil
         }
         .onDisappear {
-            // 전체 화면 덮개를 띄우면 이 뷰도 사라진 것으로 알린다. 그때는 재생과 스트림 임대를 그대로 둔다.
-            // 덮개가 열린 채 이 뷰가 화면 구조에서 빠지면 `MediaPlayback`의 deinit이 재생을 멈추고 임대를 돌려준다.
-            guard !isFullScreen else { return }
             playback.stop()
             preparedKey = nil
         }
-        .fullScreenCover(isPresented: $isFullScreen) {
-            MediaFullScreenPlayer(
-                playback: playback,
-                title: media.displayName,
-                source: isSaved ? .local : .streaming,
-                cues: cues,
-                showsCaptions: $showsCaptions,
-                retry: retry,
-                onClose: { isFullScreen = false }
-            ) {
-                overlaySaveControl
-            }
-        }
+    }
+
+    private func openGallery() {
+        draft.handoffMediaID = media.id
+        draft.handoffTime = playback.current
+        draft.handoffWasPlaying = playback.isPlaying
+        playback.stop()
+        preparedKey = nil
+        draft.isFullScreenGallery = true
     }
 
     /// 동영상 위의 저장 단추·진행. 저장했으면 보이지 않는다.
@@ -265,13 +337,20 @@ private struct ReviewPlayableSection: View {
     }
 
     /// 저장된 파일이 있으면 그것을, 없으면 Mac에서 바로 스트리밍해 재생을 준비한다.
-    /// 같은 `taskKey`로 이미 준비했으면(전체 화면에서 돌아옴) 재생 위치를 지키려고 다시 만들지 않는다.
+    /// 전체 화면 갤러리가 열려 있는 동안에는 이중 플레이어·임대를 만들지 않는다.
     private func prepare(force: Bool = false) async {
+        guard !draft.isFullScreenGallery else {
+            playback.stop()
+            preparedKey = nil
+            return
+        }
         if force || preparedKey != taskKey || playback.player == nil {
             playback.stop()
             cues = []
             subtitleError = nil
             subtitlesKey = nil
+            playback.setLooping(draft.effectiveLooping(for: media))
+            playback.onUserToggleLoop = { draft.loopPlaybackOverride = $0 }
             if let local = model.cachedReviewMediaURL(for: item, media: media, revision: revision) {
                 playback.playLocal(local)
             } else {
@@ -279,6 +358,18 @@ private struct ReviewPlayableSection: View {
                 playback.stream(MediaStreamLoader.make(model: model, target: target))
             }
             preparedKey = taskKey
+            if draft.handoffMediaID == media.id {
+                let seekTime = draft.handoffTime
+                let resume = draft.handoffWasPlaying
+                draft.handoffMediaID = nil
+                draft.handoffTime = nil
+                draft.handoffWasPlaying = false
+                if let seekTime, seekTime > 0 { playback.seek(to: seekTime, precise: true) }
+                if resume { playback.play() }
+            } else if draft.shouldAutoplayOnMediaSwitch {
+                draft.shouldAutoplayOnMediaSwitch = false
+                playback.play()
+            }
         }
         guard subtitlesKey != taskKey else { return }
         if let subtitle = item.subtitles(for: media).first {
@@ -359,7 +450,6 @@ private struct ReviewImageSection: View {
     let revision: Int?
     @Bindable var draft: iOSReviewDraftState
 
-    @State private var zoomed = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var pinMode = false
     @State private var compareRevision: Int?
@@ -377,7 +467,7 @@ private struct ReviewImageSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                if item.state.isOpen {
+                if item.state.isOpen && item.effectiveMode != .choice {
                     Toggle(isOn: $pinMode) {
                         Label("좌표 코멘트 찍기", systemImage: "mappin.and.ellipse")
                     }
@@ -394,7 +484,7 @@ private struct ReviewImageSection: View {
                     }
                     .font(.caption)
                 }
-                Button { zoomed = true } label: {
+                Button { draft.isFullScreenGallery = true } label: {
                     Label("확대", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
                 .font(.caption)
@@ -407,17 +497,6 @@ private struct ReviewImageSection: View {
                 }
             } else {
                 imageCard(title: nil, target: media, targetRevision: revision, interactive: true)
-            }
-        }
-        .fullScreenCover(isPresented: $zoomed) {
-            NavigationStack {
-                ZoomableImageView(url: readyURL(media, rev: revision))
-                    .background(Color.black)
-                    .navigationTitle(media.displayName)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) { Button("닫기") { zoomed = false } }
-                    }
             }
         }
     }
@@ -465,6 +544,11 @@ private struct ReviewImageSection: View {
             .frame(height: MediaHeight.image.value(compact: 260, for: sizeClass))
             .frame(maxWidth: .infinity)
             .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                guard interactive, !pinMode else { return }
+                draft.isFullScreenGallery = true
+            }
             .task(id: taskKey) { await model.loadReviewMedia(item, target, revision: targetRevision) }
         }
     }
@@ -477,21 +561,79 @@ private struct ReviewImageSection: View {
 
 private struct ZoomableImageView: View {
     let url: URL?
+    var isActive: Bool = true
+    var onZoomChanged: (Bool) -> Void = { _ in }
+    var onSingleTap: () -> Void = {}
+
     @State private var scale: CGFloat = 1
     @State private var base: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var dragBase: CGSize = .zero
+
+    private var panGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { val in
+                guard scale > 1.01 else { return }
+                offset = CGSize(width: dragBase.width + val.translation.width, height: dragBase.height + val.translation.height)
+            }
+            .onEnded { _ in dragBase = offset }
+    }
 
     var body: some View {
-        if let url, let img = UIImage(contentsOfFile: url.path) {
-            Image(uiImage: img)
-                .resizable()
-                .scaledToFit()
-                .scaleEffect(scale)
-                .gesture(MagnifyGesture()
-                    .onChanged { scale = min(max(base * $0.magnification, 1), 6) }
-                    .onEnded { _ in base = scale })
-                .onTapGesture(count: 2) { scale = scale > 1 ? 1 : 2.5; base = scale }
-        } else {
-            ProgressView().tint(.white)
+        Group {
+            if let url, let img = UIImage(contentsOfFile: url.path) {
+                let imageView = Image(uiImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .scaleEffect(scale)
+                    .offset(offset)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        let next: CGFloat = scale > 1.01 ? 1 : 2.5
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            scale = next
+                            base = next
+                            if next == 1 {
+                                offset = .zero
+                                dragBase = .zero
+                            }
+                        }
+                    }
+                    .onTapGesture {
+                        onSingleTap()
+                    }
+                    .gesture(
+                        MagnifyGesture()
+                            .onChanged { scale = min(max(base * $0.magnification, 1), 6) }
+                            .onEnded { _ in
+                                base = scale
+                                if scale <= 1.01 {
+                                    scale = 1
+                                    base = 1
+                                    offset = .zero
+                                    dragBase = .zero
+                                }
+                            }
+                    )
+                if scale > 1.01 {
+                    imageView.gesture(panGesture)
+                } else {
+                    imageView
+                }
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .onChange(of: scale) { _, next in
+            onZoomChanged(next > 1.01)
+        }
+        .onChange(of: isActive) { _, active in
+            if !active {
+                scale = 1
+                base = 1
+                offset = .zero
+                dragBase = .zero
+            }
         }
     }
 }
@@ -813,5 +955,674 @@ private struct iOSQuickLookSheet: UIViewControllerRepresentable {
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
             url as NSURL
         }
+    }
+}
+
+// MARK: - 전체 화면 좌우 스와이프 갤러리
+
+/// 여러 검토 컨텐츠(동영상·이미지·오디오·문서·웹 번들)를 전체 화면에서 좌우 스와이프로 넘겨 보고 즉시 후보 선택·무한 반복 재생한다.
+struct ReviewFullScreenGallery: View {
+    let model: ClientModel
+    let item: ReviewItem
+    let mediaList: [ReviewMedia]
+    let revision: Int?
+    @Bindable var draft: iOSReviewDraftState
+    let onClose: () -> Void
+
+    @State private var currentMediaID: String
+    @State private var hudVisible = true
+    @State private var orientationToken: UUID?
+    @State private var isZoomedImage = false
+    @State private var registeredStop: (id: String, action: () -> Void)?
+
+    init(
+        model: ClientModel,
+        item: ReviewItem,
+        mediaList: [ReviewMedia],
+        revision: Int?,
+        draft: iOSReviewDraftState,
+        onClose: @escaping () -> Void
+    ) {
+        self.model = model
+        self.item = item
+        self.mediaList = mediaList
+        self.revision = revision
+        self.draft = draft
+        self.onClose = onClose
+        let initial = draft.selectedMediaID.flatMap { id in mediaList.contains { $0.id == id } ? id : nil }
+            ?? mediaList.first?.id
+            ?? ""
+        _currentMediaID = State(initialValue: initial)
+    }
+
+    private var currentIndex: Int {
+        mediaList.firstIndex(where: { $0.id == currentMediaID }) ?? 0
+    }
+
+    private var currentMedia: ReviewMedia? {
+        mediaList.first(where: { $0.id == currentMediaID }) ?? mediaList.first
+    }
+
+    private var activeChoicePair: (group: ReviewOptionGroup, option: ReviewOption)? {
+        guard item.effectiveMode == .choice,
+              let group = item.primaryChoiceGroup,
+              let media = currentMedia,
+              let option = item.option(forMediaID: media.id, in: group) else { return nil }
+        return (group, option)
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            if mediaList.isEmpty {
+                Button("닫기", action: close)
+                    .buttonStyle(.borderedProminent)
+            } else {
+                TabView(selection: $currentMediaID) {
+                    ForEach(mediaList) { media in
+                        pageView(for: media)
+                            .tag(media.id)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .ignoresSafeArea()
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 45).onEnded { value in
+                        guard !isZoomedImage,
+                              value.translation.height > 110,
+                              abs(value.translation.height) > abs(value.translation.width) * 1.6 else { return }
+                        close()
+                    }
+                )
+            }
+
+            if hudVisible {
+                VStack(spacing: 0) {
+                    galleryTopBar
+                    Spacer(minLength: 0)
+                    galleryBottomBar
+                }
+                .transition(.opacity)
+            }
+        }
+        .background { keyboardShortcuts }
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+        .animation(.easeInOut(duration: 0.2), value: hudVisible)
+        .onAppear {
+            if orientationToken == nil {
+                orientationToken = VideoOrientationLock.shared.beginFullscreen()
+            }
+        }
+        .onDisappear {
+            if let registeredStop, registeredStop.id == currentMediaID {
+                registeredStop.action()
+            }
+            releaseOrientation()
+        }
+        .onChange(of: currentMediaID) { _, nextID in
+            isZoomedImage = false
+            draft.selectedMediaID = nextID
+        }
+    }
+
+    @ViewBuilder
+    private func pageView(for media: ReviewMedia) -> some View {
+        let isActive = currentMediaID == media.id
+        switch media.kind {
+        case .video:
+            ReviewFullScreenVideoPage(
+                model: model,
+                item: item,
+                media: media,
+                revision: revision,
+                draft: draft,
+                isActive: isActive,
+                hudVisible: $hudVisible,
+                registerStopHandler: { handler in
+                    registeredStop = (media.id, handler)
+                }
+            )
+        case .image:
+            ReviewFullScreenImagePage(
+                model: model,
+                item: item,
+                media: media,
+                revision: revision,
+                isActive: isActive,
+                isZoomed: $isZoomedImage,
+                onSingleTap: { hudVisible.toggle() }
+            )
+        case .audio:
+            ReviewFullScreenAudioPage(
+                model: model,
+                item: item,
+                media: media,
+                revision: revision,
+                draft: draft,
+                isActive: isActive,
+                registerStopHandler: { handler in
+                    registeredStop = (media.id, handler)
+                }
+            )
+        default:
+            ScrollView {
+                ReviewMediaViewerSection(
+                    model: model,
+                    item: item,
+                    media: media,
+                    revision: revision,
+                    draft: draft,
+                    allowsFullScreen: false
+                )
+                .padding()
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 16)
+                .padding(.top, 72)
+                .padding(.bottom, 100)
+            }
+            .onAppear {
+                if isActive { registeredStop = nil }
+            }
+        }
+    }
+
+    private var galleryTopBar: some View {
+        HStack(spacing: 8) {
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.white)
+            .accessibilityIdentifier("media.fullscreen.close")
+            .accessibilityLabel(Text("닫기"))
+
+            if let media = currentMedia {
+                Text(media.displayName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+
+            if mediaList.count > 1 {
+                Text("\(String(currentIndex + 1)) / \(String(mediaList.count))")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.white.opacity(0.18), in: Capsule())
+            }
+
+            Spacer(minLength: 8)
+
+            if !VideoOrientationLock.shared.isPad {
+                Button {
+                    VideoOrientationLock.shared.toggleOrientation()
+                } label: {
+                    Image(systemName: "rotate.right")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .accessibilityIdentifier("media.fullscreen.rotate")
+                .accessibilityLabel(Text("화면 회전"))
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            LinearGradient(colors: [.black.opacity(0.72), .clear], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: .top)
+        )
+    }
+
+    @ViewBuilder
+    private var galleryBottomBar: some View {
+        let showsBottomChrome = activeChoicePair != nil || mediaList.count > 1
+        if showsBottomChrome {
+            VStack(spacing: 10) {
+                if item.state.isOpen, let pair = activeChoicePair {
+                    let chosen = (draft.selections[pair.group.id] ?? []).contains(pair.option.id)
+                    Button {
+                        draft.toggleOption(pair.option.id, in: pair.group) {
+                            draft.scheduleAutosave(item: item, model: model)
+                        }
+                    } label: {
+                        Label(
+                            chosen ? String(localized: "선택됨 — \(pair.option.label)") : String(localized: "이 후보 선택 — \(pair.option.label)"),
+                            systemImage: chosen ? "checkmark.circle.fill" : "circle"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(chosen ? Color.green : PhoneTheme.tint, in: Capsule())
+                        .shadow(color: .black.opacity(0.4), radius: 4)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if mediaList.count > 1 {
+                    HStack(spacing: 16) {
+                        Button { stepPage(-1) } label: {
+                            Image(systemName: "chevron.left.circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(.white.opacity(currentIndex > 0 ? 0.92 : 0.3))
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(currentIndex <= 0)
+                        .accessibilityLabel(Text("이전 첨부"))
+
+                        HStack(spacing: 6) {
+                            ForEach(Array(mediaList.enumerated()), id: \.element.id) { idx, media in
+                                Circle()
+                                    .fill(idx == currentIndex ? Color.white : Color.white.opacity(0.35))
+                                    .frame(width: idx == currentIndex ? 8 : 6, height: idx == currentIndex ? 8 : 6)
+                                    .onTapGesture {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            currentMediaID = media.id
+                                        }
+                                    }
+                            }
+                        }
+
+                        Button { stepPage(1) } label: {
+                            Image(systemName: "chevron.right.circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(.white.opacity(currentIndex < mediaList.count - 1 ? 0.92 : 0.3))
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(currentIndex >= mediaList.count - 1)
+                        .accessibilityLabel(Text("다음 첨부"))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.bottom, currentMedia?.kind == .video ? 62 : 14)
+            .padding(.top, 16)
+            .background(
+                LinearGradient(colors: [.clear, .black.opacity(0.68)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+            )
+        }
+    }
+
+    private var keyboardShortcuts: some View {
+        ZStack {
+            Button("닫기", action: close)
+                .keyboardShortcut(.escape, modifiers: [])
+            Button("이전 첨부") { stepPage(-1) }
+                .keyboardShortcut(.leftArrow, modifiers: .command)
+            Button("다음 첨부") { stepPage(1) }
+                .keyboardShortcut(.rightArrow, modifiers: .command)
+        }
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func stepPage(_ delta: Int) {
+        let next = currentIndex + delta
+        guard mediaList.indices.contains(next) else { return }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            currentMediaID = mediaList[next].id
+        }
+    }
+
+    private func close() {
+        if let registeredStop, registeredStop.id == currentMediaID {
+            registeredStop.action()
+        }
+        registeredStop = nil
+        draft.selectedMediaID = currentMediaID
+        releaseOrientation()
+        onClose()
+    }
+
+    private func releaseOrientation() {
+        guard let token = orientationToken else { return }
+        orientationToken = nil
+        VideoOrientationLock.shared.endFullscreen(token)
+    }
+}
+
+private struct ReviewFullScreenVideoPage: View {
+    let model: ClientModel
+    let item: ReviewItem
+    let media: ReviewMedia
+    let revision: Int?
+    @Bindable var draft: iOSReviewDraftState
+    let isActive: Bool
+    @Binding var hudVisible: Bool
+    let registerStopHandler: (@escaping () -> Void) -> Void
+
+    @State private var playback = MediaPlayback()
+    @State private var cues: [WebVTT.Cue] = []
+    @State private var showsCaptions = true
+    @State private var gravity: AVLayerVideoGravity = .resizeAspect
+    @State private var isScrubbing = false
+    @State private var scrubbingTime: TimeInterval?
+
+    private var activeTaskKey: String { "\(item.id)-\(media.id)-\(media.sha256)-\(revision ?? item.revision)-\(isActive)" }
+    private var saveState: ReviewMediaState? { model.reviewMediaState(for: item, media: media, revision: revision) }
+    private var apiRevision: Int? { (revision == nil || revision == item.revision) ? nil : revision }
+
+    private var isSaved: Bool {
+        if playback.source == .local { return true }
+        if case .ready = saveState { return true }
+        return false
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if let player = playback.player, playback.failure == nil {
+                AVPlayerLayerView(player: player, videoGravity: gravity)
+            } else if playback.failure == nil && isActive {
+                ProgressView().tint(.white)
+            }
+
+            if showsCaptions, playback.failure == nil {
+                let text = WebVTT.active(cues, at: playback.current).map(\.text).joined(separator: "\n")
+                if !text.isEmpty {
+                    VStack {
+                        Spacer(minLength: 0)
+                        Text(text)
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, hudVisible ? 120 : 20)
+                    .allowsHitTesting(false)
+                }
+            }
+
+            if hudVisible, playback.failure == nil {
+                ZStack {
+                    HStack(spacing: 36) {
+                        Button { skip(-10) } label: {
+                            Image(systemName: "gobackward.10")
+                                .font(.title2.weight(.semibold))
+                                .frame(width: 48, height: 48)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.5), radius: 2)
+                        .disabled(playback.player == nil)
+
+                        Button { playback.togglePlay() } label: {
+                            ZStack {
+                                Circle().fill(.black.opacity(0.5))
+                                if playback.player == nil || playback.isBuffering {
+                                    ProgressView().tint(.white)
+                                } else {
+                                    Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
+                                        .font(.title)
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                            .frame(width: 64, height: 64)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(playback.player == nil)
+
+                        Button { skip(10) } label: {
+                            Image(systemName: "goforward.10")
+                                .font(.title2.weight(.semibold))
+                                .frame(width: 48, height: 48)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.5), radius: 2)
+                        .disabled(playback.player == nil)
+                    }
+
+                    VStack {
+                        Spacer(minLength: 0)
+                        HStack(spacing: 10) {
+                            Text(MediaTransportControls.label(scrubbingTime ?? playback.current))
+                            Slider(
+                                value: Binding(get: { scrubbingTime ?? playback.current }, set: { val in
+                                    if isScrubbing { scrubbingTime = val } else { playback.seek(to: val) }
+                                }),
+                                in: 0...max(playback.duration ?? 0, 0.1),
+                                onEditingChanged: { editing in
+                                    isScrubbing = editing
+                                    if !editing, let target = scrubbingTime {
+                                        playback.seek(to: target)
+                                        scrubbingTime = nil
+                                    }
+                                }
+                            )
+                            .tint(.white)
+                            .disabled(playback.duration == nil)
+                            Text(playback.duration.map(MediaTransportControls.label) ?? "--:--")
+                            RepeatToggleButton(playback: playback) {}
+                            if !cues.isEmpty {
+                                Button {
+                                    showsCaptions.toggle()
+                                } label: {
+                                    Image(systemName: showsCaptions ? "captions.bubble.fill" : "captions.bubble")
+                                        .font(.body.weight(.semibold))
+                                        .frame(width: 36, height: 36)
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.white)
+                            }
+                        }
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                    }
+                }
+            }
+
+            if let failure = playback.failure {
+                VStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.title3).foregroundStyle(.orange)
+                    Text(failure).font(.footnote).foregroundStyle(.white).multilineTextAlignment(.center)
+                    Button("다시 시도") { Task { await activate() } }
+                        .buttonStyle(.borderedProminent)
+                }
+                .padding(14)
+                .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .ignoresSafeArea()
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            gravity = gravity == .resizeAspect ? .resizeAspectFill : .resizeAspect
+        }
+        .onTapGesture {
+            guard playback.failure == nil else { return }
+            hudVisible.toggle()
+        }
+        .task(id: activeTaskKey) {
+            if isActive {
+                await activate()
+            } else {
+                deactivate()
+            }
+        }
+        .onChange(of: saveState) { _, state in
+            if isActive, case .ready(let url) = state, playback.source == .streaming {
+                playback.switchToLocal(url)
+            }
+        }
+        .onChange(of: playback.isPlaying) { _, playing in
+            if isActive { draft.isMediaCurrentlyPlaying = playing }
+        }
+        .onDisappear {
+            playback.stop()
+        }
+    }
+
+    private func activate() async {
+        playback.stop()
+        cues = []
+        playback.setLooping(draft.effectiveLooping(for: media))
+        playback.onUserToggleLoop = { draft.loopPlaybackOverride = $0 }
+        if let local = model.cachedReviewMediaURL(for: item, media: media, revision: revision) {
+            playback.playLocal(local)
+        } else {
+            let target = MediaStreamTarget.reviewMedia(reviewID: item.id, revision: apiRevision, media: media)
+            playback.stream(MediaStreamLoader.make(model: model, target: target))
+        }
+        registerStopHandler {
+            draft.handoffMediaID = media.id
+            draft.handoffTime = playback.current
+            draft.handoffWasPlaying = playback.isPlaying
+            playback.stop()
+        }
+        if draft.handoffMediaID == media.id {
+            let seekTime = draft.handoffTime
+            let resume = draft.handoffWasPlaying
+            draft.handoffMediaID = nil
+            draft.handoffTime = nil
+            draft.handoffWasPlaying = false
+            if let seekTime, seekTime > 0 { playback.seek(to: seekTime, precise: true) }
+            if resume { playback.play() }
+        } else if draft.shouldAutoplayOnMediaSwitch {
+            draft.shouldAutoplayOnMediaSwitch = false
+            playback.play()
+        }
+
+        if let subtitle = item.subtitles(for: media).first {
+            await model.loadReviewMedia(item, subtitle, revision: revision)
+            if case .ready(let url) = model.reviewMediaState(for: item, media: subtitle, revision: revision),
+               let parsed = try? WebVTT.parse(String(contentsOf: url, encoding: .utf8)) {
+                cues = parsed
+            }
+        }
+    }
+
+    private func deactivate() {
+        if playback.player != nil {
+            draft.shouldAutoplayOnMediaSwitch = playback.isPlaying
+        }
+        playback.stop()
+    }
+
+    private func skip(_ delta: TimeInterval) {
+        guard playback.player != nil else { return }
+        var target = max(0, playback.current + delta)
+        if let duration = playback.duration { target = min(target, duration) }
+        playback.seek(to: target)
+    }
+}
+
+private struct ReviewFullScreenImagePage: View {
+    let model: ClientModel
+    let item: ReviewItem
+    let media: ReviewMedia
+    let revision: Int?
+    let isActive: Bool
+    @Binding var isZoomed: Bool
+    let onSingleTap: () -> Void
+
+    private var taskKey: String { "\(item.id)-\(media.id)-\(media.sha256)-\(revision ?? item.revision)" }
+    private var readyURL: URL? {
+        if case .ready(let url) = model.reviewMediaState(for: item, media: media, revision: revision) { return url }
+        return model.cachedReviewMediaURL(for: item, media: media, revision: revision)
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if let msg = failedMessage {
+                Label(msg, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.white)
+            } else {
+                ZoomableImageView(
+                    url: readyURL,
+                    isActive: isActive,
+                    onZoomChanged: { if isActive { isZoomed = $0 } },
+                    onSingleTap: onSingleTap
+                )
+            }
+        }
+        .ignoresSafeArea()
+        .task(id: taskKey) {
+            await model.loadReviewMedia(item, media, revision: revision)
+        }
+    }
+
+    private var failedMessage: String? {
+        if case .failed(let msg) = model.reviewMediaState(for: item, media: media, revision: revision) { return msg }
+        return nil
+    }
+}
+
+private struct ReviewFullScreenAudioPage: View {
+    let model: ClientModel
+    let item: ReviewItem
+    let media: ReviewMedia
+    let revision: Int?
+    @Bindable var draft: iOSReviewDraftState
+    let isActive: Bool
+    let registerStopHandler: (@escaping () -> Void) -> Void
+
+    @State private var playback = MediaPlayback()
+    private var activeTaskKey: String { "\(item.id)-\(media.id)-\(media.sha256)-\(revision ?? item.revision)-\(isActive)" }
+    private var apiRevision: Int? { (revision == nil || revision == item.revision) ? nil : revision }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "waveform")
+                .font(.system(size: 56))
+                .foregroundStyle(.white.opacity(0.85))
+            Text(media.displayName)
+                .font(.headline)
+                .foregroundStyle(.white)
+            if playback.player != nil {
+                MediaTransportControls(playback: playback)
+                    .padding(14)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(.horizontal, 24)
+            } else if isActive {
+                ProgressView().tint(.white)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: activeTaskKey) {
+            if isActive {
+                playback.stop()
+                playback.setLooping(draft.effectiveLooping(for: media))
+                playback.onUserToggleLoop = { draft.loopPlaybackOverride = $0 }
+                if let local = model.cachedReviewMediaURL(for: item, media: media, revision: revision) {
+                    playback.playLocal(local)
+                } else {
+                    let target = MediaStreamTarget.reviewMedia(reviewID: item.id, revision: apiRevision, media: media)
+                    playback.stream(MediaStreamLoader.make(model: model, target: target))
+                }
+                registerStopHandler {
+                    draft.handoffMediaID = media.id
+                    draft.handoffTime = playback.current
+                    draft.handoffWasPlaying = playback.isPlaying
+                    playback.stop()
+                }
+                if draft.shouldAutoplayOnMediaSwitch {
+                    draft.shouldAutoplayOnMediaSwitch = false
+                    playback.play()
+                }
+            } else {
+                playback.stop()
+            }
+        }
+        .onDisappear { playback.stop() }
     }
 }

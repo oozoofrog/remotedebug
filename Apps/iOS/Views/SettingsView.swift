@@ -134,7 +134,7 @@ struct SettingsView: View {
 
     private func pushSection(_ status: PushStatus) -> some View {
         Section {
-            Toggle("새 빌드·파일 알림", isOn: Binding(
+            Toggle(FilesFeature.isEnabled ? "새 빌드·파일 알림" : "새 빌드·검토 알림", isOn: Binding(
                 get: { pushOn },
                 set: { enabled in
                     pushOn = enabled
@@ -159,7 +159,9 @@ struct SettingsView: View {
         } header: {
             Text("알림")
         } footer: {
-            Text("Mac에 새 빌드가 게시되거나 Mac에서 파일·링크를 보내면 알립니다. 알림 내용은 Apple 푸시 서버를 거칩니다.")
+            Text(FilesFeature.isEnabled
+                ? "Mac에 새 빌드가 게시되거나 Mac에서 파일·링크를 보내면 알립니다. 알림 내용은 Apple 푸시 서버를 거칩니다."
+                : "Mac에 새 빌드가 게시되거나 검토 요청이 오면 알립니다. 알림 내용은 Apple 푸시 서버를 거칩니다.")
         }
         .task {
             // 켜 둔 뒤 iOS 설정에서 알림을 껐을 수 있다.

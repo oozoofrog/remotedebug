@@ -29,8 +29,12 @@ struct ReviewAgentTests {
         #expect(review["revision"] as? Int == 1 && review["hasCallbackToken"] as? Bool == true && review["callbackToken"] == nil)
         // 한 줄 JSON(MCP가 넘기는 모양)도 받는다.
         let inline = try String(decoding: JSONSerialization.data(withJSONObject: [
-            "title": "링크만", "review_url": "https://example.com/r", "item_id": "LINK-1", "source_bot": "러니"]), as: UTF8.self)
-        #expect(await model.handleAgentRequest("review\n\n\(inline)\n").ok)
+            "title": "링크만", "mode": "choice", "review_url": "https://example.com/r", "item_id": "LINK-1", "source_bot": "러니",
+            "option_groups": [["id": "pick", "title": "선택", "required": true, "options": [["id": "a", "label": "A"], ["id": "b", "label": "B"]]]]]), as: UTF8.self)
+        let inlineResp = await model.handleAgentRequest("review\n\n\(inline)\n")
+        #expect(inlineResp.ok)
+        let inlineReview = try #require(try object(inlineResp)["review"] as? [String: Any])
+        #expect(inlineReview["mode"] as? String == "choice")
         let listed = try object(await model.handleAgentRequest("reviews\npending\n스위프티\n"))
         #expect((listed["reviews"] as? [[String: Any]])?.map { $0["id"] as? String } == [id])
         #expect(await model.handleAgentRequest("review-show\nSE-0010\n\n").ok)
@@ -42,6 +46,18 @@ struct ReviewAgentTests {
         #expect(!missing.ok)
         let badProject = await model.handleAgentRequest("review\n\n{\"title\":\"x\",\"review_url\":\"https://e.com\",\"project\":\"없는 프로젝트\"}\n")
         #expect(!badProject.ok)
+        // http:// 와 안전 스킴 앱 딥 링크(앱스킴://…)는 허용하고 위험 스킴(javascript:, file:)은 거절한다.
+        let deepLinkInline = try String(decoding: JSONSerialization.data(withJSONObject: [
+            "title": "딥 링크", "review_url": "oozoofrog://debug/open?id=1", "item_id": "DEEPLINK-1"]), as: UTF8.self)
+        let localWebInline = try String(decoding: JSONSerialization.data(withJSONObject: [
+            "title": "로컬 HTTP", "review_url": "http://127.0.0.1:8080/test", "item_id": "HTTP-1"]), as: UTF8.self)
+        #expect(await model.handleAgentRequest("review\n\n\(deepLinkInline)\n").ok)
+        #expect(await model.handleAgentRequest("review\n\n\(localWebInline)\n").ok)
+        for dangerous in ["javascript:alert(1)", "file:///etc/passwd"] {
+            let badURLInline = try String(decoding: JSONSerialization.data(withJSONObject: [
+                "title": "차단 링크", "review_url": dangerous]), as: UTF8.self)
+            #expect(await !model.handleAgentRequest("review\n\n\(badURLInline)\n").ok)
+        }
         // 답을 정하는 명령은 없다.
         for command in ["review-approve", "review-decide", "approve-review"] {
             #expect(await !model.handleAgentRequest("\(command)\n\(id)\n\n").ok)
@@ -59,12 +75,12 @@ struct ReviewAgentTests {
         #expect(!names.contains { $0.contains("decide") && $0.contains("review") })
         let request = try #require(AgentMCPServer.tools.first { $0["name"] as? String == "remotedebug_review_request" })
         let properties = try #require((request["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
-        #expect(Set(properties.keys) == ["title", "summary", "review_url", "metadata", "media", "checklist", "option_groups",
+        #expect(Set(properties.keys) == ["title", "summary", "mode", "review_url", "metadata", "media", "checklist", "option_groups",
                                          "item_id", "source_bot", "project", "callback_url", "callback_token", "decision_file", "notify"])
         let mediaSchema = try #require((properties["media"] as? [String: Any])?["items"] as? [String: Any])
         let mediaProps = try #require(mediaSchema["properties"] as? [String: Any])
         #expect(mediaProps["entry_point"] != nil)
-        _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"remotedebug_review_request","arguments":{"title":"SE-0010","media":[{"file_path":"/a.mp4","label":"본편\n16:9"},{"file_path":"/dist","entry_point":"index.html"}],"checklist":[{"id":"c1","title":"오탈자 확인","required":true}],"option_groups":[{"id":"g1","title":"썸네일","required":true,"options":[{"id":"a","label":"안 A"},{"id":"b","label":"안 B"}]}],"item_id":"SE-0010"}}}"#.utf8))
+        _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"remotedebug_review_request","arguments":{"title":"SE-0010","mode":"choice","media":[{"file_path":"/a.mp4","label":"본편\n16:9"},{"file_path":"/dist","entry_point":"index.html"}],"checklist":[{"id":"c1","title":"오탈자 확인","required":true}],"option_groups":[{"id":"g1","title":"썸네일","required":true,"options":[{"id":"a","label":"안 A"},{"id":"b","label":"안 B"}]}],"item_id":"SE-0010"}}}"#.utf8))
         _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"remotedebug_reviews","arguments":{"state":"done","source_bot":"스위프티"}}}"#.utf8))
         _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"remotedebug_reviews","arguments":{"id":"SE-0010"}}}"#.utf8))
         _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"remotedebug_review_withdraw","arguments":{"id":"rv_1"}}}"#.utf8))
@@ -73,6 +89,7 @@ struct ReviewAgentTests {
         #expect(calls.map(\.[0]) == ["review", "reviews", "review-show", "review-withdraw", "review-redeliver"])
         #expect(!calls[0][2].contains("\n"))
         let spec = try JSONDecoder().decode(ReviewSpec.self, from: Data(calls[0][2].utf8))
+        #expect(spec.mode == .choice)
         #expect(spec.title == "SE-0010" && spec.itemId == "SE-0010" && spec.media.first?.label == "본편\n16:9")
         #expect(spec.media.last?.entryPoint == "index.html")
         #expect(spec.checklist.count == 1 && spec.checklist[0].required)

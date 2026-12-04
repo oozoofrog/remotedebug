@@ -290,7 +290,8 @@ public final class ReviewDesk {
             checklist: combinedChecklist,
             optionGroups: spec.optionGroups,
             draft: nil,
-            revisions: snapshots
+            revisions: snapshots,
+            mode: spec.mode
         )
         if let old = existing?.item {
             item.history = (old.decision.map { [$0] } ?? []) + old.history
@@ -1028,11 +1029,11 @@ public final class ReviewDesk {
                     }
                     let (size, sha) = try ResourceLibrary.hash(zipCopy)
                     guard size <= ReviewRules.maxMediaBytes else {
-                        throw ReviewDeskFailure("웹 번들 압축 크기가 2GiB를 넘습니다: \(bundleName)")
+                        throw ReviewDeskFailure("웹 번들 압축 크기가 4GiB를 넘습니다: \(bundleName)")
                     }
                     totalBytes += size
                     guard totalBytes <= ReviewRules.maxTotalMediaBytes else {
-                        throw ReviewDeskFailure("미디어는 모두 합쳐 6GiB 이하여야 합니다.")
+                        throw ReviewDeskFailure("미디어는 모두 합쳐 8GiB 이하여야 합니다.")
                     }
                     staged.media.append(ReviewMedia(
                         id: mediaID,
@@ -1081,7 +1082,7 @@ public final class ReviewDesk {
                     }
 
                     guard preSize <= ReviewRules.maxMediaBytes else {
-                        throw ReviewDeskFailure("첨부 파일 하나는 2GiB 이하여야 합니다: \(resolvedName)")
+                        throw ReviewDeskFailure("첨부 파일 하나는 4GiB 이하여야 합니다: \(resolvedName)")
                     }
                     if entry.role == .thumbnail {
                         guard kind == .image else { throw ReviewDeskFailure("thumbnail은 이미지여야 합니다: \(resolvedName)") }
@@ -1096,7 +1097,7 @@ public final class ReviewDesk {
                     }
                     totalBytes += preSize
                     guard totalBytes <= ReviewRules.maxTotalMediaBytes else {
-                        throw ReviewDeskFailure("미디어는 모두 합쳐 6GiB 이하여야 합니다.")
+                        throw ReviewDeskFailure("미디어는 모두 합쳐 8GiB 이하여야 합니다.")
                     }
 
                     let copy = work.appendingPathComponent(mediaFileName(mediaID, name: resolvedName))
@@ -1190,7 +1191,7 @@ public final class ReviewDesk {
     static func validate(_ spec: ReviewSpec, notifyTargets: [ReviewNotifyTarget] = []) throws(ReviewDeskFailure) {
         guard ReviewRules.isValidTitle(spec.title) else { throw ReviewDeskFailure("title은 1~200바이트이고 제어 문자가 없어야 합니다.") }
         if let summary = spec.summary, !ReviewRules.isValidSummary(summary) { throw ReviewDeskFailure("summary는 8KiB 이하여야 합니다.") }
-        if let url = spec.reviewUrl, !ReviewRules.isValidReviewURL(url) { throw ReviewDeskFailure("reviewUrl은 https 주소여야 합니다(8KiB 이하).") }
+        if let url = spec.reviewUrl, !ReviewRules.isValidReviewURL(url) { throw ReviewDeskFailure("reviewUrl은 안전한 웹 주소(https·http)나 앱 딥 링크여야 합니다(8KiB 이하).") }
         if let itemId = spec.itemId, !ReviewRules.isValidItemID(itemId) {
             throw ReviewDeskFailure("itemId는 영문자·숫자·.·_·:·- 128바이트 이하여야 합니다.")
         }

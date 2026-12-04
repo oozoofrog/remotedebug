@@ -114,7 +114,7 @@ struct ReviewComposeSheet: View {
                     TextField("제목", text: $title, prompt: Text("예: v2.4 온보딩 시안 검토"))
                     TextField("요약(선택)", text: $summary, prompt: Text("배경이나 중점 확인 사항"), axis: .vertical)
                         .lineLimit(2...5)
-                    TextField("외부 https 링크(선택)", text: $reviewURL, prompt: Text("https://…"))
+                    TextField("링크·앱 딥 링크(선택)", text: $reviewURL, prompt: Text("https://…, 앱스킴://…"))
                     if areaChoices.count > 1 {
                         Picker("구역", selection: $selectedProject) {
                             ForEach(areaChoices, id: \.self) { choice in

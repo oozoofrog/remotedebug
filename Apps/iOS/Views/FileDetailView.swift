@@ -359,9 +359,11 @@ struct TransferProgressView: View {
 }
 
 /// 받은 파일의 썸네일. 없으면 종류 아이콘.
-private struct FileThumbnail: View {
+struct FileThumbnail: View {
     var url: URL?
     var type: UTType?
+    var size: CGFloat = 64
+    var cornerRadius: CGFloat = 12
     @State private var image: UIImage?
 
     var body: some View {
@@ -370,17 +372,18 @@ private struct FileThumbnail: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 64, height: 64)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             } else {
-                FileTypeIcon(type: type, size: 64)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(PhoneTheme.tint.opacity(0.12)))
+                FileTypeIcon(type: type, size: size)
+                    .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(PhoneTheme.tint.opacity(0.12)))
             }
         }
         .accessibilityHidden(true)
         .task(id: url) {
             guard let url else { image = nil; return }
-            let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 64, height: 64), scale: 3, representationTypes: .thumbnail)
+            let targetSize = CGSize(width: size, height: size)
+            let request = QLThumbnailGenerator.Request(fileAt: url, size: targetSize, scale: 3, representationTypes: .thumbnail)
             image = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).uiImage
         }
     }
@@ -700,6 +703,21 @@ struct MediaTransportControls: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
             }
+
+            Button {
+                playback.toggleLoop()
+            } label: {
+                Image(systemName: "repeat")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(playback.isLooping ? PhoneTheme.tint : .secondary)
+                    .frame(width: 34, height: 34)
+                    .background(playback.isLooping ? PhoneTheme.tint.opacity(0.15) : Color.clear, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("반복 재생"))
+            .accessibilityValue(playback.isLooping ? Text("켬") : Text("끔"))
         }
     }
 

@@ -56,7 +56,7 @@ struct RemoteDebugMacApp: App {
             }
             .frame(minWidth: 760, minHeight: 520)
         }
-        .defaultSize(width: 960, height: 640)
+        .defaultSize(width: 1100, height: 700)
         .commands {
             CommandGroup(replacing: .newItem) {
                 ImportCommand()
@@ -165,13 +165,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var lock: StateDirLock?
         var paths: HostPaths?
         let launch: Launch
+        let isolatedState = options.stateRootName != LaunchOptions.defaultStateRootName
         if options.isTesting {
-            // 단위 테스트 호스트: 개발자의 실제 저장 폴더·감시 폴더·공유를 건드리지 않는다.
+            // 단위 테스트 호스트: 개발자의 실제 저장 폴더·감시 폴더·공유·키체인을 건드리지 않는다.
             let root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("RemoteDebugTestHost-\(UUID().uuidString)", isDirectory: true)
             let testPaths = HostPaths(root: root)
             paths = testPaths
-            launch = .ready(HostModel(core: SwiftailHostCore(paths: testPaths), paths: testPaths, bookmarks: NoFolderBookmarks(), id8: "00000000"))
+            launch = .ready(HostModel(
+                core: SwiftailHostCore(paths: testPaths),
+                paths: testPaths,
+                bookmarks: NoFolderBookmarks(),
+                id8: "00000000",
+                tailscaleClients: MemoryTailscaleClientStore(),
+                feedbackKeys: MemoryFeedbackKeyStore(),
+                reviewTokens: MemoryReviewTokenStore()
+            ))
         } else {
             do {
                 let appPaths = try storage(options)
@@ -182,8 +191,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // 없으면 빌드 설정 RD_PAIR_LINK_HOST로 넣은 값을 쓴다. 둘 다 없으면 페어링 링크는 remotedebug://pair다.
                 let linkBase = PairingLinkBase(defaults.string(forKey: PairingLinkBase.infoKey))
                     ?? PairingLinkBase.fromInfo(Bundle.main.infoDictionary)
-                let model = HostModel(core: SwiftailHostCore(paths: appPaths, pairingLinkBase: linkBase), paths: appPaths, bookmarks: bookmarks, id8: options.nodeID8,
-                                      advertiser: BonjourAdvertiser())
+                #if DEBUG
+                let directLoopbackOnly = ProcessInfo.processInfo.arguments.contains("-RDDirectLoopback")
+                #else
+                let directLoopbackOnly = false
+                #endif
+                let model = HostModel(
+                    core: SwiftailHostCore(paths: appPaths, pairingLinkBase: linkBase, directLoopbackOnly: directLoopbackOnly),
+                    paths: appPaths,
+                    bookmarks: bookmarks,
+                    id8: options.nodeID8,
+                    tailscaleClients: isolatedState ? MemoryTailscaleClientStore() : KeychainTailscaleClientStore(),
+                    feedbackKeys: isolatedState ? MemoryFeedbackKeyStore() : KeychainFeedbackKeyStore(),
+                    advertiser: BonjourAdvertiser(),
+                    reviewTokens: isolatedState ? MemoryReviewTokenStore() : KeychainReviewTokenStore()
+                )
                 model.controlURL = options.controlURL
                 model.directEnabled = options.directListen
                 launch = .ready(model)
@@ -203,7 +225,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let source = (Bundle.main.object(forInfoDictionaryKey: "RDSourceRoot") as? String).flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
             phoneInstaller = PhoneAppInstaller(root: paths.root, sourceRoot: source)
             // 첫 목록(앱을 켤 때 있던 항목)은 기준선으로만 삼도록 불러오기 전에 연결한다.
-            let push = PushModel(host: model, defaults: defaults)
+            let push = PushModel(
+                host: model,
+                keys: isolatedState ? MemoryAPNsKeyStore() : KeychainAPNsKeyStore(),
+                defaults: defaults
+            )
             self.push = push
             model.onLibraryChanged = { [weak push] builds, files in push?.libraryChanged(builds: builds, resources: files) }
             model.reviewDesk.onNotify = { [weak push] item in push?.sendReview(item) }

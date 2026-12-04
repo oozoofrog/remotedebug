@@ -1,5 +1,6 @@
 import AppKit
 import MacHostKit
+import RDModels
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -25,7 +26,9 @@ struct PushSection: View {
         if let push {
             Section {
                 if !push.isConfigured {
-                    Text("Apple Developer의 Keys에서 만든 APNs 인증 키(.p8)와 Key ID, Team ID를 넣으면 빌드를 게시하거나 파일·링크를 보낼 때 페어링한 iPhone에 알림이 갑니다.")
+                    Text(FilesFeature.isEnabled
+                        ? "Apple Developer의 Keys에서 만든 APNs 인증 키(.p8)와 Key ID, Team ID를 넣으면 빌드를 게시하거나 파일·링크를 보낼 때 페어링한 iPhone에 알림이 갑니다."
+                        : "Apple Developer의 Keys에서 만든 APNs 인증 키(.p8)와 Key ID, Team ID를 넣으면 빌드를 게시하거나 검토 요청을 보낼 때 페어링한 iPhone에 알림이 갑니다.")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

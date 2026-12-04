@@ -66,9 +66,15 @@ struct ReviewsView: View {
             } else {
                 HSplitView {
                     listColumn
-                        .frame(minWidth: 220, idealWidth: 250, maxWidth: 320)
+                        .frame(minWidth: 165, idealWidth: 205, maxWidth: 280)
                     detailColumn
-                        .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+                    if showsInspector, let stored = selectedStored {
+                        ReviewInspectorView(stored: stored, editor: editor) { message in
+                            actionError = message
+                        }
+                        .frame(minWidth: 240, idealWidth: 280, maxWidth: 340, maxHeight: .infinity)
+                    }
                 }
             }
         }
@@ -109,17 +115,6 @@ struct ReviewsView: View {
                     }
                     .help("검증·결정 패널 열기/닫기")
                 }
-            }
-        }
-        .inspector(isPresented: Binding(
-            get: { showsInspector && selectedStored != nil },
-            set: { showsInspector = $0 }
-        )) {
-            if let stored = selectedStored {
-                ReviewInspectorView(stored: stored, editor: editor) { message in
-                    actionError = message
-                }
-                .inspectorColumnWidth(min: 260, ideal: 300, max: 360)
             }
         }
         .sheet(isPresented: $showsComposeSheet) {
@@ -180,7 +175,7 @@ struct ReviewsView: View {
         if let bot = item.sourceBot { parts.append(bot) }
         if let project = item.project { parts.append(project.name) }
         if item.revision > 1 { parts.append(String(localized: "수정본 \(String(item.revision))")) }
-        parts.append(String(localized: "첨부 \(String(item.media.count))개"))
+        parts.append(String(localized: "첨부 \(String(item.inspectableMedia.count))개"))
         return parts.joined(separator: " · ")
     }
 
@@ -256,23 +251,31 @@ struct ReviewsView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("기록된 답").font(.headline)
             if let decision = stored.item.decision {
-                decisionRow(decision)
+                decisionRow(decision, item: stored.item)
             } else {
                 Text("Mac 또는 iPhone의 결정을 기다립니다.").foregroundStyle(.secondary)
             }
             if !stored.item.history.isEmpty {
                 DisclosureGroup("이전 답 \(stored.item.history.count)개") {
                     ForEach(Array(stored.item.history.enumerated()), id: \.offset) { _, decision in
-                        decisionRow(decision)
+                        decisionRow(decision, item: stored.item)
                     }
                 }
             }
         }
     }
 
-    private func decisionRow(_ decision: ReviewDecision) -> some View {
+    private func decisionRow(_ decision: ReviewDecision, item: ReviewItem) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("\(ReviewText.decision(decision.decision)) · 수정본 \(String(decision.revision)) · \(decision.deviceName)")
+            if let selections = decision.selections, !selections.isEmpty {
+                let labels = item.selectedOptionLabels(from: selections)
+                if !labels.isEmpty {
+                    Text("선택: \(labels.joined(separator: ", "))")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(RDTheme.tint)
+                }
+            }
             if !decision.note.isEmpty { Text(decision.note).foregroundStyle(.secondary).textSelection(.enabled) }
             if let date = decision.decidedAtDate { Text(date, format: .dateTime).font(.caption).foregroundStyle(.secondary) }
         }

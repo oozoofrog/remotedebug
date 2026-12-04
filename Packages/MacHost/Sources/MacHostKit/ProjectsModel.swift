@@ -1126,6 +1126,9 @@ public final class ProjectsModel {
             }
             return AgentResponse(ok: true, requests: pairingRequests.list())
         case "push":
+            guard FilesFeature.isEnabled else {
+                return AgentResponse(ok: false, error: "파일 공유 기능은 검토 요청(remotedebug_review_request / rd review)으로 통합되었습니다. 파일(최대 4GiB)은 media로 보내세요.")
+            }
             // 둘째 줄이 보낼 파일 경로다.
             guard !path.isEmpty else { return AgentResponse(ok: false, error: "보낼 파일 경로가 필요합니다.") }
             let project: ResourceProject?
@@ -1141,6 +1144,9 @@ public final class ProjectsModel {
                 return AgentResponse(ok: false, error: failure.message)
             }
         case "link":
+            guard FilesFeature.isEnabled else {
+                return AgentResponse(ok: false, error: "링크 공유 기능은 검토 요청(remotedebug_review_request / rd review)으로 통합되었습니다. 웹 주소·앱 딥 링크는 review_url로 보내세요.")
+            }
             // 둘째 줄이 주소, 셋째 줄이 이름(선택)이다.
             guard let url = URL(string: path.trimmingCharacters(in: .whitespaces)), url.scheme?.isEmpty == false else {
                 return AgentResponse(ok: false, error: "스킴이 있는 주소가 필요합니다(https://…, 앱스킴://…).")
@@ -1157,11 +1163,17 @@ public final class ProjectsModel {
                 return AgentResponse(ok: false, error: failure.message)
             }
         case "files":
+            guard FilesFeature.isEnabled else {
+                return AgentResponse(ok: false, error: "파일 공유 기능은 검토 요청(remotedebug_reviews / rd reviews)으로 통합되었습니다.")
+            }
             switch resources(fileSharing.list(), inArea: area) {
             case .success(let files): return AgentResponse(ok: true, sharing: hostStatus().sharing, files: files)
             case .failure(let failure): return AgentResponse(ok: false, error: failure.message)
             }
         case "unpush":
+            guard FilesFeature.isEnabled else {
+                return AgentResponse(ok: false, error: "파일 공유 기능은 검토 요청(remotedebug_review_withdraw / rd review-withdraw)으로 통합되었습니다.")
+            }
             guard !path.isEmpty else { return AgentResponse(ok: false, error: "파일 id가 필요합니다.") }
             guard fileSharing.list().contains(where: { $0.id == path }) else {
                 return AgentResponse(ok: false, error: "보낸 파일 목록에 없는 id입니다: \(path)", files: fileSharing.list())
@@ -1360,10 +1372,10 @@ enum AgentScript {
         \(rd) schemes \(project)          # 스킴 목록
         \(rd) status                      # 공유 중인지, 설치 페이지 주소, 연결한 프로젝트
         \(rd) pair-app                    # RemoteDebug 앱이 있는 iPhone·iPad용 키 없는 페어링 링크(5분). 허용은 사람이 6자리 숫자를 맞춰 본 뒤 한다
-        \(rd) push <파일> \(project)     # 파일을 iPhone RemoteDebug 앱의 이 프로젝트 구역으로 보낸다(프로젝트를 빼면 공통 구역)
-        \(rd) link <주소> <이름> \(project)  # 링크(https://…, 앱스킴://…)를 이 프로젝트 구역으로 보낸다(이름은 ''로 비울 수 있다)
-        \(rd) files \(project)           # 이 프로젝트 구역에 보낸 파일·링크(프로젝트를 빼면 전체)
-        \(rd) review <검토 JSON 파일>      # 초안(동영상·오디오·이미지·문서·HTML 웹번들·체크리스트·후보)을 Mac·iPhone 검토함에 올린다. Paseo·Orca는 notify로 자동 푸시(무토큰), 단독 에이전트는 응답의 waitCommand 사용
+        \(rd) push <파일> [프로젝트]         # 결정이 필요 없는 단순 전달 파일을 iPhone 파일 탭에 보낸다(없으면 공통 구역)
+        \(rd) link <주소> [이름] [프로젝트]   # 바로 열어 볼 웹 주소나 앱 딥 링크를 iPhone 파일 탭에 보낸다
+        \(rd) files [프로젝트]              # 파일 탭에 보낸 파일·링크 목록(unpush <파일 id>로 뺀다)
+        \(rd) review <검토 JSON 파일>      # 확인·승인·수정 요청·후보 선택이 필요한 초안(최대 4GiB, mode:"choice" 지원)을 검토 탭에 올린다. Paseo·Orca는 notify로 자동 푸시(무토큰), 단독 에이전트는 응답의 waitCommand 사용
         \(rd) reviews [pending|done|all]  # 검토 목록과 답(review-show <id>, review-withdraw <id>, review-redeliver <id>)
         \(rd) review-wait <id> [--revision N] [--include-hold] [--timeout 초]  # 단독 Claude Code·Antigravity용 무토큰 백그라운드 kqueue 대기(폴링 금지)
         \(rd) feedback \(project) [메일]  # 이 앱에 크래시·피드백 보내기를 붙이는 안내와 넣을 코드
@@ -1381,8 +1393,6 @@ enum AgentScript {
         \(AgentScript.feedbackGuidance)
         - Mac은 게시까지만 한다. 설치는 페어링한 iPhone의 RemoteDebug 앱이나 설치 페이지(`installPage`)에서 사용자가 누른다.
         - `sharing`이 false면 iPhone이 빌드를 받을 수 없다. 사용자에게 RemoteDebug 앱에서 공유를 시작하라고 알린다.
-        - 보낸 파일·링크는 프로젝트 구역으로 나뉜다. 프로젝트는 연결한 프로젝트의 이름이나 `.xcodeproj`·`.xcworkspace` 경로로 정한다. 연결한 프로젝트가 아니면 `error`에 쓸 수 있는 이름이 나온다. `files`의 항목에 `project`가 없으면 공통 구역이다.
-        - `push`는 같은 이름의 이전 파일을 바꾼다(구역이 달라도 이름은 하나다). 사용자는 iPhone RemoteDebug 앱의 "Mac에서 받은 파일"에서 받아 파일 앱이나 공유 시트로 다른 앱에 넘긴다.
         - 서명 오류(프로비저닝 프로필, 기기 미등록)는 이 명령으로 고칠 수 없다. Xcode에서 한 번 기기용으로 빌드하라고 사용자에게 알린다.
         """
     }
@@ -1410,7 +1420,7 @@ enum AgentScript {
     static let versionGuidance = """
         - 소스를 고친 뒤 게시할 때는 빌드 전에 빌드 번호(CFBundleVersion, Xcode 설정 `CURRENT_PROJECT_VERSION`)를 올린다. iPhone은 설치된 앱을 버전과 빌드 번호로 알아보므로, 번호가 그대로면 새 빌드가 설치됐는지 구분할 수 없다. 지금 게시된 번호는 `status`(또는 `schemes`)의 `projects[].published`에 있다. 번호를 올리는 것이 사용자의 릴리스 규칙과 부딪칠 수 있으면 먼저 묻는다.
         - `report.notes`는 Mac이 게시한 빌드에서 찾은 점검 사항이다(버전이 그대로인 새 실행 파일, 낮아진 빌드 번호, 곧 만료되는 프로필, 꺼진 공유, 바뀌지 않은 빌드). 고칠 수 있는 것은 고쳐서 다시 게시하고, 나머지는 빠짐없이 사용자에게 옮긴다.
-        - 게시한 뒤 사용자에게 알린다: 게시한 앱의 버전과 빌드 번호(iPhone에서 이 번호를 확인하게 한다), 이번 빌드에 들어간 변경, 커밋하지 않은 변경으로 만든 빌드인지, iPhone에서 먼저 확인할 화면. 확인할 화면에 딥 링크가 있으면 `link`로 보낸다.
+        - 게시한 뒤 사용자에게 알린다: 게시한 앱의 버전과 빌드 번호(iPhone에서 이 번호를 확인하게 한다), 이번 빌드에 들어간 변경, 커밋하지 않은 변경으로 만든 빌드인지, iPhone에서 먼저 확인할 화면. 확인할 화면에 딥 링크가 있으면 `link`로 파일 탭에 보내거나, 확인 결과가 필요하면 `remotedebug_review_request`로 보낸다.
         """
 
     static func skill(script: String, container: String) -> String {

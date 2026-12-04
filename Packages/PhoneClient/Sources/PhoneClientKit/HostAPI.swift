@@ -57,7 +57,7 @@ public struct HostAPI: Sendable {
     /// 주소가 사설·링크 로컬 IP가 아니면 `nil`(토큰을 다른 곳으로 보내지 않는다).
     init?(direct endpoint: DirectEndpoint, authorization: String, transport: any HTTPTransport, client: ClientInfo, timeouts: Timeouts = .standard) {
         guard (1...65535).contains(endpoint.port), let authority = Self.directAuthority(endpoint.host),
-              PeerPath.isPrivateEndpoint("\(authority):\(endpoint.port)"),
+              Self.isAllowedDirectAuthority(authority, port: endpoint.port),
               let base = URL(string: "https://\(authority):\(endpoint.port)") else { return nil }
         self.host = endpoint.host
         self.baseURL = base
@@ -66,6 +66,15 @@ public struct HostAPI: Sendable {
         self.timeouts = timeouts
         self.authorization = authorization
         self.directLink = endpoint.link
+    }
+
+    private static func isAllowedDirectAuthority(_ authority: String, port: Int) -> Bool {
+        if PeerPath.isPrivateEndpoint("\(authority):\(port)") { return true }
+        #if DEBUG && targetEnvironment(simulator)
+        return DirectEndpoint.allowsSimulatorLoopback && (authority == "127.0.0.1" || authority == "[::1]")
+        #else
+        return false
+        #endif
     }
 
     /// 직접 연결 주소의 URL authority. IPv6는 대괄호로 싸고, 링크 로컬 주소의 인터페이스(`%anpi0`)는 `%25`로 쓴다(RFC 6874).

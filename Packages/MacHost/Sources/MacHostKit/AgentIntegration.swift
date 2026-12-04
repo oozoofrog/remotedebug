@@ -89,7 +89,8 @@ public struct AgentMCPServer: Sendable {
         }
     }
 
-    static var tools: [[String: Any]] { [
+    static var tools: [[String: Any]] {
+        var list: [[String: Any]] = [
         tool("remotedebug_status", "RemoteDebug Mac 앱의 상태: 공유 중인지, iPhone용 설치 페이지 주소, 연결한 프로젝트 목록. 프로젝트의 published는 그 프로젝트에서 가장 최근에 게시한 앱의 버전과 빌드 번호다(빌드 전에 번호를 올릴 때 본다).", path: false, scheme: false),
         tool("remotedebug_pairing_code", "RemoteDebug 앱이 아직 없는 iPhone용: Safari 설치 페이지에 넣을 8자 페어링 코드를 새로 연다(5분). 코드가 든 설치 페이지 링크(installPage)를 돌려준다. 사용자는 iPhone의 Tailscale 앱을 Mac과 같은 tailnet에 연결하고 그 링크를 Safari로 연 뒤, 페이지에서 RemoteDebug 앱을 설치한다. 앱이 이미 있는 iPhone·iPad는 이 코드 대신 remotedebug_pairing_offer의 키 없는 링크를 쓰거나 Mac 앱의 'iPhone 페어링…'에서 QR로 페어링한다. 허용은 Mac 화면에서 사용자가 누른다.", path: false, scheme: false),
         tool("remotedebug_pairing_offer", "RemoteDebug 앱이 이미 설치된 iPhone·iPad용: 키 없는 페어링 링크를 새로 연다(5분). Tailscale 인증 키는 만들지도 싣지도 않는다(keyless: true). 대상 기기는 이미 Mac과 같은 tailnet에 연결돼 있어야 한다. 사용자가 그 기기의 RemoteDebug 앱에서 링크를 열거나 붙여넣으면 요청이 오고, 사람이 Mac 앱이나 대리 승인이 허용된 기존 기기에서 6자리 확인 숫자를 대조해 직접 허용해야 페어링이 끝난다(requiresApproval: true). 에이전트는 허용할 수 없다.", path: false, scheme: false),
@@ -102,9 +103,12 @@ public struct AgentMCPServer: Sendable {
                 "approve": ["type": "boolean", "description": "false면 거부. true는 받지 않는다(Mac 앱에서 허용하라는 오류)"],
             ] as [String: Any], "required": ["request_id", "approve"]] as [String: Any],
         ],
+        ]
+        if FilesFeature.isEnabled {
+            list += [
         [
             "name": "remotedebug_push_file",
-            "description": "Mac의 파일을 페어링한 iPhone의 RemoteDebug 앱으로 보낸다(이미지, JSON, DB, 설정 파일 등). 같은 이름의 이전 파일은 바뀐다. project를 주면 iPhone 파일 탭의 그 프로젝트 구역에, 비우면 공통 구역에 넣는다. 사용자가 iPhone 앱의 파일 탭에서 받아 파일 앱이나 공유 시트로 다른 앱에 넘긴다. sharing이 false면 공유를 시작해야 iPhone이 받을 수 있다.",
+            "description": "승인·수정·후보 선택 같은 사용자 검토 결정이 필요 없는 단순 전달·참고 파일(설정, DB, 로그, 폰에 받아 저장할 에셋 등)을 페어링한 iPhone·iPad 파일 탭으로 보낸다. 확인·승인·수정 요청·A/B 후보 선택이 필요한 결과물은 반드시 remotedebug_review_request(검토 탭)로 올린다. 같은 이름의 이전 파일은 바뀐다. project를 주면 그 프로젝트 구역에, 비우면 공통 구역에 넣는다.",
             "inputSchema": ["type": "object", "properties": [
                 "file_path": ["type": "string", "description": "보낼 파일의 절대 경로(폴더는 압축해서 보낸다, 최대 4GB)"],
                 "project": projectProperty,
@@ -112,7 +116,7 @@ public struct AgentMCPServer: Sendable {
         ],
         [
             "name": "remotedebug_push_link",
-            "description": "링크를 페어링한 iPhone의 RemoteDebug 앱으로 보낸다. 웹 주소(https://…)나 디버그 중인 앱의 딥 링크(앱스킴://…)를 보내면 사용자가 iPhone에서 눌러 연다. 같은 주소를 다시 보내면 이름이 바뀐다. project를 주면 그 프로젝트 구역에, 비우면 공통 구역에 넣는다.",
+            "description": "검토 결정 없이 iPhone·iPad에서 바로 열어 볼 웹 주소(https://·http://)나 앱 딥 링크(앱스킴://…)를 파일 탭으로 보낸다. 사용자의 확인·승인·후보 선택이 필요한 링크는 remotedebug_review_request(검토 탭)로 올린다. 같은 주소를 다시 보내면 이름만 바뀐다.",
             "inputSchema": ["type": "object", "properties": [
                 "url": ["type": "string", "description": "스킴이 있는 절대 주소(8KB 이하)"],
                 "title": ["type": "string", "description": "iPhone 목록에 보일 이름(선택). 비우면 주소에서 만든다"],
@@ -121,11 +125,14 @@ public struct AgentMCPServer: Sendable {
         ],
         [
             "name": "remotedebug_files",
-            "description": "iPhone으로 보낸 파일·링크 목록(id, 이름, 크기, SHA-256, 보낸 시각, 링크면 link, 프로젝트 구역이면 project의 id와 name). project가 없는 항목은 공통 구역이다.",
+            "description": "파일 탭으로 보낸 단순 전달 파일·링크 목록(id, 이름, 크기, SHA-256, 보낸 시각, 링크면 link, 프로젝트 구역이면 project의 id와 name). 검토함 목록은 remotedebug_reviews를 쓴다.",
             "inputSchema": ["type": "object", "properties": [
                 "project": ["type": "string", "description": "이 구역의 항목만(선택). 프로젝트 이름, 연결한 프로젝트의 .xcodeproj·.xcworkspace 경로, 또는 \"공통\". 비우면 전체"],
             ] as [String: Any], "required": [String]()] as [String: Any],
         ],
+            ]
+        }
+        list += [
         tool("remotedebug_schemes", "Xcode 프로젝트를 RemoteDebug에 연결하고 스킴 목록을 돌려준다.", path: true, scheme: false),
         tool("remotedebug_build", "Xcode 프로젝트를 Debug 기기용으로 빌드해 iPhone이 설치할 수 있게 게시한다. 빌드가 끝날 때까지 기다린다(몇 분 걸릴 수 있다). 설치는 사용자가 iPhone에서 누른다. 소스를 고쳤으면 빌드 전에 빌드 번호(CFBundleVersion, CURRENT_PROJECT_VERSION)를 올린다: iPhone은 설치된 앱을 버전과 빌드 번호로 알아보므로 번호가 그대로면 새 빌드가 설치됐는지 구분할 수 없다. 지금 게시된 번호는 remotedebug_status의 projects[].published에 있다. 응답의 report.notes는 Mac이 찾은 점검 사항이다(버전이 그대로인 새 실행 파일, 낮아진 빌드 번호, 곧 만료되는 프로필, 꺼진 공유, 바뀌지 않은 빌드). 고칠 수 있으면 고쳐 다시 게시하고 나머지는 사용자에게 옮긴다. release_notes에 이번 빌드에서 바뀐 것을 적으면 iPhone의 빌드 줄과 설치 페이지에 그대로 보인다: 설치할 사람이 읽는 글이므로 무엇이 바뀌었고 어디서 확인하는지를 짧은 줄로 쓴다. 게시한 뒤에는 게시한 버전과 빌드 번호, 들어간 변경, 커밋하지 않은 변경으로 만든 빌드인지, iPhone에서 먼저 확인할 화면을 사용자에게 알린다.", path: true, scheme: true, releaseNotes: true),
         [
@@ -197,11 +204,12 @@ public struct AgentMCPServer: Sendable {
         ],
         [
             "name": "remotedebug_review_request",
-            "description": "봇·에이전트가 만든 초안(동영상, 오디오, 이미지, 썸네일, VTT 자막, 문서·PDF·마크다운·JSON·코드, HTML·웹 번들 폴더, 일반 첨부 파일, 웹 주소)과 검증 체크리스트·A/B 선택 그룹을 RemoteDebug 검토함에 올리고 페어링한 iPhone에 알림을 보낸다. 사용자가 Mac·iPhone 앱에서 승인(approve), 수정 요청(revise), 보류(hold)로 답하면 토큰 낭비 없이 바로 전달된다: Paseo(PASEO_AGENT_ID)와 Orca 터미널은 notify를 비워도 자동 감지돼 검토 결과로 바로 깨워 주고, Orca 봇·채팅·협업 에이전트는 notify에 지정할 수 있다(기본값은 승인·수정 요청만 깨우고 보류는 건너뜀). 단독 Claude Code·Antigravity 환경에서는 폴링하지 말고 응답의 waitCommand(rd review-wait)를 백그라운드 실행한 뒤 턴을 마치면 결정 즉시 깨워진다. callback_url·decision_file도 함께 지원한다. 같은 source_bot의 같은 item_id를 다시 보내면 새 수정본(revision)이 된다. 이 도구로 답을 정할 수는 없다(사용자만 정한다).",
+            "description": "봇·에이전트가 만든 초안·전달 파일(동영상, 오디오, 이미지, 썸네일, VTT 자막, 문서·PDF·마크다운·JSON·코드, HTML·웹 번들 폴더, 일반 첨부 파일, 파일당 최대 4GiB)과 웹 주소(https://·http://)·앱 딥 링크(앱스킴://…), 검증 체크리스트·후보 선택 그룹을 RemoteDebug 검토함에 올리고 페어링한 iPhone·iPad에 알림을 보낸다. 단일 선택 후보(option_groups, max_selections: 1)이고 필수 체크리스트가 없으면 자동으로 간편 후보 선택 모드(mode: \"choice\")로 열려 영상·이미지를 스와이프·반복 재생하며 제일 좋은 하나를 바로 고를 수 있다(비전문가 검토 시 불필요한 체크리스트는 생략 권장). 사용자는 모든 첨부에서 공유 시트·파일 앱 저장·QuickLook 미리보기를 쓸 수 있고, 딥 링크는 앱에서 바로 열 수 있다. 사용자가 Mac·iPhone·iPad에서 승인(approve), 수정 요청(revise), 보류(hold)로 답하면 토큰 낭비 없이 바로 전달된다: Paseo(PASEO_AGENT_ID)와 Orca 터미널은 notify를 비워도 자동 감지돼 검토 결과로 바로 깨워 주고, Orca 봇·채팅·협업 에이전트는 notify에 지정할 수 있다(기본값은 승인·수정 요청만 깨우고 보류는 건너뜀). 단독 Claude Code·Antigravity 환경에서는 폴링하지 말고 응답의 waitCommand(rd review-wait)를 백그라운드 실행한 뒤 턴을 마치면 결정 즉시 깨워진다. callback_url·decision_file도 함께 지원한다. 같은 source_bot의 같은 item_id를 다시 보내면 새 수정본(revision)이 된다. 이 도구로 답을 정할 수는 없다(사용자만 정한다).",
             "inputSchema": ["type": "object", "properties": [
                 "title": ["type": "string", "description": "검토 제목(200바이트까지)"],
                 "summary": ["type": "string", "description": "요약(선택, 8KB까지, 여러 줄)"],
-                "review_url": ["type": "string", "description": "웹에서 볼 https 주소(선택). 미디어만으로도 된다"],
+                "mode": ["type": "string", "enum": ["standard", "choice"], "description": "검토 화면 방식(선택). \"choice\"는 후보 중 가장 좋은 하나를 고르는 간편 선택 모드. 생략해도 단일 선택 option_groups(max_selections: 1)이고 필수 체크리스트가 없으면 자동으로 choice 모드로 열린다"],
+                "review_url": ["type": "string", "description": "웹 주소(https://·http://)나 앱 딥 링크(앱스킴://…)(선택, 8KB 이하). 미디어만으로도 된다"],
                 "metadata": ["type": "array", "description": "메타데이터 줄(선택, 32개까지): [키, 값] 또는 {key, value}", "items": [:] as [String: Any]],
                 "media": ["type": "array", "description": "붙일 파일·웹 폴더(선택, 16개까지). 동영상·오디오·이미지·자막(vtt)·문서(pdf, md, txt, json, 코드)·웹(.html, 폴더, entry_point가 있는 .zip)·일반 파일(.zip 포함)", "items": ["type": "object", "properties": [
                     "file_path": ["type": "string", "description": "이 Mac의 파일 또는 정적 웹 번들 폴더 절대 경로"],
@@ -262,7 +270,9 @@ public struct AgentMCPServer: Sendable {
                 "id": ["type": "string", "description": "검토 id나 item_id"],
             ] as [String: Any], "required": ["id"]] as [String: Any],
         ],
-    ] }
+        ]
+        return list
+    }
 
     static var projectProperty: [String: Any] { [
         "type": "string",
@@ -351,6 +361,9 @@ public struct AgentMCPServer: Sendable {
                 return result(["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]], "isError": !ok])
             }
             if name == "remotedebug_push_file" {
+                guard FilesFeature.isEnabled else {
+                    return result(["content": [["type": "text", "text": #"{"ok":false,"error":"파일 공유 기능은 remotedebug_review_request로 통합되었습니다. 파일(최대 4GiB)은 media로 보내세요."}"#]], "isError": true])
+                }
                 guard let file = arguments["file_path"] as? String, file.hasPrefix("/") else {
                     return Self.encode(["jsonrpc": "2.0", "id": id, "error": ["code": -32602, "message": "file_path에 절대 경로가 필요합니다."]])
                 }
@@ -359,6 +372,9 @@ public struct AgentMCPServer: Sendable {
                 return result(["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]], "isError": !ok])
             }
             if name == "remotedebug_push_link" {
+                guard FilesFeature.isEnabled else {
+                    return result(["content": [["type": "text", "text": #"{"ok":false,"error":"링크 공유 기능은 remotedebug_review_request로 통합되었습니다. 웹 주소·앱 딥 링크는 review_url로 보내세요."}"#]], "isError": true])
+                }
                 guard let url = arguments["url"] as? String, !url.isEmpty else {
                     return Self.encode(["jsonrpc": "2.0", "id": id, "error": ["code": -32602, "message": "url이 필요합니다."]])
                 }
@@ -433,6 +449,9 @@ public struct AgentMCPServer: Sendable {
                 }
                 let ok = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["ok"] as? Bool ?? false
                 return result(["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]], "isError": !ok])
+            }
+            if name == "remotedebug_files", !FilesFeature.isEnabled {
+                return result(["content": [["type": "text", "text": #"{"ok":false,"error":"파일 공유 기능은 remotedebug_reviews로 통합되었습니다."}"#]], "isError": true])
             }
             let commands = ["remotedebug_files": "files", "remotedebug_status": "status", "remotedebug_pairing_code": "pair", "remotedebug_pairing_offer": "pair-app", "remotedebug_pair_requests": "requests", "remotedebug_schemes": "schemes", "remotedebug_build": "build"]
             guard let command = commands[name] else {
@@ -581,12 +600,17 @@ extension AgentScript {
         return """
         ---
         name: remotedebug
-        description: 지금 작업 중인 Xcode 프로젝트의 Debug 빌드를 실제 iPhone에 설치할 수 있게 RemoteDebug Mac 앱으로 빌드·게시한다. "아이폰에 설치", "기기에서 확인", "실기기 빌드", "RemoteDebug로 올려줘" 같은 요청에 사용한다. Mac의 파일(이미지, JSON, DB, 설정 파일)을 iPhone으로 보낼 때("아이폰으로 파일 보내줘")도 쓴다.
+        description: 지금 작업 중인 Xcode 프로젝트의 Debug 빌드를 실제 iPhone·iPad에 설치할 수 있게 RemoteDebug Mac 앱으로 빌드·게시한다. "아이폰에 설치", "기기에서 확인", "실기기 빌드", "RemoteDebug로 올려줘" 같은 요청에 사용한다. 단순 전달 파일·딥 링크(파일 탭)나 확인·승인·후보 선택이 필요한 검토(검토 탭)를 iPhone·iPad로 보낼 때도 쓴다.
         ---
 
         # RemoteDebug
 
-        RemoteDebug Mac 앱이 Xcode 프로젝트를 Debug 기기용으로 빌드해 tailnet 너머의 iPhone에 게시한다. 파일도 iPhone RemoteDebug 앱으로 보낸다.
+        RemoteDebug Mac 앱이 Xcode 프로젝트를 Debug 기기용으로 빌드해 tailnet 너머의 iPhone·iPad에 게시하고, 전달 파일·링크(**파일 탭**)와 검토 요청(**검토 탭**)을 관리한다.
+
+        ## 파일 탭 vs 검토 탭 선택 기준
+
+        - **검토 탭 (`remotedebug_review_request`)**: 사용자의 **확인·승인·수정 요청·A/B 후보 선택**이 필요한 모든 결과물(영상, 이미지, 오디오, 문서, 웹 번들, 비교 결과, 검토용 링크/딥 링크)은 **반드시 검토 요청으로** 올린다.
+        - **파일 탭 (`remotedebug_push_file` / `remotedebug_push_link`)**: 검토 결정 없이 iPhone에 **전달·보관하거나 바로 열어 보는** 파일(설정, DB, 참고 자료, 빌드 외 산출물)이나 딥 링크·웹 주소에 쓴다.
 
         ## 쓰는 법
 
@@ -604,10 +628,10 @@ extension AgentScript {
         - `remotedebug_device_logs`: iPhone 앱이 보낸 진단 로그. iPhone에서 설치·업데이트·연결이 안 될 때 먼저 본다.
         - `remotedebug_import_diagnostics`: `file_path`에 메일에서 받은 `.afdiag`의 Mac 절대 경로를 준다. Mac 앱이 복호화하고 기록 id를 돌려준다. 그 id로 `remotedebug_crash_logs`에서 원문을 읽는다. 예전 키의 이전은 사용자가 Mac 앱의 크래시·피드백 화면에서 한다.
         - `remotedebug_crash_logs`: iPhone이 보낸 크래시 기록과 사람이 앱에서 쓴 피드백(목록의 종류가 `피드백`). `id` 없이 부르면 목록, `id`를 주면 원문, `id`와 `handled`를 주면 처리함 표시. 설치한 앱이 iPhone에서 죽는다고 하면 먼저 본다. 기록이 없으면 사용자에게 iPhone 설정 > 개인정보 보호 및 보안 > 분석 및 향상 > 분석 데이터에서 그 앱의 기록을 열고 공유 버튼으로 RemoteDebug에 넘겨 달라고 한다. RemoteDebug iPhone 앱 자신의 크래시는 앱을 다시 열면 자동으로 들어온다. 앱에 피드백 보내기를 붙이는 법은 `remotedebug_feedback_setup`이 돌려준다. 패키지는 Debug 빌드에서 글, 사용자가 골라 붙인 사진과 파일(5개, 합쳐 1.5MB까지), 최근 로그를 Mac으로 바로 보내고, 닿지 않으면 메일로 보낸다(배포판은 메일만 쓴다). 첨부는 목록에서 기록 아랫줄의 `첨부:` 경로에 있다. 메일에 붙어 온 `.afdiag` 파일은 Mac 앱의 크래시·피드백 화면에서 연다. 원문 파일은 `~/Library/Application Support/RemoteDebug/CrashLogs`에 있다.
-        - `remotedebug_push_file`: `file_path`(절대 경로)의 파일을 iPhone RemoteDebug 앱으로 보낸다. 같은 이름의 이전 파일은 바뀐다. `project`(선택)에 연결한 프로젝트의 이름이나 `.xcodeproj`·`.xcworkspace` 경로를 주면 iPhone 파일 탭의 그 프로젝트 구역에, 비우면 공통 구역에 넣는다. 작업 중인 프로젝트의 파일이면 그 프로젝트를 준다. 사용자는 iPhone 앱의 파일 탭에서 받아 파일 앱이나 공유 시트로 다른 앱에 넘긴다.
-        - `remotedebug_push_link`: `url`(https://… 또는 앱스킴://… 딥 링크), `title`(선택), `project`(선택, 위와 같다)를 iPhone으로 보낸다. 사용자가 iPhone 파일 탭의 링크를 눌러 Safari나 디버그 중인 앱으로 연다.
-        - `remotedebug_files`: 보낸 파일·링크 목록. 항목의 `project`가 구역이고 없으면 공통이다. `project`(선택)를 주면 그 구역만 본다.
-        - `remotedebug_review_request`: 봇·에이전트가 만든 초안(동영상, 오디오, 이미지, VTT 자막, 문서·PDF·마크다운·JSON·코드, HTML·웹 번들 폴더, 일반 첨부 파일, 선택 `review_url`)과 `checklist`·`option_groups`를 RemoteDebug 검토함에 올린다. `media`는 `file_path`, `role`(primary·thumbnail), `label`, `id`, `for_media`(자막 대상), `entry_point`(웹 번들 폴더·웹 번들 `.zip` 시작 HTML). **토큰을 아끼며 검토 결과를 바로 받기(폴링 금지)**:
+        - `remotedebug_push_file`: `file_path`(절대 경로), `project`(선택, 프로젝트 이름이나 `.xcodeproj`·`.xcworkspace` 경로, 비우면 공통). 결정 없이 iPhone 파일 탭으로 보낼 단순 전달 파일(폴더는 압축, 4GB까지).
+        - `remotedebug_push_link`: `url`(스킴 필수, `https://`·`http://`·`앱스킴://…`), `title`(선택), `project`(선택). 결정 없이 바로 열어 볼 링크를 파일 탭에 넣는다.
+        - `remotedebug_files`: `project`(선택). 파일 탭에 보낸 파일·링크 목록.
+        - `remotedebug_review_request`: 봇·에이전트가 만든 초안·전달 파일(동영상, 오디오, 이미지, VTT 자막, 문서·PDF·마크다운·JSON·코드, HTML·웹 번들 폴더, 일반 첨부 파일, 파일당 최대 4GiB)과 웹 주소(`https://`·`http://`)·앱 딥 링크(`앱스킴://…`, `review_url`), `mode`(`"standard"` | `"choice"`), `checklist`·`option_groups`를 RemoteDebug **검토 탭**에 올린다. 여러 후보 중 하나를 고르는 비교 검토는 `option_groups`의 각 후보에 `media_id`를 연결하고 필수 체크리스트를 생략하면 자동으로 간편 선택 모드(`"choice"`)가 되며, 짧은 영상·오디오는 무한 반복 재생되고 전체 화면에서 스와이프 페이징과 즉시 후보 선택을 지원한다. `media`는 `file_path`, `role`(primary·thumbnail), `label`, `id`, `for_media`(자막 대상), `entry_point`(웹 번들 폴더·웹 번들 `.zip` 시작 HTML). 사용자는 모든 첨부에서 공유 시트·파일 앱 저장·QuickLook을 쓸 수 있고 딥 링크는 앱에서 바로 열 수 있다. **토큰을 아끼며 검토 결과를 바로 받기(폴링 금지)**:
           - **Paseo(Claude·Antigravity·Codex)**: `PASEO_AGENT_ID`가 자동 감지돼 `notify`를 생략해도 검토가 승인·수정 요청되면 `paseo send --behavior queue --no-wait`로 바로 깨워진다. 응답의 `deliveryGuidance`에 자동 푸시가 표시되면 `waitCommand` 없이 턴을 마친다.
           - **Orca(봇·채팅·터미널·워크플로)**: 터미널(`ORCA_TERMINAL_HANDLE`)은 자동 감지되고, 봇·채팅·협업 에이전트는 `notify: {"kind":"orca","target":"bot:<이름>|orca_session_id:<id>|dispatch:<id>|run:<id>","chat?":"..."}`(또는 `["auto", {...}]` 다중 협업)으로 지정한다.
           - **단독 Claude Code / Antigravity**: `notify` 대상이 없으면 응답의 `waitCommand`(`rd review-wait <id> --revision <N>`)를 백그라운드 실행(`run_in_background: true` / `run_command`)하고 턴을 마친다. kqueue 이벤트 대기라 LLM 토큰과 CPU를 쓰지 않고 결정 즉시 깨워진다.

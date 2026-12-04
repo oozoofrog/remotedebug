@@ -437,13 +437,15 @@ struct ScreenTests {
         #expect(AppRow.profileNotice(t.addingTimeInterval(-86_400), now: t)?.hasPrefix("프로필 만료됨") == true)
     }
 
-    /// 사이드바: 매일 쓰는 화면과 가끔 보는 화면을 나눈다. 숨긴 에이전트 화면은 넣지 않는다.
+    /// 사이드바: 매일 쓰는 화면과 가끔 보는 화면을 나눈다. 숨긴 화면(`agent`, `files`)은 넣지 않는다.
     @Test func sidebarGroupsDailyAndOccasionalScreens() {
-        #expect(SidebarItem.daily == [.apps, .files, .reviews, .devices])
+        #expect(SidebarItem.daily == (FilesFeature.isEnabled ? [.apps, .files, .reviews, .devices] : [.apps, .reviews, .devices]))
         #expect(SidebarItem.occasional.contains(.agent) == AgentFeature.isEnabled)
         let shown = SidebarItem.daily + SidebarItem.occasional
         #expect(Set(shown).count == shown.count, "한 화면은 한 번만")
-        #expect(Set(shown) == Set(SidebarItem.allCases.filter { $0 != .agent || AgentFeature.isEnabled }))
+        #expect(Set(shown) == Set(SidebarItem.allCases.filter {
+            ($0 != .agent || AgentFeature.isEnabled) && ($0 != .files || FilesFeature.isEnabled)
+        }))
     }
 
     /// 활동 줄은 기호와 색이 나타내는 종류를 글로 읽어 준다.

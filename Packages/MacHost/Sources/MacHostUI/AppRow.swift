@@ -22,6 +22,7 @@ struct AppRow: View {
     @State private var showsIssueTarget = false
     @State private var feedbackAdded = true
     @State private var choosingFiles = false
+    @State private var showsReviewCompose = false
 
     private var build: LibraryBuild? { entry.group?.latest }
     private var older: [LibraryBuild] { entry.group?.older ?? [] }
@@ -143,6 +144,11 @@ struct AppRow: View {
             if let controls, let projects {
                 // 저장한 값이 다시 열 때 보이도록 지금 목록의 항목을 넘긴다.
                 IssueTargetSheet(project: projects.projects.first { $0.id == controls.id } ?? controls, projects: projects)
+            }
+        }
+        .sheet(isPresented: $showsReviewCompose) {
+            if let controls {
+                ReviewComposeSheet(initialProject: controls.resourceArea)
             }
         }
         .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
@@ -270,7 +276,12 @@ struct AppRow: View {
             }
             if let controls {
                 Divider()
-                Button("파일 보내기…") { choosingFiles = true }
+                if FilesFeature.isEnabled {
+                    Button("파일 보내기…") { choosingFiles = true }
+                }
+                if ReviewFeature.isEnabled {
+                    Button("검토 요청 만들기…") { showsReviewCompose = true }
+                }
                 Button("크래시·피드백 보내기 추가…") { showsFeedbackSetup = true }
                 Button("앱 안 업데이트 추가…") { showsUpdateSetup = true }
                 Button("이슈 저장소…") { showsIssueTarget = true }

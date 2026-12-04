@@ -25,6 +25,21 @@ public struct DirectEndpoint: Hashable, Sendable {
         self.port = port
         self.link = link
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private final class LoopbackGate: @unchecked Sendable {
+        let lock = NSLock()
+        var allowed = false
+    }
+
+    private static let simulatorLoopbackGate = LoopbackGate()
+
+    /// Simulator-only debug switch enabling `127.0.0.1`/`::1` direct links during local verification.
+    public static var allowsSimulatorLoopback: Bool {
+        get { simulatorLoopbackGate.lock.withLock { simulatorLoopbackGate.allowed } }
+        set { simulatorLoopbackGate.lock.withLock { simulatorLoopbackGate.allowed = newValue } }
+    }
+    #endif
 }
 
 /// Mac에 등록해 받은 값. 토큰이 들어 있어 Keychain에만 둔다.

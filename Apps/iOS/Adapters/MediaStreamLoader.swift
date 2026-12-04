@@ -446,10 +446,13 @@ final class MediaPlayback {
     private(set) var duration: TimeInterval?
     private(set) var isPlaying = false
     private(set) var isBuffering = false
+    private(set) var isLooping = false
     private(set) var failure: String?
 
+    @ObservationIgnored var onUserToggleLoop: ((Bool) -> Void)?
     @ObservationIgnored private var loader: MediaStreamLoader?
     @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
     /// KVO 관찰. 관찰 대상(플레이어·항목)을 붙들지 않아 이 객체가 사라지면 함께 풀린다.
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     /// 이 재생이 오디오 세션을 쓰기 시작했는가(`MediaAudioSession.beginPlayback`).
@@ -496,6 +499,25 @@ final class MediaPlayback {
         }
     }
 
+    func play() {
+        guard let player else { return }
+        if let duration, current >= duration - 0.05 { seek(to: 0, precise: true) }
+        player.play()
+    }
+
+    func setLooping(_ enabled: Bool) {
+        isLooping = enabled
+    }
+
+    func toggleLoop() {
+        isLooping.toggle()
+        onUserToggleLoop?(isLooping)
+        if isLooping, let player, let duration, current >= duration - 0.05, !isPlaying {
+            seek(to: 0, precise: true)
+            player.play()
+        }
+    }
+
     func seek(to seconds: TimeInterval, precise: Bool = false) {
         guard let player, seconds.isFinite else { return }
         let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
@@ -523,6 +545,10 @@ final class MediaPlayback {
     private func releaseResources() {
         observations.forEach { $0.invalidate() }
         observations = []
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+            self.endObserver = nil
+        }
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
         releaseStream()
@@ -564,6 +590,30 @@ final class MediaPlayback {
             }
         })
         if let item = next.currentItem {
+            endObserver = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemDidPlayToEndTime,
+                object: item,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self,
+                          self.player.map(ObjectIdentifier.init) == token,
+                          self.isLooping,
+                          self.failure == nil,
+                          let player = self.player else { return }
+                    self.current = 0
+                    player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+                        guard finished else { return }
+                        Task { @MainActor [weak self] in
+                            guard let self,
+                                  self.player.map(ObjectIdentifier.init) == token,
+                                  self.isLooping,
+                                  self.failure == nil else { return }
+                            self.player?.play()
+                        }
+                    }
+                }
+            }
             observations.append(item.observe(\.status, options: [.initial, .new]) { @Sendable [weak self] item, _ in
                 let status = item.status
                 let seconds = item.duration.seconds

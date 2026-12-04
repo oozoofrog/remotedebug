@@ -161,7 +161,7 @@ struct ReviewRow: View {
         var parts: [String] = []
         if let bot = item.sourceBot { parts.append(bot) }
         if let project = item.project { parts.append(project.name) }
-        let attachments = item.media.filter { $0.kind != .subtitle }.count
+        let attachments = item.inspectableMedia.count
         if attachments > 0 { parts.append(String(localized: "첨부 \(String(attachments))개")) }
         if let date = item.updatedAtDate { parts.append(date.formatted(.relative(presentation: .named))) }
         return parts.joined(separator: " · ")
@@ -180,7 +180,7 @@ struct ReviewThumbnail: View {
                let image = UIImage(contentsOfFile: url.path) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
-                let firstKind = item.media.first(where: { $0.kind != .subtitle })?.kind
+                let firstKind = item.inspectableMedia.first?.kind
                 Image(systemName: firstKind.map(ReviewWords.symbol) ?? "globe")
                     .font(.title3).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -376,56 +376,110 @@ struct ResourceAreaCommandTests {
         #expect(area.id == AgentDesk.Project(name: app.name, folder: app.folder).id)
         #expect(area.name == "SampleApp" && !area.id.contains("/"))
 
-        // 이름(대소문자 무시), 프로젝트 파일 경로, 폴더 경로로 찾는다. 비우면 공통이다.
-        #expect(await model.handleAgentRequest("push\n/f/a.png\n\nsampleapp\n").file?.project == area)
-        #expect(await model.handleAgentRequest("push\n/f/b.png\n\n\(app.container)\n").file?.project == area)
-        #expect(await model.handleAgentRequest("push\n/f/c.png\n\n\(tool.folder.path)\n").file?.project == tool.resourceArea)
-        #expect(await model.handleAgentRequest("link\nhttps://example.com/docs\n문서\nTool\n").file?.project == tool.resourceArea)
-        let common = await model.handleAgentRequest("push\n/f/d.png\n\n")
-        #expect(common.ok && common.file?.project == nil)
-        #expect(await model.handleAgentRequest("link\nhttps://example.com\n\n공통\n").file?.project == nil)
+        // 이름(대소문자 무시), 프로젝트 파일 경로, 폴더 경로로 찾는다. 비우면 공통(nil)이다.
+        #expect(try model.resourceArea(named: "sampleapp").get() == area)
+        #expect(try model.resourceArea(named: app.container).get() == area)
+        #expect(try model.resourceArea(named: tool.folder.path).get() == tool.resourceArea)
+        #expect(try model.resourceArea(named: "").get() == nil)
+        #expect(try model.resourceArea(named: "공통").get() == nil)
 
-        // 없는 프로젝트는 보내지 않고, 쓸 수 있는 이름을 알려 준다.
-        let count = sent.files.count
-        for request in ["push\n/f/e.png\n\nNope\n", "link\nhttps://example.com/x\n\nNope\n", "files\n\n\nNope\n"] {
-            let missing = await model.handleAgentRequest(request)
-            #expect(!missing.ok)
-            let text = try #require(missing.error)
+        // 없는 프로젝트·경로는 오류에 쓸 수 있는 이름을 알려 준다.
+        if case .failure(let missing) = model.resourceArea(named: "Nope") {
+            let text = missing.message
             #expect(text.contains("Nope") && text.contains("SampleApp") && text.contains("Tool") && text.contains("공통"), "\(text)")
+        } else {
+            Issue.record("없는 프로젝트 이름인데 성공함")
         }
-        let badPath = await model.handleAgentRequest("push\n/f/e.png\n\n\(tmp.path("src/Else/Else.xcodeproj").path)\n")
-        #expect(!badPath.ok && badPath.error?.contains("SampleApp, Tool") == true)
-        #expect(sent.files.count == count)
+        if case .failure(let badPath) = model.resourceArea(named: tmp.path("src/Else/Else.xcodeproj").path) {
+            #expect(badPath.message.contains("SampleApp, Tool"))
+        } else {
+            Issue.record("연결하지 않은 경로인데 성공함")
+        }
 
-        // files는 구역을 함께 돌려주고 project로 거른다.
-        #expect(await model.handleAgentRequest("files\n\n\n").files?.count == 6)
-        #expect(await model.handleAgentRequest("files\n\n\nSampleApp\n").files?.map(\.name) == ["b.png", "a.png"])
-        #expect(await model.handleAgentRequest("files\n\n\n\(tool.container)\n").files?.map(\.name) == ["문서", "c.png"])
-        #expect(await model.handleAgentRequest("files\n\n\n공통\n").files?.map(\.name) == ["링크", "d.png"])
-        let response = await model.handleAgentRequest("files\n\n\nSampleApp\n")
-        let json = String(decoding: try JSONEncoder().encode(response), as: UTF8.self)
-        #expect(json.contains(#""project":{"id":"\#(area.id)","name":"SampleApp"}"#) || json.contains(#""project":{"name":"SampleApp","id":"\#(area.id)"}"#))
-        #expect(!json.contains(app.folder.path))
+        if FilesFeature.isEnabled {
+            // 파일 공유 통로(push·link·files)도 이름(대소문자 무시), 경로, 공통으로 찾는다.
+            #expect(await model.handleAgentRequest("push\n/f/a.png\n\nsampleapp\n").file?.project == area)
+            #expect(await model.handleAgentRequest("push\n/f/b.png\n\n\(app.container)\n").file?.project == area)
+            #expect(await model.handleAgentRequest("push\n/f/c.png\n\n\(tool.folder.path)\n").file?.project == tool.resourceArea)
+            #expect(await model.handleAgentRequest("link\nhttps://example.com/docs\n문서\nTool\n").file?.project == tool.resourceArea)
+            let common = await model.handleAgentRequest("push\n/f/d.png\n\n")
+            #expect(common.ok && common.file?.project == nil)
+            #expect(await model.handleAgentRequest("link\nhttps://example.com\n\n공통\n").file?.project == nil)
 
-        // 연결을 끊어도 그 구역의 항목은 저장된 이름으로 찾는다. 새로 넣을 수는 없다.
-        model.remove(app)
-        #expect(await model.handleAgentRequest("files\n\n\nSampleApp\n").files?.map(\.name) == ["b.png", "a.png"])
-        #expect(await !model.handleAgentRequest("push\n/f/f.png\n\nSampleApp\n").ok)
+            let count = sent.files.count
+            for request in ["push\n/f/e.png\n\nNope\n", "link\nhttps://example.com/x\n\nNope\n", "files\n\n\nNope\n"] {
+                let missing = await model.handleAgentRequest(request)
+                #expect(!missing.ok)
+                let text = try #require(missing.error)
+                #expect(text.contains("Nope") && text.contains("SampleApp") && text.contains("Tool") && text.contains("공통"), "\(text)")
+            }
+            let badPath = await model.handleAgentRequest("push\n/f/e.png\n\n\(tmp.path("src/Else/Else.xcodeproj").path)\n")
+            #expect(!badPath.ok && badPath.error?.contains("SampleApp, Tool") == true)
+            #expect(sent.files.count == count)
+
+            #expect(await model.handleAgentRequest("files\n\n\n").files?.count == 6)
+            #expect(await model.handleAgentRequest("files\n\n\nSampleApp\n").files?.map(\.name) == ["b.png", "a.png"])
+            #expect(await model.handleAgentRequest("files\n\n\n\(tool.container)\n").files?.map(\.name) == ["문서", "c.png"])
+            #expect(await model.handleAgentRequest("files\n\n\n공통\n").files?.map(\.name) == ["링크", "d.png"])
+            let response = await model.handleAgentRequest("files\n\n\nSampleApp\n")
+            let json = String(decoding: try JSONEncoder().encode(response), as: UTF8.self)
+            #expect(json.contains(#""project":{"id":"\#(area.id)","name":"SampleApp"}"#) || json.contains(#""project":{"name":"SampleApp","id":"\#(area.id)"}"#))
+            #expect(!json.contains(app.folder.path))
+
+            model.remove(app)
+            #expect(await model.handleAgentRequest("files\n\n\nSampleApp\n").files?.map(\.name) == ["b.png", "a.png"])
+            #expect(await !model.handleAgentRequest("push\n/f/f.png\n\nSampleApp\n").ok)
+        } else {
+            // files 거르기 및 연결 해제 뒤 저장된 구역 이름으로 조회.
+            let now = Date()
+            let hash = String(repeating: "0", count: 64)
+            let list = [
+                ResourceDescriptor(id: "r_1", name: "a.png", size: 1, sha256: hash, publishedAt: now, project: area),
+                ResourceDescriptor(id: "r_2", name: "c.png", size: 1, sha256: hash, publishedAt: now, project: tool.resourceArea),
+                ResourceDescriptor(id: "r_3", name: "d.png", size: 1, sha256: hash, publishedAt: now, project: nil),
+            ]
+            #expect(try model.resources(list, inArea: "").get().count == 3)
+            #expect(try model.resources(list, inArea: "SampleApp").get().map(\.name) == ["a.png"])
+            #expect(try model.resources(list, inArea: tool.container).get().map(\.name) == ["c.png"])
+            #expect(try model.resources(list, inArea: "공통").get().map(\.name) == ["d.png"])
+
+            model.remove(app)
+            #expect(try model.resources(list, inArea: "SampleApp").get().map(\.name) == ["a.png"])
+            if case .success = model.resourceArea(named: "SampleApp") {
+                Issue.record("연결 해제된 프로젝트가 구역으로 잡힘")
+            }
+
+            let pushResp = await model.handleAgentRequest("push\n/f/a.png\n\nsampleapp\n")
+            let linkResp = await model.handleAgentRequest("link\nhttps://example.com/docs\n문서\nTool\n")
+            let filesResp = await model.handleAgentRequest("files\n\n\nSampleApp\n")
+            let unpushResp = await model.handleAgentRequest("unpush\nr_1\n\n")
+            #expect(!pushResp.ok && pushResp.error?.contains("remotedebug_review_request") == true)
+            #expect(!linkResp.ok && linkResp.error?.contains("remotedebug_review_request") == true)
+            #expect(!filesResp.ok && filesResp.error?.contains("remotedebug_reviews") == true)
+            #expect(!unpushResp.ok && unpushResp.error?.contains("remotedebug_review_withdraw") == true)
+            #expect(sent.files.isEmpty)
+        }
     }
 
     @Test func sameNameNeedsThePathAndNoProjectsSaysSo() async throws {
         let tmp = try TempDir("area-ambiguous")
         let sent = Sent()
         let model = make(tmp, sent: sent)
-        let none = await model.handleAgentRequest("push\n/f/a.png\n\nApp\n")
-        #expect(!none.ok && none.error?.contains("연결한 프로젝트가 없습니다") == true)
+        if case .failure(let none) = model.resourceArea(named: "App") {
+            #expect(none.message.contains("연결한 프로젝트가 없습니다"))
+        } else {
+            Issue.record("연결한 프로젝트가 없는데 성공함")
+        }
 
         let first = try #require(await model.connect(try project(tmp, "App", in: "one")))
         let second = try #require(await model.connect(try project(tmp, "App", in: "two")))
         #expect(first.resourceArea.id != second.resourceArea.id)
-        let ambiguous = await model.handleAgentRequest("push\n/f/a.png\n\nApp\n")
-        #expect(!ambiguous.ok && ambiguous.error?.contains(first.container) == true && ambiguous.error?.contains(second.container) == true)
-        #expect(await model.handleAgentRequest("push\n/f/a.png\n\n\(second.container)\n").file?.project == second.resourceArea)
+        if case .failure(let ambiguous) = model.resourceArea(named: "App") {
+            #expect(ambiguous.message.contains(first.container) && ambiguous.message.contains(second.container))
+        } else {
+            Issue.record("동명 프로젝트 모호성 오류가 나지 않음")
+        }
+        #expect(try model.resourceArea(named: second.container).get() == second.resourceArea)
     }
 
     @Test func scriptPassesTheProjectAsTheFourthLine() async throws {
@@ -487,7 +541,11 @@ struct AgentIntegrationTests {
 
         let listed = try object(await server.handle(Data(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#.utf8)))
         let tools = try #require((listed["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        #expect(tools.compactMap { $0["name"] as? String } == ["remotedebug_status", "remotedebug_pairing_code", "remotedebug_pairing_offer", "remotedebug_pair_requests", "remotedebug_pair_decide", "remotedebug_push_file", "remotedebug_push_link", "remotedebug_files", "remotedebug_schemes", "remotedebug_build", "remotedebug_feedback_setup", "remotedebug_update_setup", "remotedebug_feedback_checklist", "remotedebug_feedback_issue", "remotedebug_device_logs", "remotedebug_import_diagnostics", "remotedebug_crash_logs", "remotedebug_review_request", "remotedebug_reviews", "remotedebug_review_withdraw", "remotedebug_review_redeliver"])
+        var expectedTools = ["remotedebug_status", "remotedebug_pairing_code", "remotedebug_pairing_offer", "remotedebug_pair_requests", "remotedebug_pair_decide", "remotedebug_push_file", "remotedebug_push_link", "remotedebug_files", "remotedebug_schemes", "remotedebug_build", "remotedebug_feedback_setup", "remotedebug_update_setup", "remotedebug_feedback_checklist", "remotedebug_feedback_issue", "remotedebug_device_logs", "remotedebug_import_diagnostics", "remotedebug_crash_logs", "remotedebug_review_request", "remotedebug_reviews", "remotedebug_review_withdraw", "remotedebug_review_redeliver"]
+        if !FilesFeature.isEnabled {
+            expectedTools.removeAll { ["remotedebug_push_file", "remotedebug_push_link", "remotedebug_files"].contains($0) }
+        }
+        #expect(tools.compactMap { $0["name"] as? String } == expectedTools)
 
         let built = try object(await server.handle(Data(#"{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"remotedebug_build","arguments":{"project_path":"/p","scheme":"App"}}}"#.utf8)))
         #expect((built["result"] as? [String: Any])?["isError"] as? Bool == false)
@@ -505,15 +563,25 @@ struct AgentIntegrationTests {
 
         // 구역(project)은 넷째 값으로 넘긴다. 줄바꿈은 빈칸으로 바꾼다.
         calls.withLock { $0.removeAll() }
-        _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"remotedebug_push_file","arguments":{"file_path":"/f/a.png","project":"Sample\nApp"}}}"#.utf8))
-        _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"remotedebug_push_link","arguments":{"url":"https://example.com","title":"문서","project":"/p/App.xcodeproj"}}}"#.utf8))
-        _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"remotedebug_push_link","arguments":{"url":"https://example.com"}}}"#.utf8))
-        _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"remotedebug_files","arguments":{"project":"공통"}}}"#.utf8))
-        #expect(calls.withLock { $0 } == ["push|/f/a.png||Sample App", "link|https://example.com|문서|/p/App.xcodeproj", "link|https://example.com|", "files|||공통"])
-        for name in ["remotedebug_push_file", "remotedebug_push_link", "remotedebug_files"] {
-            let schema = tools.first { $0["name"] as? String == name }?["inputSchema"] as? [String: Any]
-            #expect((schema?["properties"] as? [String: Any])?["project"] != nil, "\(name)")
-            #expect((schema?["required"] as? [String])?.contains("project") == false, "\(name)")
+        let pushRes = try object(await server.handle(Data(#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"remotedebug_push_file","arguments":{"file_path":"/f/a.png","project":"Sample\nApp"}}}"#.utf8)))
+        let linkRes = try object(await server.handle(Data(#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"remotedebug_push_link","arguments":{"url":"https://example.com","title":"문서","project":"/p/App.xcodeproj"}}}"#.utf8)))
+        let linkCommonRes = try object(await server.handle(Data(#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"remotedebug_push_link","arguments":{"url":"https://example.com"}}}"#.utf8)))
+        let filesRes = try object(await server.handle(Data(#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"remotedebug_files","arguments":{"project":"공통"}}}"#.utf8)))
+        if FilesFeature.isEnabled {
+            #expect(calls.withLock { $0 } == ["push|/f/a.png||Sample App", "link|https://example.com|문서|/p/App.xcodeproj", "link|https://example.com|", "files|||공통"])
+            for name in ["remotedebug_push_file", "remotedebug_push_link", "remotedebug_files"] {
+                let schema = tools.first { $0["name"] as? String == name }?["inputSchema"] as? [String: Any]
+                #expect((schema?["properties"] as? [String: Any])?["project"] != nil, "\(name)")
+                #expect((schema?["required"] as? [String])?.contains("project") == false, "\(name)")
+            }
+        } else {
+            #expect(calls.withLock { $0 }.isEmpty)
+            for res in [pushRes, linkRes, linkCommonRes, filesRes] {
+                let resultObj = try #require(res["result"] as? [String: Any])
+                #expect(resultObj["isError"] as? Bool == true)
+                let text = ((resultObj["content"] as? [[String: Any]])?.first)?["text"] as? String ?? ""
+                #expect(text.contains("remotedebug_review"), "\(text)")
+            }
         }
 
         // 페어링 도구는 허용 시도를 앱의 approve 명령으로 넘기고(앱은 오류로 답한다), 설명은 허용이 Mac 앱에서만 된다고 알린다.

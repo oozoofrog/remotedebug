@@ -283,6 +283,32 @@ private struct CaptionsToggleButton: View {
     }
 }
 
+/// 무한 반복 재생 켬·끔 단추.
+struct RepeatToggleButton: View {
+    let playback: MediaPlayback
+    let interacted: () -> Void
+
+    var body: some View {
+        Button {
+            playback.toggleLoop()
+            interacted()
+        } label: {
+            Image(systemName: "repeat")
+                .font(.body.weight(.semibold))
+                .frame(width: 34, height: 34)
+                .background(playback.isLooping ? PhoneTheme.tint : Color.clear, in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.5), radius: 2)
+        .accessibilityIdentifier("media.video.loop")
+        .accessibilityLabel(Text("반복 재생"))
+        .accessibilityValue(playback.isLooping ? Text("켬") : Text("끔"))
+    }
+}
+
 /// 위치 막대와 현재 시각·전체 길이.
 private struct VideoScrubBar: View {
     let playback: MediaPlayback
@@ -521,6 +547,7 @@ struct InlineVideoOverlayPlayer<SaveControl: View>: View {
                 .padding(.leading, 10)
             Spacer(minLength: 8)
             saveControl
+            RepeatToggleButton(playback: playback, interacted: interacted)
             if !cues.isEmpty {
                 CaptionsToggleButton(showsCaptions: $showsCaptions, interacted: interacted)
             }
@@ -698,6 +725,7 @@ struct MediaFullScreenPlayer<SaveControl: View>: View {
                 .fixedSize()
             Spacer(minLength: 8)
             saveControl
+            RepeatToggleButton(playback: playback, interacted: interacted)
             if !cues.isEmpty {
                 CaptionsToggleButton(showsCaptions: $showsCaptions, interacted: interacted)
             }
@@ -746,6 +774,11 @@ struct MediaFullScreenPlayer<SaveControl: View>: View {
                 .keyboardShortcut(.leftArrow, modifiers: [])
             Button("10초 앞으로") { skip(Self.skipInterval) }
                 .keyboardShortcut(.rightArrow, modifiers: [])
+            Button("반복 재생") {
+                playback.toggleLoop()
+                interacted()
+            }
+            .keyboardShortcut("l", modifiers: [])
         }
         .opacity(0)
         .allowsHitTesting(false)

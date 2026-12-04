@@ -21,6 +21,12 @@ public enum ReviewState: String, Codable, Sendable, Hashable, CaseIterable {
     public var isOpen: Bool { self == .pending || self == .held }
 }
 
+/// 검토 화면의 진행 방식. 생략하면 항목 구성(단일 후보 선택 여부 등)에 따라 자동으로 고른다.
+public enum ReviewMode: String, Codable, Sendable, Hashable {
+    case standard
+    case choice
+}
+
 /// iPhone이 보내는 답.
 public enum ReviewDecisionKind: String, Codable, Sendable, Hashable, CaseIterable {
     case approve
@@ -347,6 +353,7 @@ public struct ReviewItem: Codable, Sendable, Hashable, Identifiable {
     public var decision: ReviewDecision?
     public var history: [ReviewDecision]
     public var delivery: ReviewDelivery?
+    public var mode: ReviewMode?
     public var checklist: [ReviewChecklistItem]
     public var optionGroups: [ReviewOptionGroup]
     public var draft: ReviewDraft?
@@ -372,7 +379,8 @@ public struct ReviewItem: Codable, Sendable, Hashable, Identifiable {
         checklist: [ReviewChecklistItem] = [],
         optionGroups: [ReviewOptionGroup] = [],
         draft: ReviewDraft? = nil,
-        revisions: [ReviewRevisionSnapshot] = []
+        revisions: [ReviewRevisionSnapshot] = [],
+        mode: ReviewMode? = nil
     ) {
         self.id = id
         self.itemId = itemId
@@ -390,6 +398,7 @@ public struct ReviewItem: Codable, Sendable, Hashable, Identifiable {
         self.decision = decision
         self.history = history
         self.delivery = delivery
+        self.mode = mode
         self.checklist = checklist
         self.optionGroups = optionGroups
         self.draft = draft
@@ -398,7 +407,7 @@ public struct ReviewItem: Codable, Sendable, Hashable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, itemId, sourceBot, title, summary, reviewUrl, metadata, project, revision, state, createdAt, updatedAt, media, decision, history, delivery
-        case checklist, optionGroups, draft, revisions
+        case mode, checklist, optionGroups, draft, revisions
     }
 
     /// 새 Mac이 더한 값이 있어도 목록 전체를 버리지 않는다: 모르는 상태는 대기로, 모르는 종류의 미디어는 빼고 읽는다.
@@ -420,6 +429,7 @@ public struct ReviewItem: Codable, Sendable, Hashable, Identifiable {
         decision = (try? c.decodeIfPresent(ReviewDecision.self, forKey: .decision)) ?? nil
         history = ((try? c.decodeIfPresent([Lenient<ReviewDecision>].self, forKey: .history)) ?? nil)?.compactMap(\.value) ?? []
         delivery = (try? c.decodeIfPresent(ReviewDelivery.self, forKey: .delivery)) ?? nil
+        mode = (try? c.decodeIfPresent(String.self, forKey: .mode)).flatMap(ReviewMode.init(rawValue:))
         checklist = ((try? c.decodeIfPresent([Lenient<ReviewChecklistItem>].self, forKey: .checklist)) ?? nil)?.compactMap(\.value) ?? []
         optionGroups = ((try? c.decodeIfPresent([Lenient<ReviewOptionGroup>].self, forKey: .optionGroups)) ?? nil)?.compactMap(\.value) ?? []
         draft = (try? c.decodeIfPresent(ReviewDraft.self, forKey: .draft)) ?? nil
@@ -444,6 +454,7 @@ public struct ReviewItem: Codable, Sendable, Hashable, Identifiable {
         try c.encodeIfPresent(decision, forKey: .decision)
         try c.encode(history, forKey: .history)
         try c.encodeIfPresent(delivery, forKey: .delivery)
+        try c.encodeIfPresent(mode, forKey: .mode)
         if !checklist.isEmpty { try c.encode(checklist, forKey: .checklist) }
         if !optionGroups.isEmpty { try c.encode(optionGroups, forKey: .optionGroups) }
         try c.encodeIfPresent(draft, forKey: .draft)
@@ -453,6 +464,8 @@ public struct ReviewItem: Codable, Sendable, Hashable, Identifiable {
     public var createdAtDate: Date? { RDTimestamp.parse(createdAt) }
     public var updatedAtDate: Date? { RDTimestamp.parse(updatedAt) }
     public var primaryMedia: [ReviewMedia] { media.filter { $0.role == .primary } }
+    /// 상세 뷰어에 표시할 첨부 목록(자막과 목록 썸네일 제외; 썸네일만 단독으로 있을 때만 썸네일 포함).
+    public var inspectableMedia: [ReviewMedia] { ReviewRules.inspectableMedia(from: media) }
     /// 첫 썸네일(목록 줄에 쓴다).
     public var thumbnail: ReviewMedia? { media.first { $0.role == .thumbnail } }
     public var videos: [ReviewMedia] { media.filter { $0.kind == .video } }
@@ -463,6 +476,52 @@ public struct ReviewItem: Codable, Sendable, Hashable, Identifiable {
     public var documents: [ReviewMedia] { media.filter { $0.kind == .document } }
     public var webBundles: [ReviewMedia] { media.filter { $0.kind == .webBundle } }
     public var genericFiles: [ReviewMedia] { media.filter { $0.kind == .file } }
+
+    /// 사람/봇이 확인하는 체크리스트(`source == .system` 제외).
+    public var humanChecklist: [ReviewChecklistItem] { checklist.filter { $0.source != .system } }
+    /// Mac 호스트가 스테이징 시 자동 점검한 항목(`source == .system`).
+    public var systemChecklist: [ReviewChecklistItem] { checklist.filter { $0.source == .system } }
+    /// 주의가 필요한 시스템 자동 점검 항목(`.fail` 또는 `.warn`).
+    public var systemCheckIssues: [ReviewChecklistItem] {
+        systemChecklist.filter { $0.autoStatus == .fail || $0.autoStatus == .warn }
+    }
+    /// 단일 선택 후보 그룹(그룹이 하나이고 최대 1개 선택인 경우).
+    public var primaryChoiceGroup: ReviewOptionGroup? {
+        (optionGroups.count == 1 && optionGroups[0].maxSelections == 1) ? optionGroups[0] : nil
+    }
+    /// 화면에 적용할 검토 방식. `mode == .standard`가 아니면, 단일 선택 후보 그룹 + 필수 사람 체크리스트 없음일 때 자동으로 `.choice`.
+    public var effectiveMode: ReviewMode {
+        if mode == .standard { return .standard }
+        if primaryChoiceGroup != nil, mode == .choice || (mode == nil && !humanChecklist.contains(where: \.required)) {
+            return .choice
+        }
+        return .standard
+    }
+    /// 후보 선택지에 `mediaId`로 연결된 첨부 id 집합.
+    public var optionBoundMediaIDs: Set<String> {
+        Set(optionGroups.flatMap(\.options).compactMap(\.mediaId))
+    }
+    /// 후보 그룹의 선택지에 직접 매핑되지 않은 참고용 첨부(예: 3종 비교 영상·컨택트 시트).
+    public func referenceMedia(for group: ReviewOptionGroup, in list: [ReviewMedia]? = nil) -> [ReviewMedia] {
+        let bound = Set(group.options.compactMap(\.mediaId))
+        return (list ?? inspectableMedia).filter { !bound.contains($0.id) }
+    }
+    /// 지정 첨부와 연결된 후보 선택지.
+    public func option(forMediaID mediaID: String, in group: ReviewOptionGroup) -> ReviewOption? {
+        group.options.first { $0.mediaId == mediaID }
+    }
+    /// 선택 결과 맵(`groupID -> [optionID]`)을 읽기 좋은 후보 이름으로 바꾼 목록.
+    public func selectedOptionLabels(from selections: [String: [String]]) -> [String] {
+        var labels: [String] = []
+        for group in optionGroups {
+            guard let chosen = selections[group.id], !chosen.isEmpty else { continue }
+            let byID = Dictionary(uniqueKeysWithValues: group.options.map { ($0.id, $0.label) })
+            for id in chosen {
+                labels.append(byID[id] ?? id)
+            }
+        }
+        return labels
+    }
 
     /// 필수 검증 또는 필수 후보 선택이 있어 잠금 화면 원탭 승인을 빼고 앱에서 확인하도록 안내해야 하는지.
     public var requiresInAppReview: Bool {
@@ -809,6 +868,7 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
     public var callbackToken: String?
     public var decisionFile: String?
     public var notify: ReviewNotifySpec?
+    public var mode: ReviewMode?
     public var checklist: [ReviewChecklistItem]
     public var optionGroups: [ReviewOptionGroup]
 
@@ -826,7 +886,8 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
         decisionFile: String? = nil,
         notify: ReviewNotifySpec? = nil,
         checklist: [ReviewChecklistItem] = [],
-        optionGroups: [ReviewOptionGroup] = []
+        optionGroups: [ReviewOptionGroup] = [],
+        mode: ReviewMode? = nil
     ) {
         self.title = title
         self.summary = summary
@@ -840,6 +901,7 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
         self.callbackToken = callbackToken
         self.decisionFile = decisionFile
         self.notify = notify
+        self.mode = mode
         self.checklist = checklist
         self.optionGroups = optionGroups
     }
@@ -847,7 +909,7 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
     /// camelCase와 MCP의 snake_case를 모두 받는다.
     enum CodingKeys: String, CodingKey {
         case title, summary, reviewUrl, metadata, media, itemId, sourceBot, project, callbackUrl, callbackToken, decisionFile, notify
-        case checklist, optionGroups, optionGroupsSnake = "option_groups"
+        case mode, checklist, optionGroups, optionGroupsSnake = "option_groups"
         case reviewUrlSnake = "review_url", itemIdSnake = "item_id", sourceBotSnake = "source_bot"
         case callbackUrlSnake = "callback_url", callbackTokenSnake = "callback_token", decisionFileSnake = "decision_file"
     }
@@ -870,6 +932,7 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
         callbackToken = try text(.callbackToken, .callbackTokenSnake)
         decisionFile = try text(.decisionFile, .decisionFileSnake)
         notify = try c.decodeIfPresent(ReviewNotifySpec.self, forKey: .notify)
+        mode = (try? c.decodeIfPresent(String.self, forKey: .mode)).flatMap(ReviewMode.init(rawValue:))
         checklist = try c.decodeIfPresent([ReviewChecklistItem].self, forKey: .checklist) ?? []
         optionGroups = try c.decodeIfPresent([ReviewOptionGroup].self, forKey: .optionGroups)
             ?? c.decodeIfPresent([ReviewOptionGroup].self, forKey: .optionGroupsSnake)
@@ -890,6 +953,7 @@ public struct ReviewSpec: Codable, Sendable, Hashable {
         try c.encodeIfPresent(callbackToken, forKey: .callbackToken)
         try c.encodeIfPresent(decisionFile, forKey: .decisionFile)
         try c.encodeIfPresent(notify, forKey: .notify)
+        try c.encodeIfPresent(mode, forKey: .mode)
         if !checklist.isEmpty { try c.encode(checklist, forKey: .checklist) }
         if !optionGroups.isEmpty { try c.encode(optionGroups, forKey: .optionGroups) }
     }
@@ -904,8 +968,8 @@ public enum ReviewRules {
     public static let maxSourceBotBytes = 64
     public static let maxNoteBytes = 4000
     public static let maxMedia = 16
-    public static let maxMediaBytes: Int64 = 2 << 30
-    public static let maxTotalMediaBytes: Int64 = 6 << 30
+    public static let maxMediaBytes: Int64 = 4 << 30
+    public static let maxTotalMediaBytes: Int64 = 8 << 30
     public static let maxThumbnailBytes: Int64 = 5 << 20
     public static let maxSubtitleBytes: Int64 = 2 << 20
     public static let maxLabelBytes = 64
@@ -947,11 +1011,40 @@ public enum ReviewRules {
         !text.isEmpty && text.utf8.count <= maxSourceBotBytes && !hasControl(text)
     }
 
-    /// 상세 화면의 웹 보기는 https만 연다.
+    /// 보안상 검토 링크로 허용하지 않는 위험·내부 스킴.
+    public static let blockedReviewURLSchemes: Set<String> = [
+        "javascript", "data", "file", "blob", "vbscript", "about", "rd-bundle",
+    ]
+
+    /// 검토 링크 유효성: `https://`, `http://`(호스트 필수), 또는 안전한 앱 딥 링크 스킴(`앱스킴://…`)을 허용한다(8KiB 이하).
+    /// 위험 스킴(`javascript:`, `data:`, `file:` 등)과 제어 문자는 거부한다.
     public static func isValidReviewURL(_ text: String) -> Bool {
-        guard text.utf8.count <= maxURLBytes, !hasControl(text), let url = URL(string: text),
-              url.scheme?.lowercased() == "https", url.host?.isEmpty == false else { return false }
-        return true
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed == text, text.utf8.count <= maxURLBytes, !hasControl(text),
+              let url = URL(string: text), let rawScheme = url.scheme, !rawScheme.isEmpty, rawScheme.count <= 32
+        else { return false }
+        let scheme = rawScheme.lowercased()
+        guard let first = scheme.unicodeScalars.first, first.isASCII, CharacterSet.letters.contains(first),
+              scheme.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "+.-".unicodeScalars.contains($0)) }),
+              !blockedReviewURLSchemes.contains(scheme)
+        else { return false }
+        if scheme == "http" || scheme == "https" {
+            return url.host?.isEmpty == false
+        }
+        // 커스텀 앱 딥 링크는 스킴 뒤 본문(호스트·경로·쿼리 중 하나 이상)이 있어야 한다.
+        return url.host?.isEmpty == false || !url.path.isEmpty || url.query?.isEmpty == false || url.fragment?.isEmpty == false
+    }
+
+    /// 인앱 임시 웹 보기(`WKWebView`)를 열어도 되는 `https://` 주소인가.
+    public static func isHTTPSReviewURL(_ text: String) -> Bool {
+        guard isValidReviewURL(text), let scheme = URL(string: text)?.scheme?.lowercased() else { return false }
+        return scheme == "https"
+    }
+
+    /// Safari로 열 웹 주소(`http://` 또는 `https://`)인가.
+    public static func isWebReviewURL(_ text: String) -> Bool {
+        guard isValidReviewURL(text), let scheme = URL(string: text)?.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
     }
 
     public static func isValidLabel(_ text: String) -> Bool {

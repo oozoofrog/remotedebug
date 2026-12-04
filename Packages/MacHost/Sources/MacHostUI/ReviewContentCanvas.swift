@@ -19,15 +19,11 @@ struct ReviewContentCanvas: View {
         editor.selectedRevision ?? stored.item.revision
     }
 
-    private var displayedMediaList: [ReviewMedia] {
-        if let rev = editor.selectedRevision, let snap = stored.item.revisionSnapshot(rev) {
-            return snap.media
-        }
-        return stored.item.media
-    }
-
     private var primarySelectableMedia: [ReviewMedia] {
-        displayedMediaList.filter { $0.kind != .subtitle }
+        if let rev = editor.selectedRevision, let snap = stored.item.revisionSnapshot(rev) {
+            return snap.inspectableMedia
+        }
+        return stored.item.inspectableMedia
     }
 
     private var activeMedia: ReviewMedia? {
@@ -35,6 +31,11 @@ struct ReviewContentCanvas: View {
             return found
         }
         return primarySelectableMedia.first
+    }
+
+    private var activeMediaIndex: Int {
+        guard let activeMedia else { return 0 }
+        return primarySelectableMedia.firstIndex(where: { $0.id == activeMedia.id }) ?? 0
     }
 
     var body: some View {
@@ -46,116 +47,261 @@ struct ReviewContentCanvas: View {
                 let subtitles = stored.item.subtitles(for: media)
                 mediaHeaderBar(media: media, fileURL: fileURL)
                 canvasBody(for: media, at: fileURL, subtitles: subtitles)
+                if let raw = stored.item.reviewUrl, let url = URL(string: raw) {
+                    linkOnlyCard(raw: raw, url: url)
+                }
             } else if let raw = stored.item.reviewUrl, let url = URL(string: raw) {
-                linkOnlyCard(url: url)
+                linkOnlyCard(raw: raw, url: url)
             } else {
                 ContentUnavailableView("미리볼 수 있는 첨부가 없습니다", systemImage: "doc.questionmark")
                     .frame(maxWidth: .infinity, minHeight: 240)
             }
+        }
+        .sheet(isPresented: $editor.isGalleryPresented) {
+            ReviewMacGallerySheet(
+                stored: stored,
+                mediaList: primarySelectableMedia,
+                revision: editor.selectedRevision,
+                editor: editor,
+                extraBlockedHosts: extraBlockedHosts,
+                onRequestInspector: onRequestInspector,
+                onClose: { editor.isGalleryPresented = false }
+            )
         }
     }
 
     @ViewBuilder
     private var mediaSelectorBar: some View {
         if primarySelectableMedia.count > 1 || !stored.item.revisions.isEmpty {
-            HStack(spacing: 8) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(primarySelectableMedia) { media in
-                            let selected = activeMedia?.id == media.id
-                            let mediaVerdict = editor.mediaDecisions.first(where: { $0.mediaId == media.id })?.verdict
-                            Button {
-                                editor.selectedMediaID = media.id
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: ReviewsView.symbol(media.kind))
-                                    Text(media.displayName)
-                                        .lineLimit(1)
-                                    if media.role == .thumbnail {
-                                        Text("썸네일")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    if let mediaVerdict {
-                                        Circle()
-                                            .fill(verdictColor(mediaVerdict))
-                                            .frame(width: 7, height: 7)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    if stored.item.effectiveMode == .choice, let choiceGroup = stored.item.primaryChoiceGroup {
+                        let byID = Dictionary(uniqueKeysWithValues: primarySelectableMedia.map { ($0.id, $0) })
+                        let pairs: [(option: ReviewOption, media: ReviewMedia)] = choiceGroup.options.compactMap { opt in
+                            guard let mid = opt.mediaId, let media = byID[mid] else { return nil }
+                            return (opt, media)
+                        }
+                        if !pairs.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(pairs, id: \.option.id) { pair in
+                                        let viewing = activeMedia?.id == pair.media.id
+                                        let picked = (editor.selections[choiceGroup.id] ?? []).contains(pair.option.id)
+                                        Button {
+                                            editor.selectMedia(pair.media.id)
+                                        } label: {
+                                            HStack(spacing: 5) {
+                                                Image(systemName: picked ? "checkmark.circle.fill" : ReviewsView.symbol(pair.media.kind))
+                                                    .foregroundStyle(picked ? .green : (viewing ? RDTheme.tint : .secondary))
+                                                Text(pair.option.label)
+                                                    .lineLimit(1)
+                                            }
+                                            .fontWeight(.medium)
+                                            .padding(.horizontal, 11)
+                                            .padding(.vertical, 5)
+                                            .background(viewing ? RDTheme.tint.opacity(0.18) : Color.secondary.opacity(0.10), in: Capsule())
+                                            .overlay(Capsule().strokeBorder(picked ? .green.opacity(0.75) : (viewing ? RDTheme.tint : .clear), lineWidth: 1.5))
+                                        }
+                                        .buttonStyle(.plain)
                                     }
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(
-                                    selected ? RDTheme.tint.opacity(0.18) : Color.secondary.opacity(0.10),
-                                    in: Capsule()
-                                )
                             }
-                            .buttonStyle(.plain)
+                        } else {
+                            standardMediaPills
+                        }
+                    } else {
+                        standardMediaPills
+                    }
+
+                    Spacer(minLength: 0)
+
+                    if primarySelectableMedia.count > 1 {
+                        HStack(spacing: 4) {
+                            Button { stepMedia(-1) } label: { Image(systemName: "chevron.left") }
+                                .buttonStyle(.borderless)
+                                .disabled(activeMediaIndex <= 0)
+                                .help("이전 첨부")
+                            Text("\(activeMediaIndex + 1) / \(primarySelectableMedia.count)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Button { stepMedia(1) } label: { Image(systemName: "chevron.right") }
+                                .buttonStyle(.borderless)
+                                .disabled(activeMediaIndex >= primarySelectableMedia.count - 1)
+                                .help("다음 첨부")
+                        }
+                    }
+
+                    if !stored.item.revisions.isEmpty {
+                        Menu {
+                            Button("현재 수정본 r\(stored.item.revision)") {
+                                editor.selectedRevision = nil
+                            }
+                            Divider()
+                            ForEach(stored.item.revisions) { snap in
+                                Button("수정본 r\(snap.revision)") {
+                                    editor.selectedRevision = snap.revision
+                                }
+                            }
+                        } label: {
+                            Label(
+                                editor.selectedRevision.map { "수정본 r\($0)" } ?? "현재 r\(stored.item.revision)",
+                                systemImage: "clock.arrow.circlepath"
+                            )
+                            .font(.caption)
                         }
                     }
                 }
-                Spacer(minLength: 0)
-                if !stored.item.revisions.isEmpty {
-                    Menu {
-                        Button("현재 수정본 r\(stored.item.revision)") {
-                            editor.selectedRevision = nil
-                        }
-                        Divider()
-                        ForEach(stored.item.revisions) { snap in
-                            Button("수정본 r\(snap.revision)") {
-                                editor.selectedRevision = snap.revision
+
+                if stored.item.effectiveMode == .choice, let choiceGroup = stored.item.primaryChoiceGroup {
+                    let refs = stored.item.referenceMedia(for: choiceGroup, in: primarySelectableMedia)
+                    if !refs.isEmpty && primarySelectableMedia.contains(where: { stored.item.option(forMediaID: $0.id, in: choiceGroup) != nil }) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                Text("참고")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                ForEach(refs) { media in
+                                    let selected = activeMedia?.id == media.id
+                                    Button {
+                                        editor.selectMedia(media.id)
+                                    } label: {
+                                        Label(media.displayName, systemImage: ReviewsView.symbol(media.kind))
+                                            .font(.caption)
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 4)
+                                            .background(selected ? RDTheme.tint.opacity(0.16) : Color.secondary.opacity(0.08), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                         }
-                    } label: {
-                        Label(
-                            editor.selectedRevision.map { "수정본 r\($0)" } ?? "현재 r\(stored.item.revision)",
-                            systemImage: "clock.arrow.circlepath"
-                        )
-                        .font(.caption)
                     }
                 }
             }
         }
     }
 
+    private var standardMediaPills: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(primarySelectableMedia) { media in
+                    let selected = activeMedia?.id == media.id
+                    let mediaVerdict = editor.mediaDecisions.first(where: { $0.mediaId == media.id })?.verdict
+                    Button {
+                        editor.selectMedia(media.id)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: ReviewsView.symbol(media.kind))
+                            Text(media.displayName)
+                                .lineLimit(1)
+                            if let mediaVerdict {
+                                Circle()
+                                    .fill(verdictColor(mediaVerdict))
+                                    .frame(width: 7, height: 7)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            selected ? RDTheme.tint.opacity(0.18) : Color.secondary.opacity(0.10),
+                            in: Capsule()
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func stepMedia(_ delta: Int) {
+        let next = activeMediaIndex + delta
+        guard primarySelectableMedia.indices.contains(next) else { return }
+        editor.selectMedia(primarySelectableMedia[next].id)
+    }
+
     private func mediaHeaderBar(media: ReviewMedia, fileURL: URL) -> some View {
-        HStack(spacing: 10) {
-            Text(media.displayName)
-                .font(.headline)
-                .lineLimit(1)
-            Text(ByteCountFormatter.string(fromByteCount: media.size, countStyle: .file))
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(media.displayName)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                HStack(spacing: 8) {
+                    Text(ByteCountFormatter.string(fromByteCount: media.size, countStyle: .file))
+                        .monospacedDigit()
+                    if let dims = media.dimensions {
+                        Text("\(dims.width)×\(dims.height)")
+                            .monospacedDigit()
+                    }
+                    if let duration = media.durationSeconds {
+                        Text(formatTimecode(duration))
+                            .monospacedDigit()
+                    }
+                    if let pages = media.pageCount {
+                        Text("\(pages)쪽")
+                            .monospacedDigit()
+                    }
+                    if let lines = media.lineCount {
+                        Text("\(lines)줄")
+                            .monospacedDigit()
+                    }
+                }
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .monospacedDigit()
-            if let dims = media.dimensions {
-                Text("\(dims.width)×\(dims.height)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                .fixedSize(horizontal: true, vertical: false)
             }
-            if let duration = media.durationSeconds {
-                Text(formatTimecode(duration))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+
+            HStack(spacing: 8) {
+                if stored.item.effectiveMode == .choice,
+                   stored.item.state.isOpen,
+                   let choiceGroup = stored.item.primaryChoiceGroup,
+                   let option = stored.item.option(forMediaID: media.id, in: choiceGroup) {
+                    let picked = (editor.selections[choiceGroup.id] ?? []).contains(option.id)
+                    Button {
+                        editor.toggleOption(option.id, in: choiceGroup) {
+                            editor.scheduleAutosave(for: stored, desk: model.reviewDesk)
+                        }
+                    } label: {
+                        Label(picked ? "선택됨" : "이 후보 선택", systemImage: picked ? "checkmark.circle.fill" : "circle")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(picked ? .green : RDTheme.tint)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    editor.isGalleryPresented = true
+                } label: {
+                    Label("크게 보기", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                .font(.caption)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                } label: {
+                    Label("Finder에서 보기", systemImage: "folder")
+                        .labelStyle(.iconOnly)
+                }
+                .help("Finder에서 보기")
+                .font(.caption)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                if stored.item.effectiveMode != .choice {
+                    Button {
+                        editor.beginAnnotation(mediaId: media.id, anchor: .media())
+                        onRequestInspector()
+                    } label: {
+                        Label("코멘트", systemImage: "text.bubble")
+                    }
+                    .help("이 파일에 코멘트")
+                    .font(.caption)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
             }
-            if let pages = media.pageCount {
-                Text("\(pages)쪽")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            if let lines = media.lineCount {
-                Text("\(lines)줄")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button("Finder에서 보기") {
-                NSWorkspace.shared.activateFileViewerSelecting([fileURL])
-            }
-            .font(.caption)
-            Button("이 파일에 코멘트") {
-                editor.beginAnnotation(mediaId: media.id, anchor: .media())
-                onRequestInspector()
-            }
-            .font(.caption)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -221,17 +367,59 @@ struct ReviewContentCanvas: View {
         }
     }
 
-    private func linkOnlyCard(url: URL) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("외부 웹 주소 검토", systemImage: "safari")
+    private func linkOnlyCard(raw: String, url: URL) -> some View {
+        let isWeb = ReviewRules.isWebReviewURL(raw)
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        return VStack(alignment: .leading, spacing: 10) {
+            Label(isWeb ? "외부 웹 주소" : "앱 딥 링크", systemImage: isWeb ? "safari" : "arrow.up.forward.app")
                 .font(.headline)
-            Text(url.absoluteString)
+            Text(raw)
                 .font(.callout.monospaced())
                 .textSelection(.enabled)
-            Link(destination: url) {
-                Label("Safari에서 열기", systemImage: "arrow.up.right.square")
+            HStack(spacing: 8) {
+                Button {
+                    NSWorkspace.shared.open(url)
+                } label: {
+                    Label(isWeb ? "Safari에서 열기" : "앱에서 열기", systemImage: isWeb ? "arrow.up.right.square" : "arrow.up.forward.app")
+                }
+                .buttonStyle(.borderedProminent)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(raw, forType: .string)
+                } label: {
+                    Label("주소 복사", systemImage: "doc.on.doc")
+                }
             }
-            .buttonStyle(.borderedProminent)
+            if let components {
+                let parts: [(String, String?)] = [
+                    (String(localized: "스킴"), components.scheme),
+                    (String(localized: "호스트"), components.host),
+                    (String(localized: "포트"), components.port.map(String.init)),
+                    (String(localized: "경로"), components.path.isEmpty ? nil : components.path),
+                    (String(localized: "프래그먼트"), components.fragment),
+                ].filter { $0.1?.isEmpty == false }
+                let queryItems = components.queryItems ?? []
+                if !parts.isEmpty || !queryItems.isEmpty {
+                    DisclosureGroup("주소 구성") {
+                        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                            ForEach(parts, id: \.0) { label, value in
+                                GridRow {
+                                    Text(label).font(.caption).foregroundStyle(.secondary)
+                                    Text(value ?? "").font(.caption.monospaced()).textSelection(.enabled)
+                                }
+                            }
+                            ForEach(Array(queryItems.enumerated()), id: \.offset) { _, item in
+                                GridRow {
+                                    Text("?\(item.name)").font(.caption).foregroundStyle(.secondary)
+                                    Text(item.value ?? String(localized: "(값 없음)")).font(.caption.monospaced()).textSelection(.enabled)
+                                }
+                            }
+                        }
+                        .padding(.top, 4)
+                    }
+                    .font(.caption)
+                }
+            }
         }
         .rdCardSurface()
     }
@@ -260,29 +448,28 @@ private struct MacPlayableMediaViewer: View {
     let fileURL: URL
     let subtitleURLs: [URL]
     @Bindable var editor: ReviewDraftEditor
+    var inGallery: Bool = false
     var onRequestInspector: () -> Void
 
-    @State private var player: AVPlayer?
-    @State private var currentTime: Double = 0
+    @State private var controller = MacReviewMediaPlayer()
     @State private var cues: [WebVTT.Cue] = []
-    @State private var timeObserver: Any?
 
     private var currentSubtitleText: String? {
-        let active = WebVTT.active(cues, at: currentTime)
+        let active = WebVTT.active(cues, at: controller.currentTime)
         guard !active.isEmpty else { return nil }
         return active.map(\.text).joined(separator: "\n")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let player {
+            if let player = controller.player {
                 let isVideo = media.kind == .video
                 AVPlayerContainerView(
                     player: player,
                     showsFullScreenToggle: isVideo,
                     subtitle: isVideo ? currentSubtitleText : nil
                 )
-                .frame(minHeight: isVideo ? 320 : 88, maxHeight: isVideo ? 440 : 120)
+                .frame(minHeight: isVideo ? (inGallery ? 420 : 320) : 88, maxHeight: isVideo ? (inGallery ? 620 : 440) : 120)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(alignment: .bottom) {
                     if !isVideo {
@@ -291,43 +478,62 @@ private struct MacPlayableMediaViewer: View {
                     }
                 }
             }
-            HStack {
-                Text("현재 위치: \(formatTimecode(currentTime))")
+            HStack(spacing: 10) {
+                Text("현재 위치: \(formatTimecode(controller.currentTime))")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
-                Spacer()
-                Button("현재 시점에 코멘트") {
-                    editor.beginAnnotation(mediaId: media.id, anchor: .timecode(currentTime))
-                    onRequestInspector()
+                Toggle(isOn: Binding(
+                    get: { controller.isLooping },
+                    set: { next in
+                        if next != controller.isLooping { controller.toggleLoop() }
+                    }
+                )) {
+                    Label("반복 재생", systemImage: "repeat")
                 }
-                .buttonStyle(.bordered)
+                .toggleStyle(.button)
+                .controlSize(.small)
+                Spacer()
+                if stored.item.effectiveMode != .choice {
+                    Button("현재 시점에 코멘트") {
+                        editor.beginAnnotation(mediaId: media.id, anchor: .timecode(controller.currentTime))
+                        onRequestInspector()
+                    }
+                    .buttonStyle(.bordered)
+                }
             }
         }
-        .task(id: fileURL) {
+        .task(id: "\(fileURL.path)-\(inGallery ? true : !editor.isGalleryPresented)") {
+            guard inGallery || !editor.isGalleryPresented else {
+                controller.teardown()
+                return
+            }
             setupPlayer()
+        }
+        .onChange(of: controller.isPlaying, initial: true) { _, playing in
+            if inGallery || !editor.isGalleryPresented {
+                editor.isMediaCurrentlyPlaying = playing
+            }
         }
         .onChange(of: editor.pendingSeekTime) { _, seekTo in
             guard let seekTo, editor.pendingSeekMediaID == nil || editor.pendingSeekMediaID == media.id else { return }
-            let target = CMTime(seconds: seekTo, preferredTimescale: 600)
-            player?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+            controller.seek(to: seekTo)
             editor.pendingSeekTime = nil
             editor.pendingSeekMediaID = nil
         }
         .onDisappear {
-            teardownPlayer()
+            controller.teardown()
         }
     }
 
     private func setupPlayer() {
-        teardownPlayer()
-        let avPlayer = AVPlayer(url: fileURL)
-        self.player = avPlayer
-        let interval = CMTime(seconds: 0.2, preferredTimescale: 600)
-        timeObserver = avPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [self] time in
-            MainActor.assumeIsolated {
-                let sec = CMTimeGetSeconds(time)
-                if sec.isFinite { currentTime = sec }
-            }
+        let shouldAutoplay = editor.shouldAutoplayOnMediaSwitch
+        editor.shouldAutoplayOnMediaSwitch = false
+        controller.load(
+            url: fileURL,
+            looping: editor.effectiveLooping(for: media),
+            autoplay: shouldAutoplay
+        ) { userLoop in
+            editor.loopPlaybackOverride = userLoop
         }
         Task.detached {
             var loadedCues: [WebVTT.Cue] = []
@@ -342,14 +548,127 @@ private struct MacPlayableMediaViewer: View {
             await MainActor.run { cues = result }
         }
     }
+}
 
-    private func teardownPlayer() {
+@MainActor
+@Observable
+final class MacReviewMediaPlayer {
+    private(set) var player: AVPlayer?
+    private(set) var currentTime: Double = 0
+    private(set) var duration: Double?
+    private(set) var isPlaying = false
+    var isLooping = false
+
+    @ObservationIgnored private var loadedURL: URL?
+    @ObservationIgnored private var onUserToggleLoop: ((Bool) -> Void)?
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+
+    init() {}
+
+    isolated deinit {
+        teardown()
+    }
+
+    func load(url: URL, looping: Bool, autoplay: Bool, onUserToggleLoop: @escaping (Bool) -> Void) {
+        self.onUserToggleLoop = onUserToggleLoop
+        self.isLooping = looping
+        if loadedURL == url, let existing = player {
+            if autoplay { existing.play() }
+            return
+        }
+        teardown()
+        loadedURL = url
+        self.isLooping = looping
+        self.onUserToggleLoop = onUserToggleLoop
+
+        let avPlayer = AVPlayer(url: url)
+        self.player = avPlayer
+        let token = ObjectIdentifier(avPlayer)
+        let interval = CMTime(seconds: 0.2, preferredTimescale: 600)
+        timeObserver = avPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            MainActor.assumeIsolated {
+                guard let self, self.player.map(ObjectIdentifier.init) == token else { return }
+                let sec = CMTimeGetSeconds(time)
+                if sec.isFinite { self.currentTime = sec }
+            }
+        }
+        observations.append(avPlayer.observe(\.timeControlStatus, options: [.initial, .new]) { @Sendable [weak self] p, _ in
+            let playing = p.timeControlStatus != .paused
+            Task { @MainActor [weak self] in
+                guard let self, self.player.map(ObjectIdentifier.init) == token else { return }
+                self.isPlaying = playing
+            }
+        })
+        if let item = avPlayer.currentItem {
+            observations.append(item.observe(\.status, options: [.initial, .new]) { @Sendable [weak self] it, _ in
+                let sec = it.duration.seconds
+                Task { @MainActor [weak self] in
+                    guard let self, self.player.map(ObjectIdentifier.init) == token else { return }
+                    self.duration = (sec.isFinite && sec > 0) ? sec : nil
+                }
+            })
+            endObserver = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemDidPlayToEndTime,
+                object: item,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self,
+                          self.player.map(ObjectIdentifier.init) == token,
+                          self.isLooping,
+                          let p = self.player else { return }
+                    self.currentTime = 0
+                    p.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+                        guard finished else { return }
+                        Task { @MainActor [weak self] in
+                            guard let self,
+                                  self.player.map(ObjectIdentifier.init) == token,
+                                  self.isLooping else { return }
+                            self.player?.play()
+                        }
+                    }
+                }
+            }
+        }
+        if autoplay { avPlayer.play() }
+    }
+
+    func toggleLoop() {
+        isLooping.toggle()
+        onUserToggleLoop?(isLooping)
+        if isLooping, let player, let duration, currentTime >= duration - 0.05, !isPlaying {
+            currentTime = 0
+            player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { _ in }
+            player.play()
+        }
+    }
+
+    func seek(to seconds: Double) {
+        guard let player, seconds.isFinite else { return }
+        currentTime = max(0, seconds)
+        player.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    func teardown() {
+        observations.forEach { $0.invalidate() }
+        observations = []
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+            self.endObserver = nil
+        }
         if let timeObserver, let player {
             player.removeTimeObserver(timeObserver)
         }
         timeObserver = nil
         player?.pause()
+        player?.replaceCurrentItem(with: nil)
         player = nil
+        loadedURL = nil
+        currentTime = 0
+        duration = nil
+        isPlaying = false
     }
 }
 
@@ -898,7 +1217,7 @@ private struct MacGenericFileCanvasView: View {
     }
 }
 
-private struct MacQuickLookPreviewRepresentable: NSViewRepresentable {
+struct MacQuickLookPreviewRepresentable: NSViewRepresentable {
     let url: URL
 
     func makeNSView(context: Context) -> QLPreviewView {
@@ -920,4 +1239,139 @@ private func formatTimecode(_ seconds: Double) -> String {
     let m = total / 60
     let s = total % 60
     return String(format: "%d:%02d", m, s)
+}
+
+/// Mac 검토 컨텐츠를 크게 보고 ←/→ 단추·키보드로 넘기며 반복 재생·후보 선택하는 모달 갤러리.
+private struct ReviewMacGallerySheet: View {
+    let stored: StoredReview
+    let mediaList: [ReviewMedia]
+    let revision: Int?
+    @Bindable var editor: ReviewDraftEditor
+    let extraBlockedHosts: [String]
+    let onRequestInspector: () -> Void
+    let onClose: () -> Void
+
+    @Environment(HostModel.self) private var model
+
+    private var currentIndex: Int {
+        if let id = editor.selectedMediaID, let idx = mediaList.firstIndex(where: { $0.id == id }) {
+            return idx
+        }
+        return 0
+    }
+
+    private var activeMedia: ReviewMedia? {
+        mediaList.indices.contains(currentIndex) ? mediaList[currentIndex] : mediaList.first
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                if let media = activeMedia {
+                    Text(media.displayName).font(.headline).lineLimit(1)
+                }
+                if mediaList.count > 1 {
+                    Text("\(currentIndex + 1) / \(mediaList.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(.secondary.opacity(0.14), in: Capsule())
+                }
+                Spacer()
+                if stored.item.effectiveMode == .choice,
+                   stored.item.state.isOpen,
+                   let choiceGroup = stored.item.primaryChoiceGroup,
+                   let media = activeMedia,
+                   let option = stored.item.option(forMediaID: media.id, in: choiceGroup) {
+                    let picked = (editor.selections[choiceGroup.id] ?? []).contains(option.id)
+                    Button {
+                        editor.toggleOption(option.id, in: choiceGroup) {
+                            editor.scheduleAutosave(for: stored, desk: model.reviewDesk)
+                        }
+                    } label: {
+                        Label(picked ? "선택됨 — \(option.label)" : "이 후보 선택 — \(option.label)",
+                              systemImage: picked ? "checkmark.circle.fill" : "circle")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(picked ? .green : RDTheme.tint)
+                }
+                if mediaList.count > 1 {
+                    Button { step(-1) } label: { Image(systemName: "chevron.left") }
+                        .disabled(currentIndex <= 0)
+                        .keyboardShortcut(.leftArrow, modifiers: [])
+                    Button { step(1) } label: { Image(systemName: "chevron.right") }
+                        .disabled(currentIndex >= mediaList.count - 1)
+                        .keyboardShortcut(.rightArrow, modifiers: [])
+                }
+                Button("닫기", action: onClose)
+                    .keyboardShortcut(.escape, modifiers: [])
+            }
+
+            if let media = activeMedia {
+                let fileURL = model.reviewDesk.mediaURL(for: stored, media: media, revision: revision)
+                let subtitles = stored.item.subtitles(for: media)
+                Group {
+                    switch media.kind {
+                    case .video, .audio:
+                        MacPlayableMediaViewer(
+                            stored: stored,
+                            media: media,
+                            fileURL: fileURL,
+                            subtitleURLs: subtitles.map { model.reviewDesk.mediaURL(for: stored, media: $0, revision: revision) },
+                            editor: editor,
+                            inGallery: true,
+                            onRequestInspector: onRequestInspector
+                        )
+                    case .image:
+                        GalleryMacImageView(url: fileURL)
+                    case .document where media.isPDF:
+                        MacGenericFileCanvasView(media: media, fileURL: fileURL)
+                    case .webBundle:
+                        MacWebBundleCanvasContainer(
+                            stored: stored,
+                            media: media,
+                            revision: revision,
+                            extraBlockedHosts: extraBlockedHosts
+                        )
+                    default:
+                        MacGenericFileCanvasView(media: media, fileURL: fileURL)
+                    }
+                }
+                .id(media.id)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(16)
+        .frame(minWidth: 780, idealWidth: 920, minHeight: 560, idealHeight: 680)
+    }
+
+    private func step(_ delta: Int) {
+        let next = currentIndex + delta
+        guard mediaList.indices.contains(next) else { return }
+        editor.selectMedia(mediaList[next].id)
+    }
+}
+
+private struct GalleryMacImageView: View {
+    let url: URL
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(.black.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .task(id: url) {
+            image = await Task.detached { NSImage(contentsOf: url) }.value
+        }
+    }
 }

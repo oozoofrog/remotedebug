@@ -162,4 +162,69 @@ import Testing
         #expect(decoded == event)
         #expect(decoded.type == "review-draft-updated")
     }
+
+    @Test func reviewModeAndPresentationHelpers() throws {
+        let thumb = ReviewMedia(id: "thumb", kind: .image, role: .thumbnail, name: "thumb.png", contentType: "image/png", size: 100, sha256: "t")
+        let compare = ReviewMedia(id: "compare", kind: .video, role: .primary, name: "compare.mp4", contentType: "video/mp4", size: 200, sha256: "c")
+        let sam = ReviewMedia(id: "sam", kind: .video, role: .primary, name: "sam.mp4", contentType: "video/mp4", size: 200, sha256: "s")
+        let baseline = ReviewMedia(id: "baseline", kind: .video, role: .primary, name: "baseline.mp4", contentType: "video/mp4", size: 200, sha256: "b")
+        let sub = ReviewMedia(id: "sub", kind: .subtitle, role: .primary, name: "sam.vtt", contentType: "text/vtt; charset=utf-8", size: 50, sha256: "v", forMedia: "sam")
+
+        let choiceGroup = ReviewOptionGroup(
+            id: "pick",
+            title: "가장 좋은 후보 선택",
+            required: true,
+            maxSelections: 1,
+            options: [
+                ReviewOption(id: "sam", label: "SAM 2.1", mediaId: "sam"),
+                ReviewOption(id: "baseline", label: "Baseline", mediaId: "baseline"),
+            ]
+        )
+
+        // 단일 선택 후보 그룹 + 시스템 점검만(또는 선택적 사람 체크만) 있으면 mode 생략 시 자동 .choice.
+        let autoChoice = sampleItem(
+            checklist: [
+                ReviewChecklistItem(id: "sys_c", title: "비교", source: .system, autoStatus: .pass),
+                ReviewChecklistItem(id: "opt", title: "메모 참고", required: false, source: .bot),
+            ],
+            optionGroups: [choiceGroup],
+            media: [thumb, compare, sam, baseline, sub]
+        )
+        #expect(autoChoice.effectiveMode == .choice)
+        #expect(autoChoice.primaryChoiceGroup == choiceGroup)
+        #expect(autoChoice.inspectableMedia.map(\.id) == ["compare", "sam", "baseline"])
+        #expect(autoChoice.referenceMedia(for: choiceGroup).map(\.id) == ["compare"])
+        #expect(autoChoice.option(forMediaID: "sam", in: choiceGroup)?.id == "sam")
+        #expect(autoChoice.option(forMediaID: "compare", in: choiceGroup) == nil)
+        #expect(autoChoice.selectedOptionLabels(from: ["pick": ["baseline"]]) == ["Baseline"])
+        #expect(autoChoice.humanChecklist.map(\.id) == ["opt"])
+        #expect(autoChoice.systemChecklist.map(\.id) == ["sys_c"])
+
+        // 썸네일만 단독으로 있을 때는 inspectableMedia가 썸네일을 포함한다.
+        let thumbOnly = sampleItem(media: [thumb, sub])
+        #expect(thumbOnly.inspectableMedia.map(\.id) == ["thumb"])
+
+        // 필수 사람 체크리스트가 있으면 자동 mode는 .standard이지만, 명시적 .choice가 우선한다.
+        var requiredCheckItem = autoChoice
+        requiredCheckItem.checklist.append(ReviewChecklistItem(id: "req", title: "필수", required: true, source: .bot))
+        #expect(requiredCheckItem.effectiveMode == .standard)
+        requiredCheckItem.mode = .choice
+        #expect(requiredCheckItem.effectiveMode == .choice)
+
+        // 명시적 mode: .standard는 자동 .choice를 끈다.
+        var forcedStandard = autoChoice
+        forcedStandard.mode = .standard
+        #expect(forcedStandard.effectiveMode == .standard)
+
+        // 알 수 없는 mode 문자열은 하위 호환으로 nil로 디코딩된다.
+        let rawFuture = #"{"id":"rv_future","title":"t","createdAt":"2026-12-01T01:00:00Z","reviewUrl":"https://e.com","mode":"future_mode"}"#
+        let decodedFuture = try RDJSON.decoder().decode(ReviewItem.self, from: Data(rawFuture.utf8))
+        #expect(decodedFuture.mode == nil)
+
+        // ReviewMode JSON 왕복 확인.
+        var encodedItem = autoChoice
+        encodedItem.mode = .choice
+        let roundTripped = try RDJSON.decoder().decode(ReviewItem.self, from: RDJSON.encoder().encode(encodedItem))
+        #expect(roundTripped.mode == .choice)
+    }
 }

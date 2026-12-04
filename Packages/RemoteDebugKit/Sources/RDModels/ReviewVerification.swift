@@ -493,11 +493,18 @@ public struct ReviewRevisionSnapshot: Codable, Sendable, Hashable, Identifiable 
     }
 
     public var updatedAtDate: Date? { RDTimestamp.parse(updatedAt) }
+    /// 상세 뷰어에 표시할 첨부 목록(자막과 목록 썸네일 제외; 썸네일만 단독으로 있을 때만 썸네일 포함).
+    public var inspectableMedia: [ReviewMedia] { ReviewRules.inspectableMedia(from: media) }
 }
 
 // MARK: - 통합 검증 및 승인 차단 규칙(단일 진실 공급원)
 
 extension ReviewRules {
+    /// 상세 뷰어·전체 화면 갤러리에 표시할 첨부 목록(자막과 목록 썸네일 제외; 썸네일만 단독으로 있을 때만 포함).
+    public static func inspectableMedia(from media: [ReviewMedia]) -> [ReviewMedia] {
+        let primary = media.filter { $0.kind != .subtitle && $0.role != .thumbnail }
+        return primary.isEmpty ? media.filter { $0.kind != .subtitle } : primary
+    }
     /// 파일 이름이 안전한 단일 파일 이름인지 확인한다(경로 구분자·제어 문자 금지).
     public static func isValidMediaName(_ name: String) -> Bool {
         guard !name.isEmpty, name != ".", name != "..", name.utf8.count <= 255 else { return false }
@@ -527,7 +534,7 @@ extension ReviewRules {
             return String(localized: "summary는 8KiB 이하여야 합니다.")
         }
         if let url = item.reviewUrl, !isValidReviewURL(url) {
-            return String(localized: "reviewUrl은 8KiB 이하의 https 주소여야 합니다.")
+            return String(localized: "reviewUrl은 8KiB 이하의 안전한 웹 주소나 앱 딥 링크여야 합니다.")
         }
         if let itemId = item.itemId, !isValidItemID(itemId) {
             return String(localized: "itemId는 영문자·숫자·.·_·:·- 128바이트 이하여야 합니다.")
@@ -562,7 +569,7 @@ extension ReviewRules {
             total += media.size
         }
         guard total <= maxTotalMediaBytes else {
-            return String(localized: "미디어는 모두 합쳐 6GiB 이하여야 합니다.")
+            return String(localized: "미디어는 모두 합쳐 8GiB 이하여야 합니다.")
         }
         if let problem = validateChecklistDefinitions(item.checklist, mediaIDs: allMediaIDs) { return problem }
         if let problem = validateOptionGroups(item.optionGroups, mediaIDs: allMediaIDs) { return problem }
@@ -601,7 +608,7 @@ extension ReviewRules {
             return String(localized: "label은 64바이트 이하여야 합니다.")
         }
         guard media.size >= 0, media.size <= maxMediaBytes else {
-            return String(localized: "첨부 파일 하나는 2GiB 이하여야 합니다: \(media.name)")
+            return String(localized: "첨부 파일 하나는 4GiB 이하여야 합니다: \(media.name)")
         }
         if media.role == .thumbnail {
             guard media.kind == .image else { return String(localized: "thumbnail은 이미지여야 합니다: \(media.name)") }

@@ -81,4 +81,17 @@ import Testing
         #expect(areas.first?.title == "SampleApp 2")
         #expect(areas.first?.resources.map(\.name) == ["old.txt", "new.txt"])
     }
+
+    @Test func categoryClassificationCoversMediaDocumentLinkAndOther() {
+        #expect(resource("clip.mp4", at: 0).category == .media)
+        #expect(resource("photo.png", at: 0).category == .media)
+        #expect(resource("voice.m4a", at: 0).category == .media)
+        #expect(resource("spec.pdf", at: 0).category == .document)
+        #expect(resource("notes.md", at: 0).category == .document)
+        #expect(resource("config.json", at: 0).category == .document)
+        #expect(resource("index.html", at: 0).category == .document)
+        #expect(resource("딥 링크", at: 0, link: "app://open").category == .link)
+        #expect(resource("archive.zip", at: 0).category == .other)
+        #expect(resource("app.sqlite", at: 0).category == .other)
+    }
 }

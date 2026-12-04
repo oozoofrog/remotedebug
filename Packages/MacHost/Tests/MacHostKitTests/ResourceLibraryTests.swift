@@ -73,14 +73,22 @@ import Testing
         ) { _, _ in nil }
 
         let pushed = await model.handleAgentRequest("push\n/tmp/a.png\n\n")
-        #expect(pushed.ok)
-        #expect(pushed.file == sample)
-        #expect(await model.handleAgentRequest("files\n\n\n").files == [sample])
-        #expect(await !model.handleAgentRequest("push\n/tmp/b.png\n\n").ok)
-        #expect(await !model.handleAgentRequest("push\n\n\n").ok)
-        #expect(await !model.handleAgentRequest("unpush\nr_nope\n\n").ok)
-        #expect(await model.handleAgentRequest("unpush\nr_00000001\n\n").ok)
-        #expect(shared.files.isEmpty)
+        let files = await model.handleAgentRequest("files\n\n\n")
+        let unpushed = await model.handleAgentRequest("unpush\nr_00000001\n\n")
+        if FilesFeature.isEnabled {
+            #expect(pushed.ok)
+            #expect(pushed.file == sample)
+            #expect(files.files == [sample])
+            #expect(await !model.handleAgentRequest("push\n/tmp/b.png\n\n").ok)
+            #expect(await !model.handleAgentRequest("push\n\n\n").ok)
+            #expect(await !model.handleAgentRequest("unpush\nr_nope\n\n").ok)
+            #expect(unpushed.ok)
+            #expect(shared.files.isEmpty)
+        } else {
+            #expect(!pushed.ok && pushed.error?.contains("remotedebug_review_request") == true)
+            #expect(!files.ok && files.error?.contains("remotedebug_reviews") == true)
+            #expect(!unpushed.ok && unpushed.error?.contains("remotedebug_review_withdraw") == true)
+        }
     }
 }
 
