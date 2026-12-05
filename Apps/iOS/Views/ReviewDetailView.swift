@@ -8,7 +8,11 @@ struct ReviewDetailView: View {
     let model: ClientModel
     let reviewID: String
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var draft = iOSReviewDraftState()
+    @State private var share = ReviewShareCoordinator()
+    @State private var detailWidth: CGFloat = 0
+    @State private var showsInspector = true
     @State private var showsRevise = false
     @State private var sending = false
     @State private var notice: String?
@@ -31,67 +35,76 @@ struct ReviewDetailView: View {
     }
 
     private var isChoiceMode: Bool { item?.effectiveMode == .choice }
+    private var usesSideInspector: Bool { sizeClass == .regular && detailWidth >= 800 }
 
     private func selectedChoiceOption(in group: ReviewOptionGroup) -> ReviewOption? {
         guard let selectedID = draft.selections[group.id]?.first else { return nil }
         return group.options.first { $0.id == selectedID }
     }
 
+    private func headerSubtitle(_ item: ReviewItem) -> String {
+        var parts: [String] = []
+        if let bot = item.sourceBot { parts.append(bot) }
+        if let project = item.project { parts.append(project.name) }
+        if let rev = draft.selectedRevision {
+            parts.append("r\(rev)")
+        } else if item.revision > 1 {
+            parts.append("r\(item.revision)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
         Group {
             if let item {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        header(item)
-                        if isChoiceMode, let summary = item.summary {
-                            Text(summary)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        }
-                        mediaAndRevisionControls(item)
-
-                        if let media = activeMedia {
-                            ReviewMediaViewerSection(
-                                model: model,
-                                item: item,
-                                media: media,
-                                revision: draft.selectedRevision,
-                                draft: draft
-                            )
-                            if isChoiceMode,
-                               item.state.isOpen,
-                               let choiceGroup = item.primaryChoiceGroup,
-                               let activeOption = item.option(forMediaID: media.id, in: choiceGroup) {
-                                inlineCandidatePickButton(option: activeOption, in: choiceGroup, item: item)
+                Group {
+                    if usesSideInspector && showsInspector {
+                        HStack(spacing: 0) {
+                            ScrollView {
+                                mediaCanvas(item)
+                                    .padding()
                             }
-                        }
+                            .frame(maxWidth: .infinity)
+                            .scrollEdgeEffectStyle(.soft, for: .bottom)
 
-                        if isChoiceMode, let choiceGroup = item.primaryChoiceGroup {
-                            choiceQuestionSection(choiceGroup, item: item)
-                        }
+                            Divider()
 
-                        if let raw = item.reviewUrl, let url = URL(string: raw) {
-                            ReviewLinkCard(
-                                raw: raw,
-                                url: url,
-                                extraBlockedHosts: model.host.map { [$0.fqdn] } ?? []
-                            )
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 18) {
+                                    inspectorSections(item)
+                                }
+                                .padding()
+                            }
+                            .scrollEdgeEffectStyle(.soft, for: .bottom)
+                            .safeAreaInset(edge: .bottom) {
+                                if item.state.isOpen { actionBar(item) }
+                            }
+                            .frame(width: 350)
                         }
-
-                        if isChoiceMode {
-                            choiceSecondarySections(item)
-                        } else {
-                            details(item)
-                            ReviewVerificationSections(model: model, item: item, draft: draft)
-                            noteAndDraftStatus(item)
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 20) {
+                                mediaCanvas(item)
+                                inspectorSections(item)
+                            }
+                            .frame(maxWidth: usesSideInspector ? 960 : 740, alignment: .leading)
+                            .padding()
+                            .frame(maxWidth: .infinity)
+                        }
+                        .scrollEdgeEffectStyle(.soft, for: .bottom)
+                        .safeAreaInset(edge: .bottom) {
+                            if item.state.isOpen { actionBar(item) }
                         }
                     }
-                    .padding()
                 }
-                .safeAreaInset(edge: .bottom) {
-                    if item.state.isOpen { actionBar(item) }
+                .background { detailKeyboardShortcuts }
+                .overlay(alignment: .topTrailing) {
+                    ActivityShareAnchor(request: $share.request, anchor: .detailToolbar)
+                        .frame(width: 44, height: 44)
+                        .padding(.trailing, usesSideInspector ? 58 : 10)
+                        .allowsHitTesting(false)
                 }
+                .modifier(ReviewSharePresenter(share: share))
                 .sheet(isPresented: $showsRevise) { reviseSheet(item) }
                 .fullScreenCover(isPresented: $draft.isFullScreenGallery) {
                     ReviewFullScreenGallery(
@@ -112,8 +125,11 @@ struct ReviewDetailView: View {
                                        description: Text("봇이 철회했거나 목록에서 빠졌습니다. 목록을 새로 받으세요."))
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
         .navigationTitle(item?.title ?? String(localized: "검토"))
+        .navigationSubtitle(item.map { sizeClass == .regular ? headerSubtitle($0) : "" } ?? "")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { detailToolbar }
         .alert("검토", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
             Button("확인", role: .cancel) {}
         } message: {
@@ -121,14 +137,161 @@ struct ReviewDetailView: View {
         }
     }
 
+    @ToolbarContentBuilder
+    private var detailToolbar: some ToolbarContent {
+        if let item, !inspectableMedia.isEmpty {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    if let media = activeMedia {
+                        Button {
+                            Task {
+                                await share.shareSingle(
+                                    model: model,
+                                    item: item,
+                                    media: media,
+                                    revision: draft.selectedRevision,
+                                    anchor: .detailToolbar
+                                )
+                            }
+                        } label: {
+                            Label("현재 첨부 공유", systemImage: "square.and.arrow.up")
+                        }
+                        Button {
+                            Task {
+                                await share.saveToFiles(
+                                    model: model,
+                                    item: item,
+                                    media: media,
+                                    revision: draft.selectedRevision
+                                )
+                            }
+                        } label: {
+                            Label("현재 첨부를 파일 탭에 보관", systemImage: "folder.badge.plus")
+                        }
+                    }
+                    if inspectableMedia.count > 1 {
+                        Divider()
+                        Button {
+                            Task {
+                                await share.shareAll(
+                                    model: model,
+                                    item: item,
+                                    mediaList: inspectableMedia,
+                                    revision: draft.selectedRevision,
+                                    anchor: .detailToolbar
+                                )
+                            }
+                        } label: {
+                            Label("모든 첨부 공유 (\(String(inspectableMedia.count))개)", systemImage: "square.and.arrow.up.on.square")
+                        }
+                    }
+                } label: {
+                    Label("공유", systemImage: "square.and.arrow.up")
+                }
+                .disabled(share.isBusy)
+
+                if usesSideInspector {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showsInspector.toggle()
+                        }
+                    } label: {
+                        Label(
+                            showsInspector ? String(localized: "인스펙터 가리기") : String(localized: "인스펙터 보기"),
+                            systemImage: "sidebar.right"
+                        )
+                    }
+                    .keyboardShortcut("i", modifiers: .command)
+                }
+            }
+        }
+    }
+
+    private var detailKeyboardShortcuts: some View {
+        ZStack {
+            Button("이전 첨부") { stepMedia(-1) }
+                .keyboardShortcut("[", modifiers: .command)
+            Button("다음 첨부") { stepMedia(1) }
+                .keyboardShortcut("]", modifiers: .command)
+        }
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func stepMedia(_ delta: Int) {
+        guard inspectableMedia.count > 1 else { return }
+        let currentIdx = inspectableMedia.firstIndex(where: { $0.id == activeMedia?.id }) ?? 0
+        let nextIdx = currentIdx + delta
+        guard inspectableMedia.indices.contains(nextIdx) else { return }
+        draft.selectMedia(inspectableMedia[nextIdx].id)
+    }
+
+    @ViewBuilder
+    private func mediaCanvas(_ item: ReviewItem) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            header(item)
+            if isChoiceMode, let summary = item.summary {
+                Text(summary)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            mediaAndRevisionControls(item)
+
+            if let media = activeMedia {
+                ReviewMediaViewerSection(
+                    model: model,
+                    item: item,
+                    media: media,
+                    revision: draft.selectedRevision,
+                    draft: draft,
+                    share: share
+                )
+                if isChoiceMode,
+                   item.state.isOpen,
+                   let choiceGroup = item.primaryChoiceGroup,
+                   let activeOption = item.option(forMediaID: media.id, in: choiceGroup) {
+                    inlineCandidatePickButton(option: activeOption, in: choiceGroup, item: item)
+                }
+            }
+
+            if let raw = item.reviewUrl, let url = URL(string: raw) {
+                ReviewLinkCard(
+                    raw: raw,
+                    url: url,
+                    extraBlockedHosts: model.host.map { [$0.fqdn] } ?? []
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func inspectorSections(_ item: ReviewItem) -> some View {
+        if isChoiceMode, let choiceGroup = item.primaryChoiceGroup {
+            choiceQuestionSection(choiceGroup, item: item)
+        }
+        if isChoiceMode {
+            choiceSecondarySections(item)
+        } else {
+            details(item)
+            ReviewVerificationSections(model: model, item: item, draft: draft)
+            noteAndDraftStatus(item)
+        }
+    }
+
     private func header(_ item: ReviewItem) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(item.title).font(.title3.bold()).textSelection(.enabled)
+            if sizeClass != .regular {
+                Text(item.title).font(.title3.bold()).textSelection(.enabled)
+            }
             HStack(spacing: 6) {
                 ReviewStateBadge(state: item.state)
-                if item.revision > 1 { Text("수정본 \(String(item.revision))").font(.caption).foregroundStyle(.secondary) }
-                if let bot = item.sourceBot { Text(bot).font(.caption).foregroundStyle(.secondary) }
-                if let project = item.project { Text(project.name).font(.caption).foregroundStyle(.secondary) }
+                if sizeClass != .regular {
+                    if item.revision > 1 { Text("수정본 \(String(item.revision))").font(.caption).foregroundStyle(.secondary) }
+                    if let bot = item.sourceBot { Text(bot).font(.caption).foregroundStyle(.secondary) }
+                    if let project = item.project { Text(project.name).font(.caption).foregroundStyle(.secondary) }
+                }
             }
             if let queued = model.queuedDecision(for: item.id) {
                 Label("Mac에 보내지 못한 답: \(ReviewWords.decision(queued.decision)). Mac에 닿으면 다시 보냅니다.", systemImage: "clock.arrow.circlepath")
@@ -153,7 +316,7 @@ struct ReviewDetailView: View {
                         }
                         let referenceList = item.referenceMedia(for: choiceGroup, in: inspectableMedia)
                         if !candidatePairs.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
+                            ScrollView(.horizontal) {
                                 HStack(spacing: 8) {
                                     ForEach(candidatePairs, id: \.option.id) { pair in
                                         let viewing = activeMedia?.id == pair.media.id
@@ -175,12 +338,14 @@ struct ReviewDetailView: View {
                                             )
                                         }
                                         .buttonStyle(.plain)
+                                        .contextMenu { attachmentContextMenu(for: pair.media, item: item) }
                                     }
                                 }
                             }
+                            .scrollIndicators(.hidden)
                         }
                         if !referenceList.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
+                            ScrollView(.horizontal) {
                                 HStack(spacing: 6) {
                                     Text("참고")
                                         .font(.caption2.weight(.semibold))
@@ -196,12 +361,14 @@ struct ReviewDetailView: View {
                                                 .background(selected ? PhoneTheme.tint.opacity(0.16) : Color.secondary.opacity(0.08), in: Capsule())
                                         }
                                         .buttonStyle(.plain)
+                                        .contextMenu { attachmentContextMenu(for: media, item: item) }
                                     }
                                 }
                             }
+                            .scrollIndicators(.hidden)
                         }
                     } else {
-                        ScrollView(.horizontal, showsIndicators: false) {
+                        ScrollView(.horizontal) {
                             HStack(spacing: 8) {
                                 ForEach(inspectableMedia) { media in
                                     let selected = activeMedia?.id == media.id
@@ -214,9 +381,11 @@ struct ReviewDetailView: View {
                                             .background(selected ? PhoneTheme.tint.opacity(0.18) : Color.secondary.opacity(0.12), in: Capsule())
                                     }
                                     .buttonStyle(.plain)
+                                    .contextMenu { attachmentContextMenu(for: media, item: item) }
                                 }
                             }
                         }
+                        .scrollIndicators(.hidden)
                     }
                 }
                 if !item.revisions.isEmpty {
@@ -236,6 +405,39 @@ struct ReviewDetailView: View {
         }
     }
 
+    @ViewBuilder
+    private func attachmentContextMenu(for media: ReviewMedia, item: ReviewItem) -> some View {
+        Button {
+            Task {
+                await share.shareSingle(
+                    model: model,
+                    item: item,
+                    media: media,
+                    revision: draft.selectedRevision,
+                    anchor: .detailToolbar
+                )
+            }
+        } label: {
+            Label("공유", systemImage: "square.and.arrow.up")
+        }
+        Button {
+            Task {
+                await share.saveToFiles(model: model, item: item, media: media, revision: draft.selectedRevision)
+            }
+        } label: {
+            Label("파일 탭에 보관", systemImage: "folder.badge.plus")
+        }
+        if media.kind != .webBundle {
+            Button {
+                Task {
+                    await share.openQuickLook(model: model, item: item, media: media, revision: draft.selectedRevision)
+                }
+            } label: {
+                Label("빠른 보기", systemImage: "eye")
+            }
+        }
+    }
+
     private func inlineCandidatePickButton(option: ReviewOption, in group: ReviewOptionGroup, item: ReviewItem) -> some View {
         let isPicked = (draft.selections[group.id] ?? []).contains(option.id)
         return Button {
@@ -251,7 +453,7 @@ struct ReviewDetailView: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
-        .tint(isPicked ? .green : PhoneTheme.tint)
+        .tint(isPicked ? Color(red: 0.09, green: 0.48, blue: 0.22) : PhoneTheme.pillFill)
         .controlSize(.regular)
     }
 
@@ -433,6 +635,7 @@ struct ReviewDetailView: View {
             mediaDecisions: draft.mediaDecisions,
             selections: draft.selections
         )
+        let isSide = usesSideInspector && showsInspector
 
         return VStack(spacing: 8) {
             if isChoiceMode, let choiceGroup = item.primaryChoiceGroup {
@@ -444,26 +647,28 @@ struct ReviewDetailView: View {
                         .foregroundStyle(.orange)
                         .lineLimit(1)
                 }
-                Button {
-                    send(item, .approve, note: draft.note)
-                } label: {
-                    Text(picked.map { String(localized: "‘\($0.label)’ 채택") } ?? String(localized: "후보를 먼저 골라주세요"))
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(picked == nil || !blockers.isEmpty || sending)
+                choicePrimaryButton(
+                    item: item,
+                    picked: picked,
+                    isReady: picked != nil && blockers.isEmpty,
+                    isSide: isSide
+                )
 
-                HStack(spacing: 10) {
+                HStack(spacing: isSide ? 8 : 10) {
                     Button { showsRevise = true } label: {
-                        Text("모두 별로 · 수정 요청").frame(maxWidth: .infinity)
+                        Text("모두 별로 · 수정 요청")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
 
                     Button { send(item, .hold, note: draft.note) } label: {
-                        Text("보류").frame(maxWidth: .infinity)
+                        Text("보류")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
@@ -476,24 +681,78 @@ struct ReviewDetailView: View {
                         .foregroundStyle(.orange)
                         .lineLimit(1)
                 }
-                HStack(spacing: 10) {
-                    Button { send(item, .hold, note: draft.note) } label: { Text("보류").frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered)
-                    Button { showsRevise = true } label: { Text("수정 요청").frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered)
-                    Button { send(item, .approve, note: draft.note) } label: { Text("승인").frame(maxWidth: .infinity) }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!blockers.isEmpty)
+                HStack(spacing: isSide ? 8 : 10) {
+                    Button { send(item, .hold, note: draft.note) } label: {
+                        Text("보류")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button { showsRevise = true } label: {
+                        Text("수정 요청")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button { send(item, .approve, note: draft.note) } label: {
+                        Text("승인")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!blockers.isEmpty)
                 }
-                .controlSize(.large)
+                .controlSize(isSide ? .regular : .large)
                 .disabled(sending)
             }
         }
+        .frame(maxWidth: isSide ? .infinity : 740)
         .padding(.horizontal)
         .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
         .background(.regularMaterial)
         .overlay(alignment: .top) { Divider() }
         .overlay(alignment: .top) { if sending { ProgressView().offset(y: -18) } }
+    }
+
+    @ViewBuilder
+    private func choicePrimaryButton(
+        item: ReviewItem,
+        picked: ReviewOption?,
+        isReady: Bool,
+        isSide: Bool
+    ) -> some View {
+        let title = picked.map { String(localized: "‘\($0.label)’ 채택") } ?? String(localized: "후보를 먼저 골라주세요")
+        if isReady {
+            Button {
+                send(item, .approve, note: draft.note)
+            } label: {
+                Text(title)
+                    .font(isSide ? .subheadline.weight(.semibold) : .headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(isSide ? .regular : .large)
+            .disabled(sending)
+        } else {
+            Button {} label: {
+                Text(title)
+                    .font(isSide ? .subheadline.weight(.semibold) : .headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(isSide ? .regular : .large)
+            .disabled(true)
+        }
     }
 
     private func reviseSheet(_ item: ReviewItem) -> some View {
@@ -509,7 +768,7 @@ struct ReviewDetailView: View {
             Form {
                 if isChoiceMode {
                     Section("빠른 입력") {
-                        ScrollView(.horizontal, showsIndicators: false) {
+                        ScrollView(.horizontal) {
                             HStack(spacing: 8) {
                                 ForEach([String(localized: "모두 부자연스러움"), String(localized: "다시 만들어 주세요")], id: \.self) { phrase in
                                     Button(phrase) {
@@ -548,6 +807,7 @@ struct ReviewDetailView: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationSizing(.form)
     }
 
     private func send(_ item: ReviewItem, _ decision: ReviewDecisionKind, note: String = "") {
@@ -567,7 +827,7 @@ struct ReviewDetailView: View {
             case .sent(let updated):
                 draft.sync(with: updated, force: true)
             case .queued:
-                notice = String(localized: "Mac에 닿지 못해 이 iPhone에 두었습니다. Mac에 연결되면 다시 보냅니다.")
+                notice = String(localized: "Mac에 닿지 못해 이 기기에 두었습니다. Mac에 연결되면 다시 보냅니다.")
             case .changed:
                 notice = String(localized: "새 수정본이 왔습니다. 다시 확인한 뒤 답하세요.")
             case .closed:
@@ -577,7 +837,7 @@ struct ReviewDetailView: View {
             case .draftConflict:
                 notice = String(localized: "초안이 다른 기기에서 변경되었습니다. 최신 내용을 확인하세요.")
             case .notPaired:
-                notice = String(localized: "이 iPhone은 Mac의 허용 목록에 없습니다. 다시 페어링하세요.")
+                notice = String(localized: "이 기기는 Mac의 허용 목록에 없습니다. 다시 페어링하세요.")
             case .failed(let message):
                 notice = message
             }

@@ -96,6 +96,7 @@ struct PairingForm: View {
                     showsScanner = false
                     onSubmit()
                 }
+                .presentationSizing(.form)
             }
         pasteButton
             .sheet(isPresented: $showsLinkEntry) {
@@ -103,6 +104,7 @@ struct PairingForm: View {
                     showsLinkEntry = false
                     onSubmit()
                 }
+                .presentationSizing(.form)
             }
             .alert(
                 "링크로 페어링할까요?",
@@ -129,6 +131,8 @@ struct PairingForm: View {
             Button { showsScanner = true } label: { label }
                 .bold()
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .labelStyle(.titleAndIcon)
         } else {
             Button { showsScanner = true } label: { label }
                 .bold()
@@ -140,6 +144,8 @@ struct PairingForm: View {
         if isPrimary {
             Button(action: pasteLink) { label }
                 .buttonStyle(.bordered)
+                .controlSize(.large)
+                .labelStyle(.titleAndIcon)
         } else {
             Button(action: pasteLink) { label }
         }

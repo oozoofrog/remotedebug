@@ -279,6 +279,14 @@ struct ReviewContentCanvas: View {
                 .font(.caption)
                 .controlSize(.small)
                 .fixedSize(horizontal: true, vertical: false)
+                ShareLink(item: fileURL) {
+                    Label("공유", systemImage: "square.and.arrow.up")
+                        .labelStyle(.iconOnly)
+                }
+                .help("공유")
+                .font(.caption)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([fileURL])
                 } label: {

@@ -16,6 +16,7 @@ struct FileDetailView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @Environment(\.mediaStreamModel) private var streamModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var quickLook: URL?
     @State private var confirmsDelete = false
     @State private var copied: String?
@@ -78,10 +79,23 @@ struct FileDetailView: View {
             linksSection
         }
         .listStyle(.insetGrouped)
+        .readableListMargins(maxWidth: 760)
         .navigationTitle(item.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let file = item.received?.url, item.download != .downloading {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { quickLook = file } label: {
+                        Label("빠른 보기", systemImage: "eye")
+                    }
+                    ShareLink(item: file) {
+                        Label("공유", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
+        }
         .quickLookPreview($quickLook)
-        .confirmationDialog("이 iPhone에서 지울까요?", isPresented: $confirmsDelete, titleVisibility: .visible) {
+        .confirmationDialog("이 기기에서 지울까요?", isPresented: $confirmsDelete, titleVisibility: .visible) {
             Button("지우기", role: .destructive) {
                 actions.deleteReceivedFile(item.name)
                 if item.resource == nil { dismiss() }
@@ -225,9 +239,14 @@ struct FileDetailView: View {
         } label: {
             Label(title, systemImage: "arrow.down.circle.fill")
                 .font(.headline)
+                .labelStyle(.titleAndIcon)
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .frame(maxWidth: sizeClass == .regular ? 320 : .infinity)
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
 
@@ -252,7 +271,7 @@ struct FileDetailView: View {
             Button(role: .destructive) {
                 confirmsDelete = true
             } label: {
-                Label("이 iPhone에서 지우기", systemImage: "trash")
+                Label("이 기기에서 지우기", systemImage: "trash")
             }
         }
     }
@@ -274,8 +293,8 @@ struct FileDetailView: View {
                 if let project = resource.project { LabeledContent("구역", value: project.name) }
             }
             if let received = item.received {
-                LabeledContent("이 iPhone에 저장", value: received.modifiedAt?.formatted(date: .abbreviated, time: .shortened) ?? String(localized: "알 수 없음"))
-                LabeledContent("저장 위치", value: String(localized: "나의 iPhone › RemoteDebug › \(received.name)"))
+                LabeledContent("이 기기에 저장", value: received.modifiedAt?.formatted(date: .abbreviated, time: .shortened) ?? String(localized: "알 수 없음"))
+                LabeledContent("저장 위치", value: DeviceCopy.filesLocation(name: received.name))
             }
             if let sha = item.resource?.sha256 ?? item.received?.sha256 {
                 VStack(alignment: .leading, spacing: 4) {
@@ -307,7 +326,7 @@ struct FileDetailView: View {
                 copyButton(String(localized: "SHA-256 복사"), sha)
             }
             if let path = item.received?.url.path {
-                copyButton(String(localized: "iPhone 안 경로 복사"), path)
+                copyButton(String(localized: "이 기기 안 경로 복사"), path)
             }
         }
     }

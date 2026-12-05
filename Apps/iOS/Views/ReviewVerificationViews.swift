@@ -303,7 +303,8 @@ struct ReviewVerificationSections: View {
                     }
                 }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
+            .presentationSizing(.form)
         }
     }
 

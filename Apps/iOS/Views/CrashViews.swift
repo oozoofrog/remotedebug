@@ -64,7 +64,7 @@ struct CrashSection: View {
             Button {
                 actions.openAnalyticsData()
             } label: {
-                Label("iPhone 설정에서 기록 찾기", systemImage: "gear")
+                Label(DeviceCopy.settingsLookupLabel, systemImage: "gear")
             }
             Button {
                 showsImporter = true
@@ -75,9 +75,9 @@ struct CrashSection: View {
             Text(app == nil ? "크래시·피드백" : "\(app?.displayName ?? "") 크래시 기록")
         } footer: {
             if let app {
-                Text("iPhone 설정 > 개인정보 보호 및 보안 > 분석 및 향상 > 분석 데이터에서 \(app.displayName)(으)로 시작하는 .ips 파일을 열고, 공유 버튼에서 RemoteDebug를 고르면 여기에 들어옵니다. 받은 기록은 Mac과 연결되면 자동으로 보냅니다.")
+                Text("설정 > 개인정보 보호 및 보안 > 분석 및 향상 > 분석 데이터에서 \(app.displayName)(으)로 시작하는 .ips 파일을 열고, 공유 버튼에서 RemoteDebug를 고르면 여기에 들어옵니다. 받은 기록은 Mac과 연결되면 자동으로 보냅니다.")
             } else {
-                Text("이 앱이 비정상 종료되면 다음에 열 때 기록이 생깁니다. 다른 앱의 기록은 iPhone 설정 > 개인정보 보호 및 보안 > 분석 및 향상 > 분석 데이터에서 열고, 공유 버튼으로 RemoteDebug에 넘기거나 파일에 저장한 뒤 여기서 가져옵니다. 받은 기록은 Mac과 연결되면 자동으로 보냅니다.")
+                Text("이 앱이 비정상 종료되면 다음에 열 때 기록이 생깁니다. 다른 앱의 기록은 설정 > 개인정보 보호 및 보안 > 분석 및 향상 > 분석 데이터에서 열고, 공유 버튼으로 RemoteDebug에 넘기거나 파일에 저장한 뒤 여기서 가져옵니다. 받은 기록은 Mac과 연결되면 자동으로 보냅니다.")
             }
         }
         .fileImporter(isPresented: $showsImporter, allowedContentTypes: [.plainText, .json, .data], allowsMultipleSelection: true) { result in
@@ -111,12 +111,14 @@ struct AppCrashSheet: View {
             List {
                 CrashSection(state: panel.state, actions: panel.actions, app: app)
             }
+            .readableListMargins(maxWidth: 740)
             .navigationTitle("크래시 기록")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("닫기") { dismiss() } }
             }
         }
+        .presentationSizing(.page)
     }
 }
 
@@ -131,8 +133,9 @@ struct CrashDetailView: View {
             Text(text ?? String(localized: "기록 파일을 읽을 수 없습니다."))
                 .font(.caption.monospaced())
                 .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: 740, alignment: .leading)
                 .padding()
+                .frame(maxWidth: .infinity)
         }
         .navigationTitle(item.title)
         .navigationBarTitleDisplayMode(.inline)

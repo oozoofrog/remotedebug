@@ -2,9 +2,45 @@ import RDModels
 import SwiftUI
 import UIKit
 
-/// 앱 아이콘과 같은 계열의 색.
+/// 앱 아이콘과 같은 계열의 색. 라이트·다크 모드와 고대비 설정에서 모두 WCAG AA(4.5:1) 이상 대비를 지킨다.
 enum PhoneTheme {
-    static let tint = Color(red: 0.04, green: 0.55, blue: 0.58)
+    static let tint = Color(uiColor: UIColor { traits in
+        let high = traits.accessibilityContrast == .high
+        if traits.userInterfaceStyle == .dark {
+            return high
+                ? UIColor(red: 0.34, green: 0.84, blue: 0.87, alpha: 1)
+                : UIColor(red: 0.20, green: 0.74, blue: 0.77, alpha: 1)
+        }
+        return high
+            ? UIColor(red: 0.01, green: 0.36, blue: 0.39, alpha: 1)
+            : UIColor(red: 0.02, green: 0.44, blue: 0.47, alpha: 1)
+    })
+
+    /// 흰 글자를 올리는 캡슐·단추 바탕색(라이트·다크 모두 5.1:1 이상 대비).
+    static let pillFill = Color(uiColor: UIColor { traits in
+        let high = traits.accessibilityContrast == .high
+        if traits.userInterfaceStyle == .dark {
+            return high
+                ? UIColor(red: 0.02, green: 0.40, blue: 0.43, alpha: 1)
+                : UIColor(red: 0.04, green: 0.47, blue: 0.50, alpha: 1)
+        }
+        return high
+            ? UIColor(red: 0.01, green: 0.36, blue: 0.39, alpha: 1)
+            : UIColor(red: 0.02, green: 0.44, blue: 0.47, alpha: 1)
+    })
+
+    /// 검토 `보류` 배지 색(노란색은 흰 바탕에서 1.51:1로 흐려 고대비 호박색을 쓴다).
+    static let heldBadge = Color(uiColor: UIColor { traits in
+        let high = traits.accessibilityContrast == .high
+        if traits.userInterfaceStyle == .dark {
+            return high
+                ? UIColor(red: 1.0, green: 0.88, blue: 0.36, alpha: 1)
+                : UIColor(red: 1.0, green: 0.82, blue: 0.20, alpha: 1)
+        }
+        return high
+            ? UIColor(red: 0.40, green: 0.25, blue: 0.0, alpha: 1)
+            : UIColor(red: 0.49, green: 0.30, blue: 0.0, alpha: 1)
+    })
 }
 
 /// 본문에 넣는 미디어의 높이. 넓은 화면(`horizontalSizeClass == .regular`, iPad)에서는 더 크게 보인다.
@@ -14,16 +50,88 @@ enum MediaHeight {
     /// 넓은 화면에서 쓰는 높이(pt).
     var regular: CGFloat {
         switch self {
-        case .video: 380
-        case .image: 460
-        case .document: 540
+        case .video: 440
+        case .image: 480
+        case .document: 560
         }
     }
 
     /// 좁은 화면(iPhone, iPad Slide Over)이면 `compact`를 그대로 쓴다.
-    func value(compact: CGFloat, for sizeClass: UserInterfaceSizeClass?) -> CGFloat {
-        sizeClass == .regular ? regular : compact
+    func value(compact: CGFloat, regular: CGFloat? = nil, for sizeClass: UserInterfaceSizeClass?) -> CGFloat {
+        sizeClass == .regular ? (regular ?? self.regular) : compact
     }
+}
+
+/// 현재 실행 기기(iPad·iPhone)에 맞춘 문구 도우미.
+@MainActor
+enum DeviceCopy {
+    static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    static var deviceLabel: String { isPad ? "iPad" : "iPhone" }
+
+    static func filesLocation(name: String) -> String {
+        isPad
+            ? String(localized: "나의 iPad › RemoteDebug › \(name)")
+            : String(localized: "나의 iPhone › RemoteDebug › \(name)")
+    }
+
+    static var settingsLookupLabel: String {
+        isPad
+            ? String(localized: "iPad 설정에서 기록 찾기")
+            : String(localized: "iPhone 설정에서 기록 찾기")
+    }
+}
+
+/// iPad 넓은 화면(`.regular`)에서 단일 열 `List`·`ScrollView`가 1000pt 넘게 늘어나지 않도록 좌우 여백을 맞춘다.
+struct ReadableListMargins: ViewModifier {
+    var maxWidth: CGFloat = 760
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var width: CGFloat = 0
+
+    private var margin: CGFloat {
+        guard sizeClass == .regular, width > maxWidth + 40 else { return 0 }
+        return max(20, ((width - maxWidth) / 2).rounded(.down))
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaPadding(.horizontal, margin)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { newWidth in
+                if abs(newWidth - width) > 1 {
+                    width = newWidth
+                }
+            }
+    }
+}
+
+extension View {
+    func readableListMargins(maxWidth: CGFloat = 760) -> some View {
+        modifier(ReadableListMargins(maxWidth: maxWidth))
+    }
+
+    @ViewBuilder
+    func hideSystemStatusBar() -> some View {
+        if #available(iOS 27.0, *) {
+            toolbarVisibility(.hidden, for: .statusBar)
+        } else {
+            statusBarHidden()
+        }
+    }
+}
+
+/// 어느 탭에서든 공통 설정 시트를 여는 Equatable 액션 래퍼.
+struct OpenSettingsAction: Equatable {
+    let token: ObjectIdentifier
+    let perform: @MainActor () -> Void
+
+    @MainActor func callAsFunction() { perform() }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.token == rhs.token }
+}
+
+extension EnvironmentValues {
+    /// 어느 탭에서든 공통 설정 시트를 여는 동작.
+    @Entry var openSettingsAction: OpenSettingsAction? = nil
 }
 
 /// 이름 첫 글자를 넣은 앱 타일. 색은 번들 ID에서 정해져 같은 앱은 늘 같은 색이다.

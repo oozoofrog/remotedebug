@@ -78,6 +78,80 @@ public final class ReceivedFileStore: @unchecked Sendable {
         return destination
     }
 
+    /// 임의의 로컬 파일 사본을 Documents 폴더에 사람이 읽기 좋은 이름으로 보관한다.
+    /// 같은 내용(SHA-256)이 이미 그 이름으로 있으면 덮어쓰지 않고 재사용하며, 다른 내용이면 `-2`, `-3`…을 붙여 보존한다.
+    @discardableResult
+    public func saveCopy(from source: URL, preferredName: String, sha256: String? = nil) throws -> ReceivedFile {
+        let sanitized = ReviewMediaExport.sanitizedFileName(preferredName: preferredName)
+        guard ResourceDescriptor.isValidName(sanitized) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        let (fileSize, computedSHA) = try FileDigest.sha256(of: source)
+        let recordedSHA = (sha256?.isEmpty == false ? sha256!.lowercased() : computedSHA)
+
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let ns = sanitized as NSString
+        let ext = ns.pathExtension
+        let stem = ext.isEmpty ? sanitized : ns.deletingPathExtension
+
+        var attempt = 1
+        while true {
+            let candidate = attempt == 1 ? sanitized : suffixedName(stem: stem, ext: ext, index: attempt)
+            let destination = directory.appendingPathComponent(candidate, isDirectory: false)
+            if fm.fileExists(atPath: destination.path) {
+                let existingSHA = lock.withLock { loadIndex()[candidate] } ?? (try? FileDigest.sha256(of: destination).1)
+                if existingSHA == recordedSHA {
+                    lock.withLock {
+                        var index = loadIndex()
+                        if index[candidate] != recordedSHA {
+                            index[candidate] = recordedSHA
+                            saveIndex(index)
+                        }
+                    }
+                    let modified = (try? destination.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                    return ReceivedFile(url: destination, size: fileSize, modifiedAt: modified, sha256: recordedSHA)
+                }
+                attempt += 1
+                continue
+            }
+
+            let temp = directory.appendingPathComponent(".rd-copy-\(UUID().uuidString).tmp", isDirectory: false)
+            try? fm.removeItem(at: temp)
+            do {
+                try fm.copyItem(at: source, to: temp)
+                try fm.moveItem(at: temp, to: destination)
+            } catch {
+                try? fm.removeItem(at: temp)
+                throw error
+            }
+            lock.withLock {
+                var index = loadIndex()
+                index[candidate] = recordedSHA
+                saveIndex(index)
+            }
+            let modified = (try? destination.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
+            return ReceivedFile(url: destination, size: fileSize, modifiedAt: modified, sha256: recordedSHA)
+        }
+    }
+
+    private func suffixedName(stem: String, ext: String, index: Int) -> String {
+        let suffix = "-\(index)"
+        let extBytes = ext.isEmpty ? 0 : (1 + ext.utf8.count)
+        let budget = max(1, 180 - extBytes - suffix.utf8.count)
+        var clipped = ""
+        var bytes = 0
+        for ch in stem {
+            let c = String(ch).utf8.count
+            if bytes + c > budget { break }
+            clipped.append(ch)
+            bytes += c
+        }
+        let base = clipped.isEmpty ? "file" : clipped
+        return ext.isEmpty ? "\(base)\(suffix)" : "\(base)\(suffix).\(ext)"
+    }
+
     public func delete(_ name: String) throws {
         guard ResourceDescriptor.isValidName(name) else { throw CocoaError(.fileNoSuchFile) }
         let url = directory.appendingPathComponent(name, isDirectory: false)

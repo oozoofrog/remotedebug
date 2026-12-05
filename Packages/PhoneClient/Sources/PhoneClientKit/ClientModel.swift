@@ -2921,6 +2921,119 @@ extension ClientModel {
         }
     }
 
+    // MARK: 검토 리소스 공유·보관
+
+    /// 이미 받아 둔 검토 첨부를 사람이 읽기 좋은 파일 이름으로 공유 스테이징 경로에 준비해 돌려준다(추가 디스크 복사 없음).
+    public func stagedReviewShareURL(for item: ReviewItem, media: ReviewMedia, revision: Int? = nil) -> URL? {
+        guard let cached = cachedReviewMediaURL(for: item, media: media, revision: revision) else { return nil }
+        let safePrefix = String(media.sha256.lowercased().prefix(16))
+        let safeMediaID = ReviewMediaExport.sanitizedIdentifierComponent(media.id, fallback: "media", maxLength: 32)
+        let dir = reviewCacheDirectory
+            .appendingPathComponent(item.id, isDirectory: true)
+            .appendingPathComponent("share", isDirectory: true)
+            .appendingPathComponent("\(safePrefix)-\(safeMediaID)", isDirectory: true)
+        let fileName = ReviewMediaExport.sanitizedFileName(for: media)
+        let destination = dir.appendingPathComponent(fileName, isDirectory: false)
+        do {
+            try ReviewMediaExport.stageFile(from: cached, to: destination)
+            return destination
+        } catch {
+            return cached
+        }
+    }
+
+    /// 검토 첨부 하나를 필요 시 내려받은 뒤 사람이 읽기 좋은 파일 이름의 URL로 준비한다.
+    public func prepareReviewMediaForShare(_ item: ReviewItem, _ media: ReviewMedia, revision: Int? = nil) async -> Result<URL, ReviewShareFailure> {
+        if let staged = stagedReviewShareURL(for: item, media: media, revision: revision) {
+            return .success(staged)
+        }
+        await loadReviewMedia(item, media, revision: revision)
+        if Task.isCancelled {
+            return .failure(.cancelled)
+        }
+        let targetRevision = revision ?? item.revision
+        let key = ReviewMediaState.key(reviewID: item.id, mediaID: media.id, sha256: media.sha256, revision: targetRevision)
+        if let staged = stagedReviewShareURL(for: item, media: media, revision: revision) {
+            return .success(staged)
+        }
+        if case .failed(let message) = reviewMedia[key] {
+            return .failure(.failed(message))
+        }
+        return .failure(.failed(String(localized: "첨부 파일을 내려받지 못했습니다.")))
+    }
+
+    /// 여러 검토 첨부를 한꺼번에 공유할 수 있도록 내려받고 겹치지 않는 파일 이름으로 준비한다.
+    public func prepareReviewResourcesForShare(
+        _ item: ReviewItem,
+        mediaList: [ReviewMedia],
+        revision: Int? = nil,
+        onProgress: @MainActor (_ completed: Int, _ total: Int) -> Void = { _, _ in }
+    ) async -> ReviewBatchShareResult {
+        let total = mediaList.count
+        guard total > 0 else { return ReviewBatchShareResult(urls: [], failed: []) }
+
+        let batchID = ReviewMediaExport.sanitizedIdentifierComponent(
+            "batch-\(item.revision)-\(UUID().uuidString.prefix(8))",
+            fallback: "batch",
+            maxLength: 48
+        )
+        let batchDir = reviewCacheDirectory
+            .appendingPathComponent(item.id, isDirectory: true)
+            .appendingPathComponent("share", isDirectory: true)
+            .appendingPathComponent(batchID, isDirectory: true)
+
+        var usedNames = Set<String>()
+        var urls: [URL] = []
+        var failed: [ReviewBatchShareResult.Failure] = []
+        var completed = 0
+        onProgress(0, total)
+
+        for media in mediaList {
+            if Task.isCancelled { break }
+            await loadReviewMedia(item, media, revision: revision)
+            if Task.isCancelled { break }
+
+            let targetRevision = revision ?? item.revision
+            let key = ReviewMediaState.key(reviewID: item.id, mediaID: media.id, sha256: media.sha256, revision: targetRevision)
+            if let cached = cachedReviewMediaURL(for: item, media: media, revision: revision) {
+                let desired = ReviewMediaExport.sanitizedFileName(for: media)
+                let uniqueName = ReviewMediaExport.deduplicatedFileName(desired, used: &usedNames)
+                let destination = batchDir.appendingPathComponent(uniqueName, isDirectory: false)
+                do {
+                    try ReviewMediaExport.stageFile(from: cached, to: destination)
+                    urls.append(destination)
+                } catch {
+                    failed.append(.init(mediaID: media.id, displayName: media.displayName, message: error.localizedDescription))
+                }
+            } else if case .failed(let message) = reviewMedia[key] {
+                failed.append(.init(mediaID: media.id, displayName: media.displayName, message: message))
+            } else {
+                failed.append(.init(mediaID: media.id, displayName: media.displayName, message: String(localized: "첨부 파일을 내려받지 못했습니다.")))
+            }
+            completed += 1
+            onProgress(completed, total)
+        }
+        return ReviewBatchShareResult(urls: urls, failed: failed)
+    }
+
+    /// 검토 첨부를 필요 시 내려받은 뒤 파일 앱(Documents)에 독립 사본으로 보관한다.
+    public func saveReviewMediaToFiles(_ item: ReviewItem, _ media: ReviewMedia, revision: Int? = nil) async -> Result<ReceivedFile, ReviewShareFailure> {
+        switch await prepareReviewMediaForShare(item, media, revision: revision) {
+        case .failure(let failure):
+            return .failure(failure)
+        case .success(let stagedURL):
+            do {
+                let preferredName = ReviewMediaExport.sanitizedFileName(for: media)
+                let saved = try receivedStore.saveCopy(from: stagedURL, preferredName: preferredName, sha256: media.sha256)
+                reloadReceivedFiles()
+                log(.info, "review", "검토 첨부를 파일 탭에 보관: \(item.id) \(saved.name)")
+                return .success(saved)
+            } catch {
+                return .failure(.failed(Self.message(for: error)))
+            }
+        }
+    }
+
     private enum ReviewMediaContentError: LocalizedError {
         case failed(String)
         var errorDescription: String? {
@@ -2952,10 +3065,13 @@ extension ClientModel {
                     keptSHAs.insert(m.sha256.lowercased())
                 }
             }
+            let keptPrefixes = Set(keptSHAs.map { String($0.prefix(16)) })
             if let children = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
                 for child in children {
                     let name = child.lastPathComponent.lowercased()
-                    if name.hasPrefix("web-") {
+                    if name == "share" {
+                        pruneShareSubdirectory(at: child, keepingPrefixes: keptPrefixes, now: now, fileManager: fm)
+                    } else if name.hasPrefix("web-") {
                         let sha = String(name.dropFirst(4))
                         if !keptSHAs.contains(sha) { try? fm.removeItem(at: child) }
                     } else {
@@ -2963,6 +3079,25 @@ extension ClientModel {
                         if !keptSHAs.contains(stem) { try? fm.removeItem(at: child) }
                     }
                 }
+            }
+        }
+    }
+
+    private func pruneShareSubdirectory(at shareDir: URL, keepingPrefixes: Set<String>, now: Date, fileManager fm: FileManager) {
+        let keys: [URLResourceKey] = [.contentModificationDateKey]
+        guard let entries = try? fm.contentsOfDirectory(at: shareDir, includingPropertiesForKeys: keys) else { return }
+        for entry in entries {
+            let name = entry.lastPathComponent.lowercased()
+            if name.hasPrefix("batch-") {
+                let modified = (try? entry.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? now
+                if now.timeIntervalSince(modified) > 24 * 3600 {
+                    try? fm.removeItem(at: entry)
+                }
+                continue
+            }
+            let prefix = String(name.split(separator: "-", maxSplits: 1).first ?? "")
+            if !keepingPrefixes.contains(prefix) {
+                try? fm.removeItem(at: entry)
             }
         }
     }

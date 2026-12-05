@@ -10,8 +10,10 @@ struct PhoneScreen: View {
     var settingsActions: SettingsActions?
     var showsSettings: Binding<Bool>? = nil
     var showsPairingSheet: Binding<Bool>? = nil
+    var presentsSettingsSheetLocally: Bool = true
     var onModalDismiss: () -> Void = {}
 
+    @Environment(\.openSettingsAction) private var openSettingsAction
     @State private var localShowsSettings = false
     @State private var localShowsPairingSheet = false
 
@@ -54,7 +56,7 @@ struct PhoneScreen: View {
                     } header: {
                         Text("Mac 페어링")
                     } footer: {
-                        Text("Mac 앱의 페어링 화면에 있는 QR 코드를 스캔하세요. Mac이 보낸 링크를 이 iPhone에서 열어도 됩니다.")
+                        Text("Mac 앱의 페어링 화면에 있는 QR 코드를 스캔하세요. Mac이 보낸 링크를 이 기기에서 열어도 됩니다.")
                     }
                 }
 
@@ -66,6 +68,7 @@ struct PhoneScreen: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .readableListMargins(maxWidth: 740)
             .tint(PhoneTheme.tint)
             .refreshable {
                 if state.host != nil { await actions.refresh() }
@@ -73,17 +76,24 @@ struct PhoneScreen: View {
             .navigationTitle("RemoteDebug")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if settings != nil {
+                if settings != nil || openSettingsAction != nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
-                            settingsPresented.wrappedValue = true
+                            if let openSettingsAction, !presentsSettingsSheetLocally {
+                                openSettingsAction()
+                            } else {
+                                settingsPresented.wrappedValue = true
+                            }
                         } label: {
                             Label("설정", systemImage: "gearshape")
                         }
                     }
                 }
             }
-            .sheet(isPresented: settingsPresented, onDismiss: onModalDismiss) {
+            .sheet(isPresented: Binding(
+                get: { presentsSettingsSheetLocally && settingsPresented.wrappedValue },
+                set: { if presentsSettingsSheetLocally { settingsPresented.wrappedValue = $0 } }
+            ), onDismiss: onModalDismiss) {
                 if let settings, let settingsActions {
                     SettingsView(
                         state: settings,
@@ -91,6 +101,7 @@ struct PhoneScreen: View {
                         onOpenPairRequests: actions.openPairRequests,
                         onOpenInviteDevice: actions.openInviteDevice
                     )
+                    .presentationSizing(.page)
                 }
             }
             .sheet(isPresented: pairingSheetPresented, onDismiss: onModalDismiss) {
@@ -112,6 +123,7 @@ struct PhoneScreen: View {
                         }
                     }
                 }
+                .presentationSizing(.form)
             }
             .alert(
                 state.pendingPairing?.fromLink == true ? String(localized: "링크로 페어링할까요?") : String(localized: "다른 Mac과 페어링할까요?"),
@@ -187,7 +199,7 @@ struct TailnetMismatchSection: View {
                 Label("Mac과 다른 Tailscale 계정에 로그인됨", systemImage: "person.2.slash")
                     .font(.headline)
                     .foregroundStyle(.orange)
-                Text("이 iPhone은 \(phone)에, Mac은 \(mac)에 있어 서로 닿지 않습니다. Mac과 같은 계정으로 다시 로그인하세요.")
+                Text("이 기기는 \(phone)에, Mac은 \(mac)에 있어 서로 닿지 않습니다. Mac과 같은 계정으로 다시 로그인하세요.")
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
                 Button {
@@ -207,7 +219,7 @@ struct TailnetMismatchSection: View {
             }
             .padding(.vertical, 4)
         } footer: {
-            Text("이 iPhone에 저장된 Tailscale 로그인을 지우고 VPN을 다시 켭니다. 로그인 페이지가 나오면 Mac과 같은 계정을 고르세요.")
+            Text("이 기기에 저장된 Tailscale 로그인을 지우고 VPN을 다시 켭니다. 로그인 페이지가 나오면 Mac과 같은 계정을 고르세요.")
         }
     }
 }

@@ -77,7 +77,7 @@ private struct FileEntry: Identifiable {
     }
 
     var areaTitle: String {
-        if resource == nil { return String(localized: "이 iPhone에만 있는 파일") }
+        if resource == nil { return String(localized: "이 기기에만 있는 파일") }
         return resource?.project?.name ?? String(localized: "공통")
     }
 
@@ -284,30 +284,35 @@ struct FilesScreen: View {
             downloadedOnly: $downloadedOnly
         )
         Group {
-            if sizeClass == .regular {
-                // iPad: 왼쪽 목록/격자, 오른쪽 상세.
+            if sizeClass == .regular && layoutMode == .grid && !allEntries.isEmpty {
+                // iPad 격자 모드: 전체 폭 캔버스 + push 상세.
+                NavigationStack(path: $path) {
+                    ScrollView { gridContent }
+                        .modifier(chrome)
+                        .navigationDestination(for: FileItem.Route.self) { destination($0) }
+                }
+            } else if sizeClass == .regular {
+                // iPad: 왼쪽 목록, 오른쪽 상세.
                 NavigationSplitView {
-                    Group {
-                        if layoutMode == .grid && !allEntries.isEmpty {
-                            ScrollView { gridContent }
-                                .modifier(chrome)
-                        } else {
-                            List(selection: $selection) { listContent }
-                                .listStyle(.sidebar)
-                                .modifier(chrome)
-                        }
-                    }
+                    List(selection: $selection) { listContent }
+                        .listStyle(.sidebar)
+                        .modifier(chrome)
+                        .navigationSplitViewColumnWidth(min: 330, ideal: 365, max: 430)
                 } detail: {
                     NavigationStack {
                         if let selection {
                             destination(selection)
                                 .id(selection)
+                        } else if allEntries.isEmpty {
+                            ContentUnavailableView("표시할 파일이 없습니다", systemImage: "folder",
+                                                   description: Text("Mac에서 파일이나 링크를 보내면 여기에 나타납니다."))
                         } else {
                             ContentUnavailableView("파일을 고르세요", systemImage: "doc.on.doc",
                                                    description: Text("왼쪽 목록에서 파일이나 링크를 고르면 여기에 보입니다."))
                         }
                     }
                 }
+                .navigationSplitViewStyle(.balanced)
             } else {
                 NavigationStack(path: $path) {
                     Group {
@@ -325,20 +330,40 @@ struct FilesScreen: View {
             }
         }
         .quickLookPreview($quickLookURL, in: quickLookURLs)
+        .onAppear { ensureSplitSelection() }
+        .onChange(of: allEntries.map(\.route)) { _, _ in
+            ensureSplitSelection()
+        }
+        .onChange(of: layoutMode) { _, newMode in
+            guard sizeClass == .regular else { return }
+            if newMode == .grid {
+                path = []
+            } else {
+                if let last = path.last { selection = last }
+                path = []
+                ensureSplitSelection()
+            }
+        }
         .onChange(of: path) { _, newPath in
-            guard sizeClass != .regular else { return }
+            guard sizeClass != .regular || layoutMode == .grid else { return }
             let target = newPath.last
             if selection != target { selection = target }
         }
         .onChange(of: selection) { _, newSelection in
-            guard sizeClass == .regular else { return }
+            guard sizeClass == .regular, layoutMode != .grid else { return }
             let expected = newSelection.map { [$0] } ?? []
             if path != expected { path = expected }
         }
         .onChange(of: sizeClass) { _, newClass in
             // Slide Over·Split View 전환 시 보던 파일·링크를 이어서 보인다.
             if newClass == .regular {
-                selection = path.last
+                if layoutMode == .list {
+                    selection = path.last ?? selection
+                    path = []
+                    ensureSplitSelection()
+                } else if path.isEmpty, let selection {
+                    path = [selection]
+                }
             } else {
                 let expected = selection.map { [$0] } ?? []
                 if path != expected { path = expected }
@@ -346,10 +371,17 @@ struct FilesScreen: View {
         }
     }
 
+    private func ensureSplitSelection() {
+        guard sizeClass == .regular, layoutMode != .grid else { return }
+        let validRoutes = Set(allEntries.map(\.route))
+        if let selection, validRoutes.contains(selection) { return }
+        selection = filteredEntries.first?.route ?? allEntries.first?.route
+    }
+
     @ViewBuilder private var filterBar: some View {
         let countsSource = baseEntriesForCategoryCounts
         VStack(alignment: .leading, spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     categoryChip(nil, title: String(localized: "전체"), count: countsSource.count, symbol: "tray.full")
                     ForEach(ResourceCategory.allCases) { cat in
@@ -376,7 +408,7 @@ struct FilesScreen: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
                                 .foregroundStyle(selectedAreaID != nil ? .white : .primary)
-                                .background(selectedAreaID != nil ? PhoneTheme.tint : Color.secondary.opacity(0.12), in: Capsule())
+                                .background(selectedAreaID != nil ? PhoneTheme.pillFill : Color.secondary.opacity(0.12), in: Capsule())
                         }
                     }
                     if downloadedOnly {
@@ -388,13 +420,15 @@ struct FilesScreen: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
                                 .foregroundStyle(.white)
-                                .background(PhoneTheme.tint, in: Capsule())
+                                .background(PhoneTheme.pillFill, in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
+            .scrollIndicators(.hidden)
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func categoryChip(_ category: ResourceCategory?, title: String, count: Int, symbol: String) -> some View {
@@ -410,7 +444,7 @@ struct FilesScreen: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .foregroundStyle(active ? .white : .primary)
-            .background(active ? PhoneTheme.tint : Color.secondary.opacity(0.12), in: Capsule())
+            .background(active ? PhoneTheme.pillFill : Color.secondary.opacity(0.12), in: Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -552,7 +586,7 @@ struct FilesScreen: View {
                                 }
                         }
                     } header: {
-                        Text("이 iPhone에만 있는 파일")
+                        Text("이 기기에만 있는 파일")
                     } footer: {
                         Text("Mac 목록에서 빠졌거나 파일 앱에서 넣은 파일입니다.")
                     }
@@ -562,7 +596,7 @@ struct FilesScreen: View {
     }
 
     private var gridContent: some View {
-        let columns = [GridItem(.adaptive(minimum: sizeClass == .regular ? 170 : 152), spacing: 12)]
+        let columns = [GridItem(.adaptive(minimum: sizeClass == .regular ? 188 : 152), spacing: sizeClass == .regular ? 16 : 12)]
         return VStack(alignment: .leading, spacing: 14) {
             filterBar
             if filteredEntries.isEmpty {
@@ -570,7 +604,7 @@ struct FilesScreen: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 32)
             } else {
-                LazyVGrid(columns: columns, spacing: 12) {
+                LazyVGrid(columns: columns, spacing: sizeClass == .regular ? 16 : 12) {
                     ForEach(filteredEntries) { entry in
                         gridCard(entry)
                     }
@@ -605,7 +639,9 @@ struct FilesScreen: View {
                 .buttonStyle(.plain)
 
                 HStack(spacing: 4) {
-                    NavigationLink(value: entry.route) {
+                    Button {
+                        openRoute(entry.route)
+                    } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.name)
                                 .font(.subheadline.weight(.medium))
@@ -630,7 +666,9 @@ struct FilesScreen: View {
                     }
                 }
             case .link(let link):
-                NavigationLink(value: entry.route) {
+                Button {
+                    openRoute(entry.route)
+                } label: {
                     VStack(alignment: .leading, spacing: 8) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -654,13 +692,14 @@ struct FilesScreen: View {
                 .buttonStyle(.plain)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(10)
         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contextMenu { entryContextMenu(entry) }
     }
 
     private func openRoute(_ route: FileItem.Route) {
-        if sizeClass == .regular {
+        if sizeClass == .regular && layoutMode != .grid {
             selection = route
         } else {
             path = [route]
@@ -726,6 +765,7 @@ private struct FilesListChrome: ViewModifier {
     @Binding var layoutMode: FilesLayoutMode
     @Binding var downloadedOnly: Bool
     @Environment(\.openURL) private var openURL
+    @Environment(\.openSettingsAction) private var openSettingsAction
 
     func body(content: Content) -> some View {
         content
@@ -761,6 +801,11 @@ private struct FilesListChrome: ViewModifier {
                         }
                     } label: {
                         Label("정렬·필터", systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                    if let openSettingsAction {
+                        Button { openSettingsAction() } label: {
+                            Label("설정", systemImage: "gearshape")
+                        }
                     }
                 }
             }
@@ -850,8 +895,9 @@ private struct LinkRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(resource.name)
-                    .font(.headline)
-                    .lineLimit(2)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 HStack(spacing: 4) {
                     if let areaCaption {
                         Text(areaCaption)
@@ -879,8 +925,8 @@ private struct FileListRow: View {
             FileThumbnail(url: item.received?.url, type: item.type, size: 40, cornerRadius: 8)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.name)
-                    .font(.headline)
-                    .lineLimit(2)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
                     .truncationMode(.middle)
                 if let progress = item.progress, item.isDownloading {
                     ProgressView(value: progress.fraction)

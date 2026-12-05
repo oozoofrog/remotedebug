@@ -5,6 +5,21 @@ import UIKit
 
 /// 검토 탭(docs/protocol-addenda.md U.10). 대기·보류는 위에 펼쳐 두고, 완료된 항목은 접어 둔다.
 struct ReviewInboxScreen: View {
+    enum Filter: String, CaseIterable, Identifiable {
+        case all
+        case open
+        case done
+
+        var id: Self { self }
+        var title: String {
+            switch self {
+            case .all: String(localized: "전체")
+            case .open: String(localized: "대기 중")
+            case .done: String(localized: "완료됨")
+            }
+        }
+    }
+
     let model: ClientModel
     /// 알림으로 연 검토 id. 상세를 띄우고 비운다.
     @Binding var openReview: String?
@@ -12,10 +27,36 @@ struct ReviewInboxScreen: View {
     /// 넓은 화면(iPad)에서 오른쪽에 보이는 검토 id.
     @State private var selection: String?
     @State private var showsDone = false
+    @State private var searchText = ""
+    @State private var filter: Filter = .all
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.openSettingsAction) private var openSettingsAction
 
     private var openItems: [ReviewItem] { model.reviews.filter { $0.state.isOpen } }
     private var doneItems: [ReviewItem] { model.reviews.filter { !$0.state.isOpen && $0.state != .withdrawn } }
+
+    private var trimmedSearch: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func matchesSearch(_ item: ReviewItem) -> Bool {
+        guard !trimmedSearch.isEmpty else { return true }
+        return item.title.localizedStandardContains(trimmedSearch)
+            || (item.summary?.localizedStandardContains(trimmedSearch) ?? false)
+            || (item.sourceBot?.localizedStandardContains(trimmedSearch) ?? false)
+            || (item.project?.name.localizedStandardContains(trimmedSearch) ?? false)
+    }
+
+    private var visibleOpenItems: [ReviewItem] {
+        filter == .done ? [] : openItems.filter(matchesSearch)
+    }
+
+    private var visibleDoneItems: [ReviewItem] {
+        filter == .open ? [] : doneItems.filter(matchesSearch)
+    }
+
+    private var allVisibleIDs: [String] {
+        (visibleOpenItems + visibleDoneItems).map(\.id)
+    }
+
     /// 현재 연결된 Mac용이지만 목록에 없는 대기 답(아직 목록을 받지 못했거나 철회 직전).
     private var orphanQueued: [PendingReviewDecision] {
         model.activeHostPendingDecisions.filter { entry in !model.reviews.contains { $0.id == entry.reviewId } }
@@ -28,34 +69,38 @@ struct ReviewInboxScreen: View {
                 NavigationSplitView {
                     List(selection: $selection) { listContent }
                         .listStyle(.sidebar)
-                        .navigationTitle("검토")
-                        .refreshable { await model.refreshReviews() }
+                        .modifier(inboxChrome)
+                        .navigationSplitViewColumnWidth(min: 320, ideal: 360, max: 420)
                 } detail: {
                     NavigationStack {
                         if let selection {
                             ReviewDetailView(model: model, reviewID: selection)
                                 .id(selection)
+                        } else if openItems.isEmpty && doneItems.isEmpty {
+                            ContentUnavailableView("검수할 항목이 없습니다", systemImage: "checkmark.seal",
+                                                   description: Text("Mac 에이전트가 검토를 요청하면 여기에 나타납니다."))
                         } else {
                             ContentUnavailableView("검토 항목을 고르세요", systemImage: "checkmark.seal",
                                                    description: Text("왼쪽 목록에서 항목을 고르면 여기에 보입니다."))
                         }
                     }
                 }
+                .navigationSplitViewStyle(.balanced)
             } else {
                 NavigationStack(path: $path) {
                     List { listContent }
                         .listStyle(.sidebar)
-                        .navigationTitle("검토")
+                        .modifier(inboxChrome)
                         .navigationDestination(for: String.self) { id in
                             ReviewDetailView(model: model, reviewID: id)
                         }
-                        .refreshable { await model.refreshReviews() }
                 }
             }
         }
         .task {
             // 탭이 보이는 동안 대기 중인 검토·초안이 있으면 10초마다 새로 받는다.
             await model.refreshReviews()
+            ensureSplitSelection()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
                 guard !Task.isCancelled else { return }
@@ -63,6 +108,10 @@ struct ReviewInboxScreen: View {
                     await model.refreshReviews()
                 }
             }
+        }
+        .onAppear { ensureSplitSelection() }
+        .onChange(of: allVisibleIDs) { _, _ in
+            ensureSplitSelection()
         }
         .onChange(of: openReview, initial: true) { _, id in
             guard let id else { return }
@@ -83,12 +132,27 @@ struct ReviewInboxScreen: View {
         .onChange(of: sizeClass) { _, newClass in
             // Slide Over·창 크기 변경으로 모양이 바뀌어도 보던 항목을 이어서 보인다.
             if newClass == .regular {
-                selection = path.last
+                selection = path.last ?? visibleOpenItems.first?.id ?? visibleDoneItems.first?.id
             } else {
                 let expected = selection.map { [$0] } ?? []
                 if path != expected { path = expected }
             }
         }
+    }
+
+    private func ensureSplitSelection() {
+        guard sizeClass == .regular else { return }
+        if let selection, allVisibleIDs.contains(selection) { return }
+        selection = visibleOpenItems.first?.id ?? visibleDoneItems.first?.id
+    }
+
+    private var inboxChrome: some ViewModifier {
+        ReviewInboxChrome(
+            model: model,
+            searchText: $searchText,
+            filter: $filter,
+            openSettingsAction: openSettingsAction
+        )
     }
 
     @ViewBuilder private var listContent: some View {
@@ -97,32 +161,87 @@ struct ReviewInboxScreen: View {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
         }
-        Section {
-            if openItems.isEmpty && orphanQueued.isEmpty {
-                Text("검수할 항목이 없습니다.").foregroundStyle(.secondary)
-            }
-            ForEach(openItems) { item in
-                NavigationLink(value: item.id) { ReviewRow(model: model, item: item) }
-            }
-            ForEach(orphanQueued) { entry in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(entry.title.isEmpty ? entry.reviewId : entry.title).lineLimit(1)
-                    Label("전송 대기: \(ReviewWords.decision(entry.decision))", systemImage: "clock.arrow.circlepath")
-                        .font(.caption).foregroundStyle(.orange)
+        let hasAnyItems = !openItems.isEmpty || !doneItems.isEmpty || !orphanQueued.isEmpty
+        let hasVisibleItems = !visibleOpenItems.isEmpty || !visibleDoneItems.isEmpty || (!trimmedSearch.isEmpty ? false : !orphanQueued.isEmpty)
+        if hasAnyItems && !hasVisibleItems {
+            if !trimmedSearch.isEmpty {
+                ContentUnavailableView.search(text: searchText)
+            } else {
+                ContentUnavailableView {
+                    Label("조건에 맞는 검토가 없습니다", systemImage: "line.3.horizontal.decrease.circle")
+                } actions: {
+                    Button("전체 보기") { filter = .all }
+                        .buttonStyle(.bordered)
                 }
             }
-        } header: {
-            Text("검수 대기")
-        }
-        if !doneItems.isEmpty {
-            Section(isExpanded: $showsDone) {
-                ForEach(doneItems) { item in
-                    NavigationLink(value: item.id) { ReviewRow(model: model, item: item) }
+        } else {
+            if filter != .done {
+                Section {
+                    if visibleOpenItems.isEmpty && orphanQueued.isEmpty {
+                        Text("검수할 항목이 없습니다.").foregroundStyle(.secondary)
+                    }
+                    ForEach(visibleOpenItems) { item in
+                        NavigationLink(value: item.id) { ReviewRow(model: model, item: item) }
+                    }
+                    if trimmedSearch.isEmpty {
+                        ForEach(orphanQueued) { entry in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(entry.title.isEmpty ? entry.reviewId : entry.title).lineLimit(1)
+                                Label("전송 대기: \(ReviewWords.decision(entry.decision))", systemImage: "clock.arrow.circlepath")
+                                    .font(.caption).foregroundStyle(.orange)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("검수 대기")
                 }
-            } header: {
-                Text("완료된 항목 \(doneItems.count)개")
+            }
+            if !visibleDoneItems.isEmpty {
+                let doneExpanded = Binding(
+                    get: { filter == .done || !trimmedSearch.isEmpty ? true : showsDone },
+                    set: { showsDone = $0 }
+                )
+                Section(isExpanded: doneExpanded) {
+                    ForEach(visibleDoneItems) { item in
+                        NavigationLink(value: item.id) { ReviewRow(model: model, item: item) }
+                    }
+                } header: {
+                    Text("완료된 항목 \(visibleDoneItems.count)개")
+                }
             }
         }
+    }
+}
+
+private struct ReviewInboxChrome: ViewModifier {
+    let model: ClientModel
+    @Binding var searchText: String
+    @Binding var filter: ReviewInboxScreen.Filter
+    var openSettingsAction: OpenSettingsAction?
+
+    func body(content: Content) -> some View {
+        content
+            .searchable(text: $searchText, prompt: "검토 검색")
+            .navigationTitle("검토")
+            .refreshable { await model.refreshReviews() }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("필터", selection: $filter) {
+                            ForEach(ReviewInboxScreen.Filter.allCases) { option in
+                                Text(option.title).tag(option)
+                            }
+                        }
+                    } label: {
+                        Label("필터", systemImage: filter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                    }
+                    if let openSettingsAction {
+                        Button { openSettingsAction() } label: {
+                            Label("설정", systemImage: "gearshape")
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -208,7 +327,7 @@ struct ReviewStateBadge: View {
     private var color: Color {
         switch state {
         case .pending: .orange
-        case .held: .yellow
+        case .held: PhoneTheme.heldBadge
         case .approved: .green
         case .revisionRequested: .blue
         case .withdrawn: .secondary

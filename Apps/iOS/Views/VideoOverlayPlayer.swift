@@ -296,7 +296,7 @@ struct RepeatToggleButton: View {
             Image(systemName: "repeat")
                 .font(.body.weight(.semibold))
                 .frame(width: 34, height: 34)
-                .background(playback.isLooping ? PhoneTheme.tint : Color.clear, in: Circle())
+                .background(playback.isLooping ? PhoneTheme.pillFill : Color.clear, in: Circle())
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -348,6 +348,9 @@ private struct VideoScrubBar: View {
         }
         .font(.caption.monospacedDigit())
         .foregroundStyle(.white)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(.black.opacity(0.35), in: Capsule())
         .shadow(color: .black.opacity(0.5), radius: 2)
     }
 }
@@ -654,7 +657,7 @@ struct MediaFullScreenPlayer<SaveControl: View>: View {
         }
         .background(Color.black.ignoresSafeArea())
         .background { keyboardShortcuts }
-        .statusBarHidden()
+        .hideSystemStatusBar()
         .persistentSystemOverlays(.hidden)
         .animation(.easeInOut(duration: 0.2), value: hud.isVisible)
         .onAppear {

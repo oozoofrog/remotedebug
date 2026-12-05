@@ -237,7 +237,7 @@ struct SettingsView: View {
         } footer: {
             Text(state.canSendLogs
                  ? "빌드 목록을 받을 때마다 자동으로 보냅니다. Mac 앱의 로그 화면에서 볼 수 있습니다."
-                 : "VPN이 연결되고 Mac과 페어링되어 있어야 보낼 수 있습니다. 그 전까지는 이 iPhone에 남겨 둡니다.")
+                 : "VPN이 연결되고 Mac과 페어링되어 있어야 보낼 수 있습니다. 그 전까지는 이 기기에 남겨 둡니다.")
         }
     }
 

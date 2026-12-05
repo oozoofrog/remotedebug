@@ -269,6 +269,7 @@ struct ConnectionDetailView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .readableListMargins(maxWidth: 740)
         .tint(PhoneTheme.tint)
         .navigationTitle("연결")
         .navigationBarTitleDisplayMode(.inline)

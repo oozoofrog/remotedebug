@@ -6,6 +6,254 @@ import RDModels
 import SwiftUI
 import UIKit
 
+/// 검토 첨부 리소스의 공유(Share Sheet)·파일 탭 보관·퀵뷰 상태.
+@MainActor
+@Observable
+final class ReviewShareCoordinator {
+    enum Anchor: Equatable {
+        case detailToolbar
+        case mediaFooter
+        case gallery
+    }
+
+    struct ShareRequest: Equatable {
+        let id = UUID()
+        var items: [URL]
+        var anchor: Anchor
+    }
+
+    var request: ShareRequest?
+    var quickLookURL: URL?
+    var activeOperation: String?
+    var batchProgress: (completed: Int, total: Int)?
+    var errorMessage: String?
+    var toastMessage: String?
+    private var toastTask: Task<Void, Never>?
+
+    var isBusy: Bool { activeOperation != nil }
+
+    func shareSingle(
+        model: ClientModel,
+        item: ReviewItem,
+        media: ReviewMedia,
+        revision: Int?,
+        anchor: Anchor
+    ) async {
+        guard activeOperation == nil else { return }
+        activeOperation = "single-\(media.id)"
+        defer { activeOperation = nil }
+
+        switch await model.prepareReviewMediaForShare(item, media, revision: revision) {
+        case .success(let url):
+            request = ShareRequest(items: [url], anchor: anchor)
+        case .failure(.cancelled):
+            break
+        case .failure(.failed(let message)):
+            errorMessage = message
+        }
+    }
+
+    func shareAll(
+        model: ClientModel,
+        item: ReviewItem,
+        mediaList: [ReviewMedia],
+        revision: Int?,
+        anchor: Anchor
+    ) async {
+        guard !mediaList.isEmpty, activeOperation == nil else { return }
+        activeOperation = "all"
+        batchProgress = (0, mediaList.count)
+        defer {
+            activeOperation = nil
+            batchProgress = nil
+        }
+
+        let result = await model.prepareReviewResourcesForShare(
+            item,
+            mediaList: mediaList,
+            revision: revision
+        ) { [weak self] completed, total in
+            self?.batchProgress = (completed, total)
+        }
+
+        if !result.urls.isEmpty {
+            request = ShareRequest(items: result.urls, anchor: anchor)
+            if !result.failed.isEmpty {
+                showToast(String(localized: "\(String(result.urls.count))개 준비됨 · \(String(result.failed.count))개 실패"))
+            }
+        } else if let firstFailure = result.failed.first {
+            errorMessage = firstFailure.message
+        }
+    }
+
+    func saveToFiles(
+        model: ClientModel,
+        item: ReviewItem,
+        media: ReviewMedia,
+        revision: Int?
+    ) async {
+        guard activeOperation == nil else { return }
+        activeOperation = "save-\(media.id)"
+        defer { activeOperation = nil }
+
+        switch await model.saveReviewMediaToFiles(item, media, revision: revision) {
+        case .success(let saved):
+            showToast(String(localized: "‘\(saved.name)’을(를) 파일 탭에 보관했습니다."))
+        case .failure(.cancelled):
+            break
+        case .failure(.failed(let message)):
+            errorMessage = message
+        }
+    }
+
+    func openQuickLook(
+        model: ClientModel,
+        item: ReviewItem,
+        media: ReviewMedia,
+        revision: Int?
+    ) async {
+        if let staged = model.stagedReviewShareURL(for: item, media: media, revision: revision) {
+            quickLookURL = staged
+            return
+        }
+        guard activeOperation == nil else { return }
+        activeOperation = "ql-\(media.id)"
+        defer { activeOperation = nil }
+
+        switch await model.prepareReviewMediaForShare(item, media, revision: revision) {
+        case .success(let url):
+            quickLookURL = url
+        case .failure(.cancelled):
+            break
+        case .failure(.failed(let message)):
+            errorMessage = message
+        }
+    }
+
+    private func showToast(_ message: String) {
+        toastTask?.cancel()
+        toastMessage = message
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.8))
+            guard !Task.isCancelled else { return }
+            self?.toastMessage = nil
+        }
+    }
+}
+
+/// SwiftUI 버튼 위치에 `UIActivityViewController`를 iPad 팝오버 포함 안전하게 띄우는 앵커.
+struct ActivityShareAnchor: UIViewControllerRepresentable {
+    @Binding var request: ReviewShareCoordinator.ShareRequest?
+    var anchor: ReviewShareCoordinator.Anchor
+
+    func makeUIViewController(context: Context) -> AnchorViewController {
+        let controller = AnchorViewController()
+        controller.view.backgroundColor = .clear
+        controller.view.isUserInteractionEnabled = false
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: AnchorViewController, context: Context) {
+        guard let request, request.anchor == anchor, !request.items.isEmpty else { return }
+        guard uiViewController.lastHandledRequestID != request.id,
+              uiViewController.presentedActivity == nil else { return }
+
+        uiViewController.lastHandledRequestID = request.id
+        let items = request.items
+        uiViewController.pendingPresentTask?.cancel()
+        uiViewController.pendingPresentTask = Task { @MainActor [weak uiViewController] in
+            if self.request?.id == request.id {
+                self.request = nil
+            }
+            guard let host = uiViewController else { return }
+            for _ in 0..<12 {
+                let busy = host.presentedViewController != nil
+                    || host.navigationController?.presentedViewController != nil
+                    || host.transitionCoordinator != nil
+                if !busy && host.view.window != nil { break }
+                try? await Task.sleep(for: .milliseconds(50))
+                if Task.isCancelled { return }
+            }
+            guard !Task.isCancelled,
+                  host.view.window != nil,
+                  host.presentedViewController == nil,
+                  host.navigationController?.presentedViewController == nil,
+                  host.presentedActivity == nil else { return }
+
+            let activityVC = UIActivityViewController(activityItems: items, applicationActivities: nil)
+            if let popover = activityVC.popoverPresentationController {
+                popover.sourceView = host.view
+                let bounds = host.view.bounds
+                popover.sourceRect = bounds.isEmpty ? CGRect(x: 0, y: 0, width: 44, height: 44) : bounds
+                popover.permittedArrowDirections = .any
+            }
+            activityVC.completionWithItemsHandler = { [weak host] _, _, _, _ in
+                host?.presentedActivity = nil
+            }
+            host.presentedActivity = activityVC
+            host.present(activityVC, animated: true)
+        }
+    }
+
+    final class AnchorViewController: UIViewController {
+        var lastHandledRequestID: UUID?
+        weak var presentedActivity: UIActivityViewController?
+        var pendingPresentTask: Task<Void, Never>?
+    }
+}
+
+/// QuickLook 시트·저장 알림 배너·공유 오류 Alert를 공통 제공한다.
+struct ReviewSharePresenter: ViewModifier {
+    @Bindable var share: ReviewShareCoordinator
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) {
+                if let progress = share.batchProgress {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("첨부 준비 중 \(String(progress.completed))/\(String(progress.total))")
+                            .font(.subheadline.weight(.medium))
+                            .monospacedDigit()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(.regularMaterial, in: Capsule())
+                    .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
+                    .padding(.top, 12)
+                    .padding(.horizontal, 16)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                } else if let toast = share.toastMessage {
+                    Label(toast, systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(.regularMaterial, in: Capsule())
+                        .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
+                        .padding(.top, 12)
+                        .padding(.horizontal, 16)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .onTapGesture { share.toastMessage = nil }
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: share.toastMessage)
+            .animation(.easeInOut(duration: 0.2), value: share.batchProgress?.completed)
+            .sheet(isPresented: Binding(get: { share.quickLookURL != nil }, set: { if !$0 { share.quickLookURL = nil } })) {
+                if let url = share.quickLookURL {
+                    iOSQuickLookSheet(url: url)
+                }
+            }
+            .alert(
+                "공유",
+                isPresented: Binding(get: { share.errorMessage != nil }, set: { if !$0 { share.errorMessage = nil } })
+            ) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text(share.errorMessage ?? "")
+            }
+    }
+}
+
 /// iOS 검토 상세의 첨부 미디어 뷰어(동영상·오디오·이미지·PDF·텍스트/diff·웹 번들·일반 파일).
 struct ReviewMediaViewerSection: View {
     let model: ClientModel
@@ -13,18 +261,29 @@ struct ReviewMediaViewerSection: View {
     let media: ReviewMedia
     let revision: Int?
     @Bindable var draft: iOSReviewDraftState
+    @Bindable var share: ReviewShareCoordinator
     var allowsFullScreen: Bool = true
-
-    @State private var quickLookURL: URL?
 
     private var effectiveRevision: Int { revision ?? item.revision }
     private var mediaTaskID: String { "\(item.id)-\(media.id)-\(media.sha256)-\(effectiveRevision)" }
 
-    private var localMediaURL: URL? {
-        if case .ready(let url) = model.reviewMediaState(for: item, media: media, revision: revision) {
-            return url
+    private var metadataSummary: String {
+        var parts: [String] = []
+        if media.size > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: media.size, countStyle: .file))
         }
-        return model.cachedReviewMediaURL(for: item, media: media, revision: revision)
+        if let dims = media.dimensions {
+            parts.append("\(dims.width)×\(dims.height)")
+        }
+        if let duration = media.durationSeconds, duration > 0 {
+            parts.append(WebVTT.format(duration))
+        }
+        if let pages = media.pageCount {
+            parts.append(String(localized: "\(String(pages))쪽"))
+        } else if let lines = media.lineCount {
+            parts.append(String(localized: "\(String(lines))줄"))
+        }
+        return parts.joined(separator: " · ")
     }
 
     var body: some View {
@@ -48,65 +307,101 @@ struct ReviewMediaViewerSection: View {
                     ReviewGenericFileSection(model: model, item: item, media: media, revision: revision)
                 }
             }
-            HStack(spacing: 10) {
-                if isAvailableInSelectedRevision && media.kind != .file {
-                    exportControls
-                }
-                if allowsFullScreen && isAvailableInSelectedRevision && item.inspectableMedia.count > 1
-                    && media.kind != .video && media.kind != .image {
-                    Button {
-                        draft.isFullScreenGallery = true
-                    } label: {
-                        Label("전체 화면", systemImage: "arrow.up.left.and.arrow.down.right")
+            if isAvailableInSelectedRevision {
+                let showsCommentButton = item.state.isOpen && item.effectiveMode != .choice
+                if !metadataSummary.isEmpty || showsCommentButton {
+                    HStack(spacing: 10) {
+                        if !metadataSummary.isEmpty {
+                            Text(metadataSummary)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        if showsCommentButton {
+                            Button("이 첨부에 코멘트") {
+                                draft.beginAnnotation(mediaId: media.id, anchor: .media())
+                            }
+                            .font(.caption)
+                        }
                     }
-                    .font(.caption)
                 }
-                Spacer()
-                if item.state.isOpen && item.effectiveMode != .choice {
-                    Button("이 첨부에 코멘트") {
-                        draft.beginAnnotation(mediaId: media.id, anchor: .media())
+                ScrollView(.horizontal) {
+                    HStack(spacing: 10) {
+                        Button {
+                            Task {
+                                await share.shareSingle(
+                                    model: model,
+                                    item: item,
+                                    media: media,
+                                    revision: revision,
+                                    anchor: .mediaFooter
+                                )
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if share.activeOperation == "single-\(media.id)" {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: "square.and.arrow.up")
+                                }
+                                Text("공유")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(share.isBusy)
+                        .background {
+                            ActivityShareAnchor(request: $share.request, anchor: .mediaFooter)
+                        }
+
+                        Button {
+                            Task {
+                                await share.saveToFiles(model: model, item: item, media: media, revision: revision)
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if share.activeOperation == "save-\(media.id)" {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: "folder.badge.plus")
+                                }
+                                Text("파일 탭에 보관")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(share.isBusy)
+
+                        if media.kind != .webBundle && media.kind != .video && media.kind != .audio {
+                            Button {
+                                Task {
+                                    await share.openQuickLook(model: model, item: item, media: media, revision: revision)
+                                }
+                            } label: {
+                                Label("빠른 보기", systemImage: "eye")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(share.isBusy)
+                        }
+
+                        if allowsFullScreen && item.inspectableMedia.count > 1
+                            && media.kind != .video && media.kind != .image {
+                            Button {
+                                draft.isFullScreenGallery = true
+                            } label: {
+                                Label("전체 화면", systemImage: "arrow.up.left.and.arrow.down.right")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
                     }
-                    .font(.caption)
                 }
+                .scrollIndicators(.hidden)
             }
         }
         .id(mediaTaskID)
-        .sheet(isPresented: Binding(get: { quickLookURL != nil }, set: { if !$0 { quickLookURL = nil } })) {
-            if let quickLookURL {
-                iOSQuickLookSheet(url: quickLookURL)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var exportControls: some View {
-        if let url = localMediaURL {
-            ShareLink(item: url) {
-                Label("공유·저장", systemImage: "square.and.arrow.up")
-            }
-            .font(.caption)
-            Button {
-                quickLookURL = url
-            } label: {
-                Label("미리보기", systemImage: "eye")
-            }
-            .font(.caption)
-        } else if case .downloading(let received, let total) = model.reviewMediaState(for: item, media: media, revision: revision) {
-            HStack(spacing: 6) {
-                ProgressView(value: Double(received), total: Double(max(total, 1)))
-                    .frame(width: 60)
-                Text("저장 중")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        } else if media.kind == .video || media.kind == .audio {
-            Button {
-                Task { await model.loadReviewMedia(item, media, revision: revision) }
-            } label: {
-                Label("공유용 파일 받기", systemImage: "arrow.down.circle")
-            }
-            .font(.caption)
-        }
     }
 
     private var isAvailableInSelectedRevision: Bool {
@@ -171,23 +466,25 @@ private struct ReviewPlayableSection: View {
                 sourceBar
                 audioBox
             }
-            if playback.player != nil {
+            if playback.player != nil, media.kind == .audio || (item.state.isOpen && item.effectiveMode != .choice) {
                 HStack(spacing: 10) {
                     Text(WebVTT.format(current))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    Button {
-                        playback.toggleLoop()
-                    } label: {
-                        Label("반복", systemImage: "repeat")
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .foregroundStyle(playback.isLooping ? .white : .secondary)
-                            .background(playback.isLooping ? PhoneTheme.tint : Color.secondary.opacity(0.14), in: Capsule())
+                    if media.kind == .audio {
+                        Button {
+                            playback.toggleLoop()
+                        } label: {
+                            Label("반복", systemImage: "repeat")
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .foregroundStyle(playback.isLooping ? .white : .secondary)
+                                .background(playback.isLooping ? PhoneTheme.pillFill : Color.secondary.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityValue(playback.isLooping ? Text("켬") : Text("끔"))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityValue(playback.isLooping ? Text("켬") : Text("끔"))
                     Spacer()
                     if item.state.isOpen && item.effectiveMode != .choice {
                         Button("현재 시점에 코멘트") {
@@ -286,7 +583,7 @@ private struct ReviewPlayableSection: View {
                     default:
                         Button("저장", systemImage: "arrow.down.circle") { save() }
                             .font(.caption)
-                            .accessibilityHint(Text("이 첨부를 이 iPhone에 받아 SHA-256을 확인합니다."))
+                            .accessibilityHint(Text("이 첨부를 이 기기에 받아 SHA-256을 확인합니다."))
                     }
                 }
             }
@@ -423,7 +720,7 @@ private struct ReviewOverlaySaveControl: View {
             overlayButton(systemImage: "arrow.clockwise", label: "다시 저장")
         default:
             overlayButton(systemImage: "arrow.down.circle", label: "저장")
-                .accessibilityHint(Text("이 첨부를 이 iPhone에 받아 SHA-256을 확인합니다."))
+                .accessibilityHint(Text("이 첨부를 이 기기에 받아 SHA-256을 확인합니다."))
         }
     }
 
@@ -899,7 +1196,6 @@ private struct ReviewGenericFileSection: View {
     let item: ReviewItem
     let media: ReviewMedia
     let revision: Int?
-    @State private var quickLookURL: URL?
     private var taskKey: String { "\(item.id)-\(media.id)-\(media.sha256)-\(revision ?? item.revision)" }
 
     var body: some View {
@@ -912,13 +1208,10 @@ private struct ReviewGenericFileSection: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if case .ready(let url) = model.reviewMediaState(for: item, media: media, revision: revision) {
-                HStack(spacing: 12) {
-                    Button("미리보기") { quickLookURL = url }
-                        .buttonStyle(.borderedProminent)
-                    ShareLink(item: url) { Label("공유", systemImage: "square.and.arrow.up") }
-                        .buttonStyle(.bordered)
-                }
+            if case .ready = model.reviewMediaState(for: item, media: media, revision: revision) {
+                Label("미리보기 및 공유 준비됨", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             } else if case .failed(let msg) = model.reviewMediaState(for: item, media: media, revision: revision) {
                 Label(msg, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             } else {
@@ -929,15 +1222,10 @@ private struct ReviewGenericFileSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
         .task(id: taskKey) { await model.loadReviewMedia(item, media, revision: revision) }
-        .sheet(isPresented: Binding(get: { quickLookURL != nil }, set: { if !$0 { quickLookURL = nil } })) {
-            if let quickLookURL {
-                iOSQuickLookSheet(url: quickLookURL)
-            }
-        }
     }
 }
 
-private struct iOSQuickLookSheet: UIViewControllerRepresentable {
+struct iOSQuickLookSheet: UIViewControllerRepresentable {
     let url: URL
     func makeCoordinator() -> Coordinator { Coordinator(url: url) }
     func makeUIViewController(context: Context) -> UINavigationController {
@@ -974,6 +1262,7 @@ struct ReviewFullScreenGallery: View {
     @State private var orientationToken: UUID?
     @State private var isZoomedImage = false
     @State private var registeredStop: (id: String, action: () -> Void)?
+    @State private var share = ReviewShareCoordinator()
 
     init(
         model: ClientModel,
@@ -1047,7 +1336,8 @@ struct ReviewFullScreenGallery: View {
             }
         }
         .background { keyboardShortcuts }
-        .statusBarHidden()
+        .modifier(ReviewSharePresenter(share: share))
+        .hideSystemStatusBar()
         .persistentSystemOverlays(.hidden)
         .animation(.easeInOut(duration: 0.2), value: hudVisible)
         .onAppear {
@@ -1114,13 +1404,16 @@ struct ReviewFullScreenGallery: View {
                     media: media,
                     revision: revision,
                     draft: draft,
+                    share: share,
                     allowsFullScreen: false
                 )
                 .padding()
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .frame(maxWidth: 760)
                 .padding(.horizontal, 16)
                 .padding(.top, 72)
                 .padding(.bottom, 100)
+                .frame(maxWidth: .infinity)
             }
             .onAppear {
                 if isActive { registeredStop = nil }
@@ -1159,6 +1452,39 @@ struct ReviewFullScreenGallery: View {
 
             Spacer(minLength: 8)
 
+            if let media = currentMedia, isAvailableInSelectedRevision(media) {
+                Button {
+                    Task {
+                        await share.shareSingle(
+                            model: model,
+                            item: item,
+                            media: media,
+                            revision: revision,
+                            anchor: .gallery
+                        )
+                    }
+                } label: {
+                    Group {
+                        if share.activeOperation == "single-\(media.id)" {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.body.weight(.semibold))
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .disabled(share.isBusy)
+                .background {
+                    ActivityShareAnchor(request: $share.request, anchor: .gallery)
+                }
+                .accessibilityIdentifier("media.fullscreen.share")
+                .accessibilityLabel(Text("공유"))
+            }
+
             if !VideoOrientationLock.shared.isPad {
                 Button {
                     VideoOrientationLock.shared.toggleOrientation()
@@ -1182,6 +1508,13 @@ struct ReviewFullScreenGallery: View {
         )
     }
 
+    private func isAvailableInSelectedRevision(_ media: ReviewMedia) -> Bool {
+        guard let rev = revision, rev != item.revision, let snap = item.revisionSnapshot(rev) else {
+            return true
+        }
+        return snap.availableMediaIds.contains(media.id)
+    }
+
     @ViewBuilder
     private var galleryBottomBar: some View {
         let showsBottomChrome = activeChoicePair != nil || mediaList.count > 1
@@ -1202,7 +1535,7 @@ struct ReviewFullScreenGallery: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
-                        .background(chosen ? Color.green : PhoneTheme.tint, in: Capsule())
+                        .background(chosen ? Color(red: 0.09, green: 0.48, blue: 0.22) : PhoneTheme.pillFill, in: Capsule())
                         .shadow(color: .black.opacity(0.4), radius: 4)
                     }
                     .buttonStyle(.plain)

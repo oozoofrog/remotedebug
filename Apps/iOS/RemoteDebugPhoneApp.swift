@@ -13,7 +13,56 @@ struct RemoteDebugPhoneApp: App {
         WindowGroup {
             RootView(services: services)
         }
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("설정…") {
+                    services.navigation.showsSettings = true
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+            CommandGroup(after: .toolbar) {
+                Button("새로고침") {
+                    Task {
+                        await services.model.refresh()
+                        await services.model.refreshReviews()
+                    }
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                Divider()
+                Button("빌드") { services.navigation.tab = .builds }
+                    .keyboardShortcut("1", modifiers: .command)
+                if FilesFeature.isEnabled {
+                    Button("파일") { services.navigation.tab = .files }
+                        .keyboardShortcut("2", modifiers: .command)
+                }
+                if ReviewFeature.isEnabled && (services.model.reviewsSupported || services.model.hasActiveHostPendingReviews) {
+                    Button("검토") { services.navigation.tab = .reviews }
+                        .keyboardShortcut("3", modifiers: .command)
+                }
+                if AgentFeature.isEnabled {
+                    Button("에이전트") { services.navigation.tab = .agent }
+                        .keyboardShortcut("4", modifiers: .command)
+                }
+            }
+        }
     }
+}
+
+/// 앱 전역 탭·시트 탐색 상태. 단축키·메뉴 명령·전역 설정 시트에서 공유한다.
+@MainActor
+@Observable
+final class AppNavigationState {
+    var tab: PhoneTab = .builds
+    /// 알림으로 연 검토 id. 검토 탭이 상세를 띄우고 비운다.
+    var openReview: String?
+    /// 어느 탭에서나 여는 공통 설정 시트.
+    var showsSettings = false
+    /// 다른 기기의 페어링 요청을 허용·거부하는 시트(issue #1).
+    var showsPairRequests = false
+    /// 빌드 탭의 다른 Mac 페어링 시트.
+    var showsPairingSheet = false
+    /// 새 기기 초대(QR) 시트.
+    var showsInviteDevice = false
 }
 
 /// 앱 수명 동안 하나만 있는 모델과 어댑터.
@@ -23,6 +72,7 @@ final class AppServices {
     let opener: UIKitURLOpener
     let model: ClientModel
     let transfers = FileTransferActivities()
+    let navigation = AppNavigationState()
     private let directConnection = DirectConnection()
     /// 업데이트 앱을 설치하기 전에 필요하면 VPN을 이 앱으로 넘겨받는다.
     let installer: GuardedInstaller
@@ -199,28 +249,19 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var installedApps: [String: InstalledApp] = [:]
     @State private var loggedInstalledApps = false
-    /// 이 iPhone에 설치된 업데이트 앱.
+    /// 이 기기에 설치된 업데이트 앱.
     @State private var updaterInstalled: InstalledApp?
     /// 업데이트 앱의 주소를 열 수 있는가. 설치된 버전을 읽지 못하는 iOS에서도 설치 여부는 이것으로 안다.
     @State private var updaterPresent = false
     @State private var crashNotice: String?
     @State private var updateNotice: String?
-    @State private var tab: PhoneTab = .builds
-    /// 알림으로 연 검토 id. 검토 탭이 상세를 띄우고 비운다.
-    @State private var openReview: String?
-    /// 다른 기기의 페어링 요청을 허용·거부하는 시트(issue #1).
-    @State private var showsPairRequests = false
-    /// 빌드 탭의 설정·다른 Mac 페어링 시트. 페어링 승인 시트와 겹치지 않도록 여기서 조율한다.
-    @State private var showsSettings = false
-    @State private var showsPairingSheet = false
-    /// 새 기기 초대(QR) 시트.
-    @State private var showsInviteDevice = false
     /// 지금 떠 있는 모달이 닫힌 뒤 이어서 열 시트. 마지막 요청 하나만 남긴다.
     @State private var nextSheetAfterDismiss: NextModalSheet?
 
     private var model: ClientModel { services.model }
     private var tunnel: TunnelController { services.tunnel }
-    private var hasBlockingSheet: Bool { showsSettings || showsPairingSheet }
+    private var navigation: AppNavigationState { services.navigation }
+    private var hasBlockingSheet: Bool { navigation.showsSettings || navigation.showsPairingSheet }
     private var hasBlockingAlert: Bool { crashNotice != nil || updateNotice != nil || model.pendingConfirmation != nil }
 
     /// Mac과 짝을 맺는 중(연결·승인 대기)인가.
@@ -285,10 +326,14 @@ struct RootView: View {
     }
 
     var body: some View {
+        @Bindable var nav = services.navigation
         let state = self.state
-        TabView(selection: $tab) {
+        let settings = currentSettingsState()
+        let settingsActions = currentSettingsActions()
+
+        TabView(selection: $nav.tab) {
             Tab("빌드", systemImage: "shippingbox", value: PhoneTab.builds) {
-                buildsScreen(state)
+                buildsScreen(state, settings: settings, settingsActions: settingsActions)
             }
             if FilesFeature.isEnabled {
                 Tab("파일", systemImage: "doc.on.doc", value: PhoneTab.files) {
@@ -299,7 +344,7 @@ struct RootView: View {
             // Mac이 검토 요청을 지원할 때만(GET /v1/reviews가 200) 또는 현재 Mac에 전송 대기 답/초안이 있을 때 보인다.
             if ReviewFeature.isEnabled && (model.reviewsSupported || model.hasActiveHostPendingReviews) {
                 Tab("검토", systemImage: "checkmark.seal", value: PhoneTab.reviews) {
-                    ReviewInboxScreen(model: model, openReview: $openReview)
+                    ReviewInboxScreen(model: model, openReview: $nav.openReview)
                 }
                 .badge(model.pendingReviewCount)
             }
@@ -313,6 +358,8 @@ struct RootView: View {
         .tint(PhoneTheme.tint)
         .environment(\.mediaStreamModel, model)
         .environment(\.pairingApprovalModel, model)
+        .environment(\.crashPanel, CrashPanel(state: settings, actions: settingsActions))
+        .environment(\.openSettingsAction, OpenSettingsAction(token: ObjectIdentifier(nav)) { nav.showsSettings = true })
         .task {
             model.log(.info, "app", "앱 시작: 버전 \(services.appVersion), 처음 실행 \(Self.stamp(services.installedAt)), iOS \(UIDevice.current.systemVersion)")
             await tunnel.reload()
@@ -327,9 +374,9 @@ struct RootView: View {
             guard let open else { return }
             PushNotifications.shared.pendingOpen = nil
             switch open.target {
-            case .builds: tab = .builds
-            case .files: if FilesFeature.isEnabled { tab = .files }
-            case .reviews: tab = .reviews
+            case .builds: nav.tab = .builds
+            case .files: if FilesFeature.isEnabled { nav.tab = .files }
+            case .reviews: nav.tab = .reviews
             case .unchanged: break
             }
             Task {
@@ -337,7 +384,7 @@ struct RootView: View {
                 case .install(let build): services.installer.install(build, with: model)
                 case .openLink(let url): _ = await services.opener.open(url)
                 case .download(let resource): model.download(resource)
-                case .openReview(let id): tab = .reviews; openReview = id
+                case .openReview(let id): nav.tab = .reviews; nav.openReview = id
                 case .none: break
                 }
             }
@@ -350,11 +397,23 @@ struct RootView: View {
             guard !blocking else { return }
             Task { @MainActor in presentPendingModalIfReady() }
         }
-        .sheet(isPresented: $showsPairRequests, onDismiss: presentPendingModalIfReady) {
-            PendingPairRequestsSheet(model: model, onOpenInvite: { requestOpenInviteDevice() })
+        .sheet(isPresented: $nav.showsSettings, onDismiss: presentPendingModalIfReady) {
+            SettingsView(
+                state: settings,
+                actions: settingsActions,
+                onOpenPairRequests: actions.openPairRequests,
+                onOpenInviteDevice: actions.openInviteDevice
+            )
+            .tint(PhoneTheme.tint)
+            .presentationSizing(.page)
         }
-        .sheet(isPresented: $showsInviteDevice, onDismiss: presentPendingModalIfReady) {
+        .sheet(isPresented: $nav.showsPairRequests, onDismiss: presentPendingModalIfReady) {
+            PendingPairRequestsSheet(model: model, onOpenInvite: { requestOpenInviteDevice() })
+                .presentationSizing(.form)
+        }
+        .sheet(isPresented: $nav.showsInviteDevice, onDismiss: presentPendingModalIfReady) {
             InviteDeviceSheet(model: model)
+                .presentationSizing(.form)
         }
         .onChange(of: pairingActive, initial: true) { _, active in
             // 확인 숫자를 Mac 화면과 견주는 동안 화면이 꺼지면 앱이 백그라운드로 가 페어링이 끊긴다.
@@ -379,7 +438,7 @@ struct RootView: View {
             } else if let request = AppPair.request(from: url) {
                 Task { await handleVPNRequest(request.action, returning: request.returning) }
             } else if let request = UpdateLink.request(from: url) {
-                tab = .builds
+                nav.tab = .builds
                 Task { await handleUpdateRequest(request) }
             } else {
                 #if RD_TEST_LINKS
@@ -410,14 +469,14 @@ struct RootView: View {
                 }
                 #endif
                 // 페어링 확인과 진행 상태는 빌드 탭에 있다.
-                tab = .builds
+                nav.tab = .builds
                 model.handle(url: url)
             }
         }
         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
             // 연결 도메인(universal link)으로 온 페어링 링크. 보통은 onOpenURL로 오지만 이 경로로 올 때도 받는다.
             guard let url = activity.webpageURL else { return }
-            if model.handle(url: url) { tab = .builds }
+            if model.handle(url: url) { nav.tab = .builds }
         }
         .alert("크래시 기록", isPresented: Binding(get: { crashNotice != nil }, set: { if !$0 { crashNotice = nil } })) {
             Button("확인") { crashNotice = nil }
@@ -437,100 +496,107 @@ struct RootView: View {
         }
     }
 
-    private func buildsScreen(_ state: PhoneViewState) -> some View {
-        let settings = SettingsViewState(
-                host: model.host,
-                nodeHostname: tunnel.settings.hostname,
-                vpnStatusLabel: tunnel.isAvailable ? TunnelStateMapping.label(tunnel.vpnStatus) : String(localized: "사용할 수 없음"),
-                reply: tunnel.lastReply,
-                disconnectMessage: tunnel.disconnectMessage,
-                controlURL: tunnel.settings.controlURL,
-                appVersion: services.appVersion,
-                installedAt: services.installedAt,
-                recentLogs: model.logBook.recent,
-                unsentLogCount: model.logBook.unsentCount,
-                logsSentAt: model.logsSentAt,
-                logSendError: model.logSendError,
-                isSendingLogs: model.isSendingLogs,
-                canSendLogs: model.host != nil && model.canReachHost,
-                onDemand: tunnel.settings.onDemand,
-                canSetOnDemand: tunnel.autoStartConfiguration != .missing,
-                crashes: model.crashBook.items,
-                crashSendError: model.crashSendError,
-                pushEnabled: model.pushEnabled,
-                pushStatus: model.isPushAvailable ? model.pushStatus : nil
-            )
-        let settingsActions = SettingsActions(
-                forgetHost: { await model.forgetHost() },
-                saveControlURL: { text in
-                    guard let normalized = TunnelSettingsStore.normalizedControlURL(text) else { return false }
-                    tunnel.settings.controlURL = normalized
-                    return true
-                },
-                sendLogs: { await model.sendLogs() },
-                setOnDemand: { enabled in
-                    let previous = tunnel.settings.onDemand
-                    tunnel.settings.onDemand = enabled
-                    do {
-                        try await tunnel.syncOnDemand()
-                        model.log(.info, "vpn", "주문형 연결 \(enabled ? "켬" : "끔")")
-                        return nil
-                    } catch {
-                        tunnel.settings.onDemand = previous
-                        model.log(.warning, "vpn", "주문형 연결 설정 저장 실패: \(error.localizedDescription)")
-                        return String(localized: "설정을 저장하지 못했습니다. \(error.localizedDescription)")
-                    }
-                },
-                openUpdaterApp: { await openUpdater(.open, returning: false) },
-                openAnalyticsData: openAnalyticsData,
-                sendFeedback: { await sendFeedback($0, includeLogs: $1, attachments: $2) },
-                crashText: { model.crashBook.text($0) },
-                crashFile: { model.crashBook.fileURL($0) },
-                deleteCrash: { model.crashBook.remove($0) },
-                importCrash: { await importCrash($0) },
-                setPushEnabled: { enabled in
-                    let push = PushNotifications.shared
-                    guard enabled else {
-                        await model.setPushEnabled(false)
-                        return true
-                    }
-                    // 스위치를 켤 때만 권한을 묻는다.
-                    guard await push.requestAuthorization() else {
-                        model.log(.info, "push", "알림 권한이 없어 알림을 켜지 않음")
-                        return false
-                    }
-                    await model.setPushEnabled(true)
-                    push.registerForRemoteNotifications()
-                    return true
-                },
-                pushDenied: { await PushNotifications.shared.isDenied() },
-                openNotificationSettings: {
-                    guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
-                    UIApplication.shared.open(url)
+    private func currentSettingsState() -> SettingsViewState {
+        SettingsViewState(
+            host: model.host,
+            nodeHostname: tunnel.settings.hostname,
+            vpnStatusLabel: tunnel.isAvailable ? TunnelStateMapping.label(tunnel.vpnStatus) : String(localized: "사용할 수 없음"),
+            reply: tunnel.lastReply,
+            disconnectMessage: tunnel.disconnectMessage,
+            controlURL: tunnel.settings.controlURL,
+            appVersion: services.appVersion,
+            installedAt: services.installedAt,
+            recentLogs: model.logBook.recent,
+            unsentLogCount: model.logBook.unsentCount,
+            logsSentAt: model.logsSentAt,
+            logSendError: model.logSendError,
+            isSendingLogs: model.isSendingLogs,
+            canSendLogs: model.host != nil && model.canReachHost,
+            onDemand: tunnel.settings.onDemand,
+            canSetOnDemand: tunnel.autoStartConfiguration != .missing,
+            crashes: model.crashBook.items,
+            crashSendError: model.crashSendError,
+            pushEnabled: model.pushEnabled,
+            pushStatus: model.isPushAvailable ? model.pushStatus : nil
+        )
+    }
+
+    private func currentSettingsActions() -> SettingsActions {
+        SettingsActions(
+            forgetHost: { await model.forgetHost() },
+            saveControlURL: { text in
+                guard let normalized = TunnelSettingsStore.normalizedControlURL(text) else { return false }
+                tunnel.settings.controlURL = normalized
+                return true
+            },
+            sendLogs: { await model.sendLogs() },
+            setOnDemand: { enabled in
+                let previous = tunnel.settings.onDemand
+                tunnel.settings.onDemand = enabled
+                do {
+                    try await tunnel.syncOnDemand()
+                    model.log(.info, "vpn", "주문형 연결 \(enabled ? "켬" : "끔")")
+                    return nil
+                } catch {
+                    tunnel.settings.onDemand = previous
+                    model.log(.warning, "vpn", "주문형 연결 설정 저장 실패: \(error.localizedDescription)")
+                    return String(localized: "설정을 저장하지 못했습니다. \(error.localizedDescription)")
                 }
-            )
+            },
+            openUpdaterApp: { await openUpdater(.open, returning: false) },
+            openAnalyticsData: openAnalyticsData,
+            sendFeedback: { await sendFeedback($0, includeLogs: $1, attachments: $2) },
+            crashText: { model.crashBook.text($0) },
+            crashFile: { model.crashBook.fileURL($0) },
+            deleteCrash: { model.crashBook.remove($0) },
+            importCrash: { await importCrash($0) },
+            setPushEnabled: { enabled in
+                let push = PushNotifications.shared
+                guard enabled else {
+                    await model.setPushEnabled(false)
+                    return true
+                }
+                // 스위치를 켤 때만 권한을 묻는다.
+                guard await push.requestAuthorization() else {
+                    model.log(.info, "push", "알림 권한이 없어 알림을 켜지 않음")
+                    return false
+                }
+                await model.setPushEnabled(true)
+                push.registerForRemoteNotifications()
+                return true
+            },
+            pushDenied: { await PushNotifications.shared.isDenied() },
+            openNotificationSettings: {
+                guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
+                UIApplication.shared.open(url)
+            }
+        )
+    }
+
+    private func buildsScreen(_ state: PhoneViewState, settings: SettingsViewState, settingsActions: SettingsActions) -> some View {
+        @Bindable var nav = services.navigation
         return PhoneScreen(
             state: state,
             actions: actions,
             settings: settings,
             settingsActions: settingsActions,
-            showsSettings: $showsSettings,
-            showsPairingSheet: $showsPairingSheet,
+            showsSettings: $nav.showsSettings,
+            showsPairingSheet: $nav.showsPairingSheet,
+            presentsSettingsSheetLocally: false,
             onModalDismiss: presentPendingModalIfReady
         )
-        .environment(\.crashPanel, CrashPanel(state: settings, actions: settingsActions))
     }
 
     /// 페어링 승인 시트를 열도록 요청한다. 다른 시트가 열려 있으면 먼저 닫고 닫힌 뒤 연다.
     private func requestOpenPairRequests() {
-        if showsPairRequests || showsInviteDevice {
+        if navigation.showsPairRequests || navigation.showsInviteDevice {
             Task { await model.refreshPairRequests() }
             return
         }
         if hasBlockingSheet {
             nextSheetAfterDismiss = .pairRequests
-            showsSettings = false
-            showsPairingSheet = false
+            navigation.showsSettings = false
+            navigation.showsPairingSheet = false
             return
         }
         if hasBlockingAlert {
@@ -538,17 +604,17 @@ struct RootView: View {
             return
         }
         nextSheetAfterDismiss = nil
-        showsPairRequests = true
+        navigation.showsPairRequests = true
     }
 
     /// 새 기기 초대 시트를 열도록 요청한다. 설정·페어링 승인 시트가 열려 있으면 먼저 닫고, 닫힌 뒤(`onDismiss`) 연다.
     private func requestOpenInviteDevice() {
-        guard !showsInviteDevice else { return }
-        if hasBlockingSheet || showsPairRequests {
+        guard !navigation.showsInviteDevice else { return }
+        if hasBlockingSheet || navigation.showsPairRequests {
             nextSheetAfterDismiss = .inviteDevice
-            showsSettings = false
-            showsPairingSheet = false
-            showsPairRequests = false
+            navigation.showsSettings = false
+            navigation.showsPairingSheet = false
+            navigation.showsPairRequests = false
             return
         }
         if hasBlockingAlert {
@@ -556,13 +622,13 @@ struct RootView: View {
             return
         }
         nextSheetAfterDismiss = nil
-        showsInviteDevice = true
+        navigation.showsInviteDevice = true
     }
 
     /// 페어링 요청 알림을 처리한다. 다른 모달이 떠 있으면 소비하지 않고 닫히기를 기다린다.
     private func consumePendingPairingOpenIfReady() {
         guard PushNotifications.shared.pendingPairingOpen != nil else { return }
-        if showsPairRequests || showsInviteDevice {
+        if navigation.showsPairRequests || navigation.showsInviteDevice {
             // 초대 시트도 대기 중인 요청을 QR 아래에 보여 준다. 목록만 다시 받는다.
             PushNotifications.shared.pendingPairingOpen = nil
             nextSheetAfterDismiss = nil
@@ -571,8 +637,8 @@ struct RootView: View {
             return
         }
         if hasBlockingSheet {
-            showsSettings = false
-            showsPairingSheet = false
+            navigation.showsSettings = false
+            navigation.showsPairingSheet = false
             return
         }
         guard !hasBlockingAlert else { return }
@@ -580,12 +646,12 @@ struct RootView: View {
         // 알림을 누른 것이 가장 최근 의도다. 이전에 미뤄 둔 시트는 버린다.
         nextSheetAfterDismiss = nil
         model.log(.info, "push", "페어링 요청 알림 열림")
-        showsPairRequests = true
+        navigation.showsPairRequests = true
     }
 
     /// 다른 모달·알림이 닫힌 뒤 대기 중이던 페어링 승인 시트나 새 기기 초대 시트를 연다.
     private func presentPendingModalIfReady() {
-        guard !hasBlockingSheet, !hasBlockingAlert, !showsPairRequests, !showsInviteDevice else { return }
+        guard !hasBlockingSheet, !hasBlockingAlert, !navigation.showsPairRequests, !navigation.showsInviteDevice else { return }
         if PushNotifications.shared.pendingPairingOpen != nil {
             consumePendingPairingOpenIfReady()
             return
@@ -593,8 +659,8 @@ struct RootView: View {
         guard let next = nextSheetAfterDismiss else { return }
         nextSheetAfterDismiss = nil
         switch next {
-        case .pairRequests: showsPairRequests = true
-        case .inviteDevice: showsInviteDevice = true
+        case .pairRequests: navigation.showsPairRequests = true
+        case .inviteDevice: navigation.showsInviteDevice = true
         }
     }
 

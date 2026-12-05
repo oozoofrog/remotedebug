@@ -7,7 +7,10 @@ struct AgentScreen: View {
     var state: PhoneViewState
     var actions: PhoneActions
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.openSettingsAction) private var openSettingsAction
     @State private var path: [String] = []
+    @State private var selection: String?
     @State private var draft = ""
     @State private var projectID = ""
     @State private var tool: AgentTool?
@@ -19,63 +22,21 @@ struct AgentScreen: View {
     private var board: AgentBoard? { state.agentBoard }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            List {
-                if state.host == nil {
-                    ContentUnavailableView {
-                        Label("페어링한 Mac 없음", systemImage: "laptopcomputer.slash")
-                    } description: {
-                        Text("빌드 탭에서 Mac과 페어링하면 Mac의 에이전트에 요청을 보낼 수 있습니다.")
-                    }
-                } else if state.tunnel != .connected {
-                    ContentUnavailableView {
-                        Label("VPN 꺼짐", systemImage: "network.slash")
-                    } description: {
-                        Text("빌드 탭에서 RemoteDebug VPN을 켜면 요청을 보낼 수 있습니다.")
-                    }
-                } else if let board {
-                    if board.enabled {
-                        composer(board)
-                    } else {
-                        Section {
-                            Label("Mac이 iPhone의 요청을 받지 않습니다", systemImage: "hand.raised")
-                                .font(.headline)
-                            Text("Mac RemoteDebug 앱의 에이전트 화면에서 \"페어링한 iPhone의 요청 받기\"를 켜세요.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    if !board.requests.isEmpty {
-                        Section("요청") {
-                            ForEach(board.requests) { job in
-                                NavigationLink(value: job.id) { AgentJobRow(job: job) }
-                            }
-                        }
-                    }
-                } else if let message = state.agentError {
-                    Section {
-                        Label(message, systemImage: "exclamationmark.triangle")
-                    }
-                } else {
-                    Section {
-                        HStack {
-                            ProgressView()
-                            Text("Mac에서 받는 중").foregroundStyle(.secondary)
-                        }
-                    }
+        Group {
+            if sizeClass == .regular {
+                NavigationSplitView {
+                    requestList(useSplitSelection: true)
+                        .navigationSplitViewColumnWidth(min: 330, ideal: 370, max: 440)
+                } detail: {
+                    agentDetailColumn
                 }
-            }
-            .listStyle(.insetGrouped)
-            .tint(PhoneTheme.tint)
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable { await actions.refreshAgent() }
-            .navigationTitle("에이전트")
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: String.self) { id in
-                AgentJobDetail(job: board?.requests.first { $0.id == id }, cancel: actions.cancelAgentRequest) { job in
-                    continuing = job
-                    path = []
-                    editing = true
+                .navigationSplitViewStyle(.balanced)
+            } else {
+                NavigationStack(path: $path) {
+                    requestList(useSplitSelection: false)
+                        .navigationDestination(for: String.self) { id in
+                            agentDetailView(for: id)
+                        }
                 }
             }
         }
@@ -87,6 +48,139 @@ struct AgentScreen: View {
                 try? await Task.sleep(for: interval)
             }
         }
+        .onChange(of: sizeClass) { _, newValue in
+            syncSelectionForSizeClass(newValue)
+        }
+        .onChange(of: board?.requests.map(\.id) ?? []) { _, ids in
+            reconcileSplitSelection(ids)
+        }
+    }
+
+    @ViewBuilder
+    private func requestList(useSplitSelection: Bool) -> some View {
+        Group {
+            if useSplitSelection {
+                List(selection: $selection) {
+                    requestListRows(useSplitSelection: true)
+                }
+            } else {
+                List {
+                    requestListRows(useSplitSelection: false)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .tint(PhoneTheme.tint)
+        .scrollDismissesKeyboard(.interactively)
+        .refreshable { await actions.refreshAgent() }
+        .navigationTitle("에이전트")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let openSettingsAction {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { openSettingsAction() } label: {
+                        Label("설정", systemImage: "gearshape")
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func requestListRows(useSplitSelection: Bool) -> some View {
+        if state.host == nil {
+            ContentUnavailableView {
+                Label("페어링한 Mac 없음", systemImage: "laptopcomputer.slash")
+            } description: {
+                Text("빌드 탭에서 Mac과 페어링하면 Mac의 에이전트에 요청을 보낼 수 있습니다.")
+            }
+        } else if state.tunnel != .connected {
+            ContentUnavailableView {
+                Label("VPN 꺼짐", systemImage: "network.slash")
+            } description: {
+                Text("빌드 탭에서 RemoteDebug VPN을 켜면 요청을 보낼 수 있습니다.")
+            }
+        } else if let board {
+            if board.enabled {
+                composer(board)
+            } else {
+                Section {
+                    Label("Mac이 이 기기의 요청을 받지 않습니다", systemImage: "hand.raised")
+                        .font(.headline)
+                    Text("Mac RemoteDebug 앱의 에이전트 화면에서 \"페어링한 iPhone의 요청 받기\"를 켜세요.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if !board.requests.isEmpty {
+                Section("요청") {
+                    ForEach(board.requests) { job in
+                        if useSplitSelection {
+                            AgentJobRow(job: job).tag(job.id)
+                        } else {
+                            NavigationLink(value: job.id) { AgentJobRow(job: job) }
+                        }
+                    }
+                }
+            }
+        } else if let message = state.agentError {
+            Section {
+                Label(message, systemImage: "exclamationmark.triangle")
+            }
+        } else {
+            Section {
+                HStack {
+                    ProgressView()
+                    Text("Mac에서 받는 중").foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var agentDetailColumn: some View {
+        if let selectedID = selection ?? board?.requests.first?.id,
+           board?.requests.contains(where: { $0.id == selectedID }) == true {
+            agentDetailView(for: selectedID)
+        } else if state.host == nil || state.tunnel != .connected {
+            ContentUnavailableView(
+                "Mac 연결이 필요합니다",
+                systemImage: "sparkles",
+                description: Text("페어링과 VPN 연결 후 Mac 에이전트에 작업을 요청할 수 있습니다.")
+            )
+        } else {
+            ContentUnavailableView(
+                "요청을 선택하세요",
+                systemImage: "sparkles",
+                description: Text("왼쪽에서 보낸 요청을 고르면 진행 상황과 답을 볼 수 있습니다.")
+            )
+        }
+    }
+
+    private func agentDetailView(for id: String) -> some View {
+        AgentJobDetail(job: board?.requests.first { $0.id == id }, cancel: actions.cancelAgentRequest) { job in
+            continuing = job
+            if sizeClass != .regular { path = [] }
+            editing = true
+        }
+    }
+
+    private func syncSelectionForSizeClass(_ newSizeClass: UserInterfaceSizeClass?) {
+        if newSizeClass == .regular {
+            if selection == nil {
+                selection = path.last ?? board?.requests.first?.id
+            }
+            path = []
+        } else if let selection, path.isEmpty,
+                  board?.requests.contains(where: { $0.id == selection }) == true {
+            path = [selection]
+        }
+    }
+
+    private func reconcileSplitSelection(_ ids: [String]) {
+        guard sizeClass == .regular else { return }
+        if let selection, ids.contains(selection) { return }
+        selection = ids.first
     }
 
     private struct PollKey: Hashable {
@@ -278,6 +372,7 @@ private struct AgentJobDetail: View {
             }
         }
         .listStyle(.insetGrouped)
+        .readableListMargins(maxWidth: 740)
         .tint(PhoneTheme.tint)
         .navigationTitle("요청")
         .navigationBarTitleDisplayMode(.inline)
