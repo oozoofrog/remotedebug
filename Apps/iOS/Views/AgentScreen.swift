@@ -6,11 +6,13 @@ import SwiftUI
 struct AgentScreen: View {
     var state: PhoneViewState
     var actions: PhoneActions
+    var selectedJobID: Binding<String?>? = nil
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.openSettingsAction) private var openSettingsAction
     @State private var path: [String] = []
-    @State private var selection: String?
+    @State private var localSelection: String?
+    private var selectionBinding: Binding<String?> { selectedJobID ?? $localSelection }
     @State private var draft = ""
     @State private var projectID = ""
     @State private var tool: AgentTool?
@@ -60,7 +62,7 @@ struct AgentScreen: View {
     private func requestList(useSplitSelection: Bool) -> some View {
         Group {
             if useSplitSelection {
-                List(selection: $selection) {
+                List(selection: selectionBinding) {
                     requestListRows(useSplitSelection: true)
                 }
             } else {
@@ -139,7 +141,7 @@ struct AgentScreen: View {
 
     @ViewBuilder
     private var agentDetailColumn: some View {
-        if let selectedID = selection ?? board?.requests.first?.id,
+        if let selectedID = selectionBinding.wrappedValue ?? board?.requests.first?.id,
            board?.requests.contains(where: { $0.id == selectedID }) == true {
             agentDetailView(for: selectedID)
         } else if state.host == nil || state.tunnel != .connected {
@@ -167,20 +169,20 @@ struct AgentScreen: View {
 
     private func syncSelectionForSizeClass(_ newSizeClass: UserInterfaceSizeClass?) {
         if newSizeClass == .regular {
-            if selection == nil {
-                selection = path.last ?? board?.requests.first?.id
+            if selectionBinding.wrappedValue == nil {
+                selectionBinding.wrappedValue = path.last ?? board?.requests.first?.id
             }
             path = []
-        } else if let selection, path.isEmpty,
-                  board?.requests.contains(where: { $0.id == selection }) == true {
-            path = [selection]
+        } else if let current = selectionBinding.wrappedValue, path.isEmpty,
+                  board?.requests.contains(where: { $0.id == current }) == true {
+            path = [current]
         }
     }
 
     private func reconcileSplitSelection(_ ids: [String]) {
         guard sizeClass == .regular else { return }
-        if let selection, ids.contains(selection) { return }
-        selection = ids.first
+        if let current = selectionBinding.wrappedValue, ids.contains(current) { return }
+        selectionBinding.wrappedValue = ids.first
     }
 
     private struct PollKey: Hashable {
@@ -288,7 +290,7 @@ extension AgentJob.State {
     }
 }
 
-private struct AgentStateMark: View {
+struct AgentStateMark: View {
     var state: AgentJob.State
 
     var body: some View {
@@ -302,7 +304,7 @@ private struct AgentStateMark: View {
     }
 }
 
-private struct AgentJobRow: View {
+struct AgentJobRow: View {
     var job: AgentJob
 
     var body: some View {

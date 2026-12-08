@@ -63,6 +63,11 @@ final class AppNavigationState {
     var showsPairingSheet = false
     /// 새 기기 초대(QR) 시트.
     var showsInviteDevice = false
+    /// 크기 클래스(iPad ↔ Slide Over/iPhone) 전환 시 선택 상태를 이어 가기 위한 활성 항목.
+    var selectedReviewID: String?
+    var selectedFileRoute: FileItem.Route?
+    var selectedAgentJobID: String?
+    var selectedBuildBundleID: String?
 }
 
 /// 앱 수명 동안 하나만 있는 모델과 어댑터.
@@ -247,6 +252,7 @@ enum NextModalSheet: Equatable {
 struct RootView: View {
     let services: AppServices
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var installedApps: [String: InstalledApp] = [:]
     @State private var loggedInstalledApps = false
     /// 이 기기에 설치된 업데이트 앱.
@@ -333,28 +339,45 @@ struct RootView: View {
 
         TabView(selection: $nav.tab) {
             Tab("빌드", systemImage: "shippingbox", value: PhoneTab.builds) {
-                buildsScreen(state, settings: settings, settingsActions: settingsActions)
+                if sizeClass == .regular {
+                    padBuildsScreen(state, settings: settings, settingsActions: settingsActions)
+                } else {
+                    buildsScreen(state, settings: settings, settingsActions: settingsActions)
+                }
             }
             if FilesFeature.isEnabled {
                 Tab("파일", systemImage: "doc.on.doc", value: PhoneTab.files) {
-                    FilesScreen(state: state, actions: actions)
+                    if sizeClass == .regular {
+                        PadFilesWorkspace(state: state, actions: actions, selectedRoute: $nav.selectedFileRoute)
+                    } else {
+                        FilesScreen(state: state, actions: actions, selectedRoute: $nav.selectedFileRoute)
+                    }
                 }
                 .badge(state.fileDownloads.values.filter { $0 == .downloading }.count)
             }
             // Mac이 검토 요청을 지원할 때만(GET /v1/reviews가 200) 또는 현재 Mac에 전송 대기 답/초안이 있을 때 보인다.
             if ReviewFeature.isEnabled && (model.reviewsSupported || model.hasActiveHostPendingReviews) {
                 Tab("검토", systemImage: "checkmark.seal", value: PhoneTab.reviews) {
-                    ReviewInboxScreen(model: model, openReview: $nav.openReview)
+                    if sizeClass == .regular {
+                        PadReviewWorkspace(model: model, openReview: $nav.openReview, selectedReviewID: $nav.selectedReviewID)
+                    } else {
+                        ReviewInboxScreen(model: model, openReview: $nav.openReview, selectedReviewID: $nav.selectedReviewID)
+                    }
                 }
                 .badge(model.pendingReviewCount)
             }
             if AgentFeature.isEnabled {
                 Tab("에이전트", systemImage: "terminal", value: PhoneTab.agent) {
-                    AgentScreen(state: state, actions: actions)
+                    if sizeClass == .regular {
+                        PadAgentWorkspace(state: state, actions: actions, selectedJobID: $nav.selectedAgentJobID)
+                    } else {
+                        AgentScreen(state: state, actions: actions, selectedJobID: $nav.selectedAgentJobID)
+                    }
                 }
                 .badge(state.agentBoard?.requests.count { !$0.state.isFinished } ?? 0)
             }
         }
+        .tabViewStyle(.sidebarAdaptable)
         .tint(PhoneTheme.tint)
         .environment(\.mediaStreamModel, model)
         .environment(\.pairingApprovalModel, model)
@@ -384,7 +407,10 @@ struct RootView: View {
                 case .install(let build): services.installer.install(build, with: model)
                 case .openLink(let url): _ = await services.opener.open(url)
                 case .download(let resource): model.download(resource)
-                case .openReview(let id): nav.tab = .reviews; nav.openReview = id
+                case .openReview(let id):
+                    nav.tab = .reviews
+                    nav.openReview = id
+                    nav.selectedReviewID = id
                 case .none: break
                 }
             }
@@ -398,12 +424,23 @@ struct RootView: View {
             Task { @MainActor in presentPendingModalIfReady() }
         }
         .sheet(isPresented: $nav.showsSettings, onDismiss: presentPendingModalIfReady) {
-            SettingsView(
-                state: settings,
-                actions: settingsActions,
-                onOpenPairRequests: actions.openPairRequests,
-                onOpenInviteDevice: actions.openInviteDevice
-            )
+            Group {
+                if sizeClass == .regular {
+                    PadSettingsView(
+                        state: settings,
+                        actions: settingsActions,
+                        onOpenPairRequests: actions.openPairRequests,
+                        onOpenInviteDevice: actions.openInviteDevice
+                    )
+                } else {
+                    SettingsView(
+                        state: settings,
+                        actions: settingsActions,
+                        onOpenPairRequests: actions.openPairRequests,
+                        onOpenInviteDevice: actions.openInviteDevice
+                    )
+                }
+            }
             .tint(PhoneTheme.tint)
             .presentationSizing(.page)
         }
@@ -582,6 +619,21 @@ struct RootView: View {
             settingsActions: settingsActions,
             showsSettings: $nav.showsSettings,
             showsPairingSheet: $nav.showsPairingSheet,
+            presentsSettingsSheetLocally: false,
+            onModalDismiss: presentPendingModalIfReady
+        )
+    }
+
+    private func padBuildsScreen(_ state: PhoneViewState, settings: SettingsViewState, settingsActions: SettingsActions) -> some View {
+        @Bindable var nav = services.navigation
+        return PadBuildsWorkspace(
+            state: state,
+            actions: actions,
+            settings: settings,
+            settingsActions: settingsActions,
+            showsSettings: $nav.showsSettings,
+            showsPairingSheet: $nav.showsPairingSheet,
+            selectedBundleID: $nav.selectedBuildBundleID,
             presentsSettingsSheetLocally: false,
             onModalDismiss: presentPendingModalIfReady
         )

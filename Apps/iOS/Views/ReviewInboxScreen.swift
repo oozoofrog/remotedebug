@@ -23,9 +23,11 @@ struct ReviewInboxScreen: View {
     let model: ClientModel
     /// 알림으로 연 검토 id. 상세를 띄우고 비운다.
     @Binding var openReview: String?
+    var selectedReviewID: Binding<String?>? = nil
     @State private var path: [String] = []
     /// 넓은 화면(iPad)에서 오른쪽에 보이는 검토 id.
-    @State private var selection: String?
+    @State private var localSelection: String?
+    private var selectionBinding: Binding<String?> { selectedReviewID ?? $localSelection }
     @State private var showsDone = false
     @State private var searchText = ""
     @State private var filter: Filter = .all
@@ -67,15 +69,15 @@ struct ReviewInboxScreen: View {
             if sizeClass == .regular {
                 // iPad: 왼쪽 목록, 오른쪽 상세.
                 NavigationSplitView {
-                    List(selection: $selection) { listContent }
+                    List(selection: selectionBinding) { listContent }
                         .listStyle(.sidebar)
                         .modifier(inboxChrome)
                         .navigationSplitViewColumnWidth(min: 320, ideal: 360, max: 420)
                 } detail: {
                     NavigationStack {
-                        if let selection {
-                            ReviewDetailView(model: model, reviewID: selection)
-                                .id(selection)
+                        if let current = selectionBinding.wrappedValue {
+                            ReviewDetailView(model: model, reviewID: current)
+                                .id(current)
                         } else if openItems.isEmpty && doneItems.isEmpty {
                             ContentUnavailableView("검수할 항목이 없습니다", systemImage: "checkmark.seal",
                                                    description: Text("Mac 에이전트가 검토를 요청하면 여기에 나타납니다."))
@@ -117,14 +119,14 @@ struct ReviewInboxScreen: View {
             guard let id else { return }
             openReview = nil
             path = [id]
-            selection = id
+            selectionBinding.wrappedValue = id
         }
         .onChange(of: path) { _, newPath in
             guard sizeClass != .regular else { return }
             let target = newPath.last
-            if selection != target { selection = target }
+            if selectionBinding.wrappedValue != target { selectionBinding.wrappedValue = target }
         }
-        .onChange(of: selection) { _, newSelection in
+        .onChange(of: selectionBinding.wrappedValue) { _, newSelection in
             guard sizeClass == .regular else { return }
             let expected = newSelection.map { [$0] } ?? []
             if path != expected { path = expected }
@@ -132,9 +134,9 @@ struct ReviewInboxScreen: View {
         .onChange(of: sizeClass) { _, newClass in
             // Slide Over·창 크기 변경으로 모양이 바뀌어도 보던 항목을 이어서 보인다.
             if newClass == .regular {
-                selection = path.last ?? visibleOpenItems.first?.id ?? visibleDoneItems.first?.id
+                selectionBinding.wrappedValue = path.last ?? visibleOpenItems.first?.id ?? visibleDoneItems.first?.id
             } else {
-                let expected = selection.map { [$0] } ?? []
+                let expected = selectionBinding.wrappedValue.map { [$0] } ?? []
                 if path != expected { path = expected }
             }
         }
@@ -142,8 +144,8 @@ struct ReviewInboxScreen: View {
 
     private func ensureSplitSelection() {
         guard sizeClass == .regular else { return }
-        if let selection, allVisibleIDs.contains(selection) { return }
-        selection = visibleOpenItems.first?.id ?? visibleDoneItems.first?.id
+        if let current = selectionBinding.wrappedValue, allVisibleIDs.contains(current) { return }
+        selectionBinding.wrappedValue = visibleOpenItems.first?.id ?? visibleDoneItems.first?.id
     }
 
     private var inboxChrome: some ViewModifier {

@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Observation
 import PhoneClientKit
+import RDModels
 import Synchronization
 
 /// Mac의 오디오·동영상을 범위 요청으로 받아 `AVPlayer`에 곧바로 흘려 넣는다.
@@ -22,6 +23,8 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
     let isAudioOnly: Bool
     /// 이 스트림의 VPN 임대. 테스트처럼 임대가 필요 없으면 nil.
     let lease: MediaStreamLease?
+    /// 루프·탐색·전환 시 동일 바이트 재요청을 막는 인메모리 캐시.
+    let byteCache: MediaStreamByteCache
 
     private let fileName: String
     private let expectedSize: Int64
@@ -69,6 +72,7 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
         contentType: String?,
         isAudioOnly: Bool,
         lease: MediaStreamLease?,
+        maxCacheBytes: Int = MediaStreamByteCache.defaultMaxBytes,
         fetch: @escaping Fetch,
         activity: Activity? = nil
     ) {
@@ -77,6 +81,7 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
         self.contentType = contentType
         self.isAudioOnly = isAudioOnly
         self.lease = lease
+        self.byteCache = MediaStreamByteCache(maxBytes: maxCacheBytes)
         self.fetch = fetch
         self.activity = activity ?? { busy, generation in
             Task { @MainActor in lease?.setLoading(busy, generation: generation) }
@@ -115,8 +120,9 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
         return AVPlayerItem(asset: asset)
     }
 
-    /// 진행 중인 받기를 모두 멈추고 VPN 스트림 임대를 놓는다. 여러 번 불러도 된다.
+    /// 진행 중인 받기를 모두 멈추고 캐시·VPN 스트림 임대를 놓는다. 여러 번 불러도 된다.
     func invalidate() {
+        byteCache.clear()
         queue.async { [self] in
             invalidated = true
             let pending = entries
@@ -204,6 +210,7 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
                 try await Self.pump(
                     from: plan.currentOffset,
                     to: plan.endOffset(totalLength: info.length),
+                    cache: byteCache,
                     fetch: fetch,
                     deliver: { [self] data in
                         await onQueue { self.withRequest(key) { $0.dataRequest?.respond(with: data) } }
@@ -227,6 +234,7 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
             resolved = ContentInfo(length: expectedSize, uti: uti(for: contentType))
         } else {
             let probe = try await fetch(0..<2)
+            byteCache.store(start: probe.startOffset, data: probe.data)
             resolved = ContentInfo(length: probe.totalLength, uti: uti(for: probe.contentType ?? contentType))
         }
         await onQueue { if self.info == nil { self.info = resolved } }
@@ -238,11 +246,13 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
     }
 
     /// `start`부터 `end`까지 `MediaStreamType.nextChunkRange`로 나눠 받으며 조각마다 바로 넘긴다.
+    /// `cache`가 있으면 이미 받은 구간은 네트워크 요청 없이 바로 넘긴다.
     /// `deliver`가 `false`를 돌려주면(요청이 취소됨) 멈춘다. 돌려준 값은 넘긴 바이트 수다.
     @discardableResult
     static func pump(
         from start: Int64,
         to end: Int64,
+        cache: MediaStreamByteCache? = nil,
         fetch: Fetch,
         deliver: @Sendable (Data) async -> Bool
     ) async throws -> Int64 {
@@ -251,12 +261,22 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
         var isInitial = true
         while offset < end {
             try Task.checkCancellation()
-            let range = MediaStreamType.nextChunkRange(currentOffset: offset, endOffset: end, isInitial: isInitial)
+            if let cached = cache?.readPrefix(from: offset, upTo: end), !cached.isEmpty {
+                guard await deliver(cached) else { return offset - start }
+                offset += Int64(cached.count)
+                isInitial = false
+                continue
+            }
+            var range = MediaStreamType.nextChunkRange(currentOffset: offset, endOffset: end, isInitial: isInitial)
+            if let nextCached = cache?.nextCachedStart(after: offset), nextCached > offset, nextCached < range.upperBound {
+                range = offset..<nextCached
+            }
             guard !range.isEmpty, range.lowerBound == offset else {
                 throw MediaStreamLoaderError.invalidRange
             }
             let chunk = try await fetch(range)
             try Task.checkCancellation()
+            cache?.store(start: chunk.startOffset, data: chunk.data)
             if chunk.totalLength > 0 { end = min(end, chunk.totalLength) }
             let chunkEnd = chunk.startOffset + Int64(chunk.data.count)
             guard chunk.startOffset <= offset, chunkEnd > offset else {
@@ -303,6 +323,110 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
         let request = entry.request
         guard !request.isFinished, !request.isCancelled else { return }
         if let error { request.finishLoading(with: error) } else { request.finishLoading() }
+    }
+}
+
+/// 스트리밍 범위 바이트를 상한 안에서 LRU로 보관해 루프·되감기 시 중복 전송을 막는다.
+final class MediaStreamByteCache: Sendable {
+    static let defaultMaxBytes = 8 * 1024 * 1024
+
+    private struct Segment {
+        var start: Int64
+        var data: Data
+        var tick: UInt64
+        var end: Int64 { start + Int64(data.count) }
+    }
+
+    private struct State {
+        var segments: [Segment] = []
+        var totalBytes: Int = 0
+        var tick: UInt64 = 0
+    }
+
+    let maxBytes: Int
+    private let state = Mutex<State>(State())
+
+    init(maxBytes: Int = defaultMaxBytes) {
+        self.maxBytes = max(0, maxBytes)
+    }
+
+    var byteCount: Int {
+        state.withLock { $0.totalBytes }
+    }
+
+    /// `offset`부터 연속으로 캐시된 앞부분만 꺼낸다. 없으면 nil.
+    func readPrefix(from offset: Int64, upTo end: Int64) -> Data? {
+        guard offset < end else { return nil }
+        return state.withLock { st in
+            for idx in st.segments.indices {
+                let seg = st.segments[idx]
+                if seg.start <= offset && offset < seg.end {
+                    st.tick += 1
+                    st.segments[idx].tick = st.tick
+                    let localStart = Int(offset - seg.start)
+                    let localEnd = Int(min(seg.end, end) - seg.start)
+                    return seg.data.subdata(in: localStart..<localEnd)
+                }
+            }
+            return nil
+        }
+    }
+
+    /// `offset` 뒤에서 가장 가까운 캐시 구간의 시작 위치.
+    func nextCachedStart(after offset: Int64) -> Int64? {
+        state.withLock { st in
+            st.segments.lazy.map(\.start).filter { $0 > offset }.min()
+        }
+    }
+
+    func store(start: Int64, data: Data) {
+        let count = data.count
+        guard count > 0, count <= maxBytes else { return }
+        let newStart = start
+        let newEnd = start + Int64(count)
+        state.withLock { st in
+            var rebuilt: [Segment] = []
+            rebuilt.reserveCapacity(st.segments.count + 2)
+            var total = 0
+            for seg in st.segments {
+                if seg.end <= newStart || seg.start >= newEnd {
+                    rebuilt.append(seg)
+                    total += seg.data.count
+                    continue
+                }
+                if seg.start < newStart {
+                    let leftCount = Int(newStart - seg.start)
+                    let leftData = seg.data.subdata(in: 0..<leftCount)
+                    rebuilt.append(Segment(start: seg.start, data: leftData, tick: seg.tick))
+                    total += leftData.count
+                }
+                if seg.end > newEnd {
+                    let skip = Int(newEnd - seg.start)
+                    let rightData = seg.data.subdata(in: skip..<seg.data.count)
+                    rebuilt.append(Segment(start: newEnd, data: rightData, tick: seg.tick))
+                    total += rightData.count
+                }
+            }
+            st.tick += 1
+            rebuilt.append(Segment(start: newStart, data: data, tick: st.tick))
+            total += count
+            rebuilt.sort { $0.start < $1.start }
+
+            while total > maxBytes, !rebuilt.isEmpty {
+                guard let oldestIdx = rebuilt.indices.min(by: { rebuilt[$0].tick < rebuilt[$1].tick }) else { break }
+                total -= rebuilt[oldestIdx].data.count
+                rebuilt.remove(at: oldestIdx)
+            }
+            st.segments = rebuilt
+            st.totalBytes = total
+        }
+    }
+
+    func clear() {
+        state.withLock { st in
+            st.segments.removeAll()
+            st.totalBytes = 0
+        }
     }
 }
 
@@ -440,21 +564,33 @@ final class MediaPlayback {
         case streaming
     }
 
+    private struct PendingSeek {
+        var seconds: TimeInterval
+        var precise: Bool
+        var resumePlaying: Bool
+    }
+
     private(set) var player: AVPlayer?
     private(set) var source: Source?
+    private(set) var targetKey: String?
     private(set) var current: TimeInterval = 0
     private(set) var duration: TimeInterval?
     private(set) var isPlaying = false
     private(set) var isBuffering = false
     private(set) var isLooping = false
+    private(set) var isMuted = false
     private(set) var failure: String?
 
     @ObservationIgnored var onUserToggleLoop: ((Bool) -> Void)?
     @ObservationIgnored private var loader: MediaStreamLoader?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
-    /// KVO 관찰. 관찰 대상(플레이어·항목)을 붙들지 않아 이 객체가 사라지면 함께 풀린다.
-    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    /// 플레이어 수준 KVO(`timeControlStatus`). 항목 교체 시 유지된다.
+    @ObservationIgnored private var playerObservations: [NSKeyValueObservation] = []
+    /// 항목 수준 KVO(`status`). 항목 교체 시 먼저 뗀다.
+    @ObservationIgnored private var itemObservations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var isItemReady = false
+    @ObservationIgnored private var pendingSeek: PendingSeek?
     /// 이 재생이 오디오 세션을 쓰기 시작했는가(`MediaAudioSession.beginPlayback`).
     @ObservationIgnored private var usesAudioSession = false
 
@@ -468,29 +604,72 @@ final class MediaPlayback {
     /// 지금 들고 있는 스트림 로더(테스트용).
     var streamLoader: MediaStreamLoader? { loader }
 
-    func playLocal(_ url: URL) {
-        install(AVPlayer(url: url), source: .local, loader: nil)
+    func playLocal(_ url: URL, targetKey: String? = nil) {
+        install(AVPlayer(url: url), source: .local, loader: nil, targetKey: targetKey)
     }
 
-    func stream(_ loader: MediaStreamLoader) {
-        install(AVPlayer(playerItem: loader.makePlayerItem()), source: .streaming, loader: loader)
+    func stream(_ loader: MediaStreamLoader, targetKey: String? = nil) {
+        install(AVPlayer(playerItem: loader.makePlayerItem()), source: .streaming, loader: loader, targetKey: targetKey)
     }
 
-    /// 스트리밍하던 것을 저장한 파일로 바꾼다. 위치와 재생·멈춤 상태를 이어 가고 스트림과 임대를 놓는다.
-    func switchToLocal(_ url: URL) {
-        guard source == .streaming, let player else { return }
-        let position = player.currentTime()
-        let wasPlaying = player.timeControlStatus != .paused
-        install(AVPlayer(url: url), source: .local, loader: nil)
-        if position.seconds.isFinite, position.seconds > 0 {
-            current = position.seconds
-            self.player?.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero)
+    /// 이미 같은 로컬 대상으로 준비돼 있으면 기존 플레이어를 그대로 유지한다.
+    func ensureLocal(_ url: URL, targetKey: String, force: Bool = false) {
+        if !force, self.targetKey == targetKey, source == .local, player != nil, failure == nil {
+            return
         }
-        if wasPlaying { self.player?.play() }
+        playLocal(url, targetKey: targetKey)
+    }
+
+    /// 이미 같은 스트림 대상으로 준비돼 있으면 기존 로더·플레이어·버퍼를 그대로 유지한다.
+    func ensureStream(targetKey: String, force: Bool = false, makeLoader: () -> MediaStreamLoader) {
+        if !force, self.targetKey == targetKey, source == .streaming, player != nil, failure == nil {
+            return
+        }
+        stream(makeLoader(), targetKey: targetKey)
+    }
+
+    /// 스트리밍하던 것을 저장한 파일로 바꾼다. 같은 `AVPlayer`에서 항목만 교체해 깜빡임 없이 위치·상태를 이어 가고 스트림 임대를 놓는다.
+    func switchToLocal(_ url: URL, targetKey: String? = nil) {
+        guard source == .streaming, let player else { return }
+        let rawSeconds = player.currentTime().seconds
+        let savedSeconds = (rawSeconds.isFinite && rawSeconds > 0) ? rawSeconds : (pendingSeek?.seconds ?? (current > 0 ? current : 0))
+        let wasPlaying = player.timeControlStatus != .paused || (pendingSeek?.resumePlaying == true)
+
+        detachItemObservers()
+        (player.currentItem?.asset as? AVURLAsset)?.cancelLoading()
+        releaseStream()
+
+        // 탐색이 끝나기 전에 0초 프레임이 잠깐 재생되지 않도록 준비될 때까지 멈춰 둔다.
+        if savedSeconds > 0, wasPlaying {
+            player.pause()
+        }
+
+        let nextItem = AVPlayerItem(url: url)
+        source = .local
+        if let targetKey { self.targetKey = targetKey }
+        failure = nil
+        isBuffering = false
+        isItemReady = false
+        if savedSeconds > 0 {
+            current = savedSeconds
+            pendingSeek = PendingSeek(seconds: savedSeconds, precise: true, resumePlaying: wasPlaying)
+        } else {
+            pendingSeek = nil
+        }
+
+        attachItemObservers(nextItem, for: player)
+        player.replaceCurrentItem(with: nextItem)
+        if savedSeconds <= 0, wasPlaying {
+            player.play()
+        }
     }
 
     func togglePlay() {
         guard let player else { return }
+        if let pending = pendingSeek, !isItemReady {
+            pendingSeek?.resumePlaying = !pending.resumePlaying
+            return
+        }
         if player.timeControlStatus == .paused {
             if let duration, current >= duration - 0.05 { seek(to: 0) }
             player.play()
@@ -501,8 +680,24 @@ final class MediaPlayback {
 
     func play() {
         guard let player else { return }
+        if pendingSeek != nil, !isItemReady {
+            pendingSeek?.resumePlaying = true
+            return
+        }
         if let duration, current >= duration - 0.05 { seek(to: 0, precise: true) }
         player.play()
+    }
+
+    func pause() {
+        if pendingSeek != nil, !isItemReady {
+            pendingSeek?.resumePlaying = false
+        }
+        player?.pause()
+    }
+
+    func setMuted(_ muted: Bool) {
+        isMuted = muted
+        player?.isMuted = muted
     }
 
     func setLooping(_ enabled: Bool) {
@@ -520,12 +715,19 @@ final class MediaPlayback {
 
     func seek(to seconds: TimeInterval, precise: Bool = false) {
         guard let player, seconds.isFinite else { return }
-        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
-        current = max(0, seconds)
-        if precise {
-            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        let clamped = max(0, seconds)
+        current = clamped
+        if isItemReady {
+            pendingSeek = nil
+            let time = CMTime(seconds: clamped, preferredTimescale: 600)
+            if precise {
+                player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+            } else {
+                player.seek(to: time)
+            }
         } else {
-            player.seek(to: time)
+            let resume = pendingSeek?.resumePlaying ?? (player.timeControlStatus != .paused)
+            pendingSeek = PendingSeek(seconds: clamped, precise: precise, resumePlaying: resume)
         }
     }
 
@@ -534,21 +736,21 @@ final class MediaPlayback {
         releaseResources()
         player = nil
         source = nil
+        targetKey = nil
         current = 0
         duration = nil
         isPlaying = false
         isBuffering = false
+        isItemReady = false
+        pendingSeek = nil
         failure = nil
     }
 
     /// 관찰을 끊고, 재생을 멈추고, 스트림 로더(받기 작업과 VPN 임대)를 놓는다. 관찰되는 값은 바꾸지 않는다.
     private func releaseResources() {
-        observations.forEach { $0.invalidate() }
-        observations = []
-        if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
-            self.endObserver = nil
-        }
+        detachItemObservers()
+        playerObservations.forEach { $0.invalidate() }
+        playerObservations = []
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
         releaseStream()
@@ -562,27 +764,38 @@ final class MediaPlayback {
         player.replaceCurrentItem(with: nil)
     }
 
+    private func detachItemObservers() {
+        itemObservations.forEach { $0.invalidate() }
+        itemObservations = []
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+            self.endObserver = nil
+        }
+    }
+
     private func releaseStream() {
         loader?.lease?.invalidate()
         loader?.invalidate()
         loader = nil
     }
 
-    private func install(_ next: AVPlayer, source: Source, loader: MediaStreamLoader?) {
+    private func install(_ next: AVPlayer, source: Source, loader: MediaStreamLoader?, targetKey: String?) {
         stop()
         MediaAudioSession.shared.prepare()
         next.automaticallyWaitsToMinimizeStalling = true
+        next.isMuted = isMuted
         player = next
         self.source = source
         self.loader = loader
+        self.targetKey = targetKey
         timeObserver = next.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
-                guard let self, time.seconds.isFinite else { return }
+                guard let self, self.pendingSeek == nil, time.seconds.isFinite else { return }
                 self.current = time.seconds
             }
         }
         let token = ObjectIdentifier(next)
-        observations.append(next.observe(\.timeControlStatus, options: [.initial, .new]) { @Sendable [weak self] player, _ in
+        playerObservations.append(next.observe(\.timeControlStatus, options: [.initial, .new]) { @Sendable [weak self] player, _ in
             let status = player.timeControlStatus
             Task { @MainActor [weak self] in
                 guard let self, self.player.map(ObjectIdentifier.init) == token else { return }
@@ -590,48 +803,80 @@ final class MediaPlayback {
             }
         })
         if let item = next.currentItem {
-            endObserver = NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemDidPlayToEndTime,
-                object: item,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self,
-                          self.player.map(ObjectIdentifier.init) == token,
-                          self.isLooping,
-                          self.failure == nil,
-                          let player = self.player else { return }
-                    self.current = 0
-                    player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
-                        guard finished else { return }
-                        Task { @MainActor [weak self] in
-                            guard let self,
-                                  self.player.map(ObjectIdentifier.init) == token,
-                                  self.isLooping,
-                                  self.failure == nil else { return }
-                            self.player?.play()
-                        }
+            attachItemObservers(item, for: next)
+        }
+    }
+
+    private func attachItemObservers(_ item: AVPlayerItem, for targetPlayer: AVPlayer) {
+        let playerToken = ObjectIdentifier(targetPlayer)
+        let itemToken = ObjectIdentifier(item)
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self,
+                      self.player.map(ObjectIdentifier.init) == playerToken,
+                      self.player?.currentItem.map(ObjectIdentifier.init) == itemToken,
+                      self.isLooping,
+                      self.failure == nil,
+                      let player = self.player else { return }
+                self.pendingSeek = nil
+                self.current = 0
+                player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+                    guard finished else { return }
+                    Task { @MainActor [weak self] in
+                        guard let self,
+                              self.player.map(ObjectIdentifier.init) == playerToken,
+                              self.player?.currentItem.map(ObjectIdentifier.init) == itemToken,
+                              self.isLooping,
+                              self.failure == nil else { return }
+                        self.player?.play()
                     }
                 }
             }
-            observations.append(item.observe(\.status, options: [.initial, .new]) { @Sendable [weak self] item, _ in
-                let status = item.status
-                let seconds = item.duration.seconds
-                let message = item.error.map(Self.message(for:))
-                Task { @MainActor [weak self] in
-                    guard let self, self.player.map(ObjectIdentifier.init) == token else { return }
-                    switch status {
-                    case .readyToPlay:
-                        self.duration = seconds.isFinite && seconds > 0 ? seconds : nil
-                    case .failed:
-                        self.failure = self.loader?.lastErrorMessage ?? message ?? String(localized: "재생하지 못했습니다.")
-                        self.releaseStream()
-                    default:
-                        break
-                    }
-                }
-            })
         }
+        itemObservations.append(item.observe(\.status, options: [.initial, .new]) { @Sendable [weak self] item, _ in
+            let status = item.status
+            let seconds = item.duration.seconds
+            let message = item.error.map(Self.message(for:))
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.player.map(ObjectIdentifier.init) == playerToken,
+                      self.player?.currentItem.map(ObjectIdentifier.init) == itemToken else { return }
+                switch status {
+                case .readyToPlay:
+                    self.isItemReady = true
+                    self.duration = seconds.isFinite && seconds > 0 ? seconds : nil
+                    if let pending = self.pendingSeek {
+                        self.pendingSeek = nil
+                        let seekTime = CMTime(seconds: pending.seconds, preferredTimescale: 600)
+                        let completion: @Sendable (Bool) -> Void = { [weak self] finished in
+                            guard finished else { return }
+                            Task { @MainActor [weak self] in
+                                guard let self,
+                                      self.player.map(ObjectIdentifier.init) == playerToken,
+                                      self.player?.currentItem.map(ObjectIdentifier.init) == itemToken,
+                                      self.failure == nil else { return }
+                                if pending.resumePlaying { self.player?.play() }
+                            }
+                        }
+                        if pending.precise {
+                            targetPlayer.seek(to: seekTime, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: completion)
+                        } else {
+                            targetPlayer.seek(to: seekTime, completionHandler: completion)
+                        }
+                    }
+                case .failed:
+                    self.pendingSeek = nil
+                    self.failure = self.loader?.lastErrorMessage ?? message ?? String(localized: "재생하지 못했습니다.")
+                    self.releaseStream()
+                default:
+                    break
+                }
+            }
+        })
     }
 
     private func timeControlStatusChanged(_ status: AVPlayer.TimeControlStatus) {
@@ -653,5 +898,362 @@ final class MediaPlayback {
             current = underlying
         }
         return best
+    }
+}
+
+// MARK: - 검토 미디어 세션 저장소
+
+/// 검토 화면과 전체 화면·비교 무대가 공유하는 미디어 재생 소유권.
+/// 전체 화면 진입·해제·후보 전환 동안 `AVPlayer`와 스트림 로더를 파괴하지 않고 유지한다.
+@MainActor
+@Observable
+final class ReviewPlaybackStore {
+    enum ReturnMode: Equatable {
+        case single
+        case compare(visibleIDs: [String])
+    }
+
+    enum Mode: Equatable {
+        case single(mediaID: String?)
+        case compare(visibleIDs: [String])
+        case fullScreen(activeMediaID: String, returnMode: ReturnMode)
+    }
+
+    @MainActor
+    @Observable
+    final class Session {
+        let mediaID: String
+        let playback = MediaPlayback()
+        var cues: [WebVTT.Cue] = []
+        var subtitleError: String?
+        var showsCaptions = true
+        @ObservationIgnored var subtitlesKey: String?
+        @ObservationIgnored var lastUsedTick: UInt64 = 0
+
+        init(mediaID: String) {
+            self.mediaID = mediaID
+        }
+    }
+
+    private(set) var mode: Mode = .single(mediaID: nil)
+    private(set) var activeAudioMediaID: String?
+    private(set) var pendingAutoplayMediaID: String?
+    let maxLiveSessions: Int
+
+    @ObservationIgnored private var sessions: [String: Session] = [:]
+    @ObservationIgnored private var contextKey: String?
+    @ObservationIgnored private var tick: UInt64 = 0
+    @ObservationIgnored private var previousActiveMediaID: String?
+
+    init(maxLiveSessions: Int = 4) {
+        self.maxLiveSessions = max(1, maxLiveSessions)
+    }
+
+    isolated deinit {
+        stopAll()
+    }
+
+    var liveSessionIDs: Set<String> { Set(sessions.keys) }
+
+    func existingSession(for mediaID: String) -> Session? {
+        sessions[mediaID]
+    }
+
+    func session(for mediaID: String) -> Session {
+        tick &+= 1
+        if let existing = sessions[mediaID] {
+            existing.lastUsedTick = tick
+            return existing
+        }
+        let created = Session(mediaID: mediaID)
+        created.lastUsedTick = tick
+        sessions[mediaID] = created
+        return created
+    }
+
+    func syncContext(reviewID: String, revision: Int) {
+        let key = "\(reviewID)-\(revision)"
+        guard contextKey != key else { return }
+        let hadPrevious = contextKey != nil
+        contextKey = key
+        if hadPrevious {
+            stopAll()
+            mode = .single(mediaID: nil)
+        }
+    }
+
+    func prepare(
+        session: Session,
+        targetKey: String,
+        localURL: URL?,
+        looping: Bool,
+        onToggleLoop: @escaping (Bool) -> Void,
+        force: Bool = false,
+        makeStreamLoader: () -> MediaStreamLoader
+    ) {
+        session.playback.setLooping(looping)
+        session.playback.onUserToggleLoop = onToggleLoop
+        if let localURL {
+            session.playback.ensureLocal(localURL, targetKey: targetKey, force: force)
+        } else {
+            session.playback.ensureStream(targetKey: targetKey, force: force, makeLoader: makeStreamLoader)
+        }
+        applyMutePolicy(to: session)
+        touch(session.mediaID)
+        evictIfNeeded()
+    }
+
+    func consumeAutoplayIfPending(for mediaID: String) -> Bool {
+        guard pendingAutoplayMediaID == mediaID else { return false }
+        pendingAutoplayMediaID = nil
+        return true
+    }
+
+    func handleSavedURL(_ url: URL, for mediaID: String, targetKey: String) {
+        guard let session = sessions[mediaID], session.playback.source == .streaming else { return }
+        session.playback.switchToLocal(url, targetKey: targetKey)
+    }
+
+    func setInlineSingle(mediaID: String?) {
+        let previousID: String? = switch mode {
+        case .single(let id): id
+        case .compare: activeAudioMediaID
+        case .fullScreen(let active, _): active
+        }
+        if let previousID, previousID != mediaID,
+           let mediaID, sessions[previousID]?.playback.isPlaying == true {
+            pendingAutoplayMediaID = mediaID
+        } else if previousID != mediaID {
+            pendingAutoplayMediaID = nil
+        }
+        previousActiveMediaID = previousID
+
+        for (id, session) in sessions where id != mediaID {
+            session.playback.pause()
+        }
+        mode = .single(mediaID: mediaID)
+        if let mediaID {
+            if let session = sessions[mediaID] {
+                session.playback.setMuted(false)
+                if pendingAutoplayMediaID == mediaID, session.playback.player != nil {
+                    pendingAutoplayMediaID = nil
+                    session.playback.play()
+                }
+            }
+            touch(mediaID)
+        }
+        evictIfNeeded()
+    }
+
+    func setInlineCompare(visibleIDs: [String]) {
+        let visibleSet = Set(visibleIDs)
+        for (id, session) in sessions where !visibleSet.contains(id) {
+            session.playback.pause()
+        }
+        mode = .compare(visibleIDs: visibleIDs)
+        if activeAudioMediaID == nil || !visibleSet.contains(activeAudioMediaID ?? "") {
+            activeAudioMediaID = visibleIDs.first
+        }
+        for id in visibleIDs {
+            if let session = sessions[id] {
+                session.playback.setMuted(id != activeAudioMediaID)
+                touch(id)
+            }
+        }
+        evictIfNeeded()
+    }
+
+    func enterFullScreen(mediaID: String) {
+        if case .fullScreen(let active, _) = mode, active == mediaID {
+            return
+        }
+        let returnMode: ReturnMode = switch mode {
+        case .compare(let visibleIDs): .compare(visibleIDs: visibleIDs)
+        case .fullScreen(_, let existing): existing
+        case .single: .single
+        }
+        for (id, session) in sessions where id != mediaID {
+            session.playback.pause()
+        }
+        if let session = sessions[mediaID] {
+            session.playback.setMuted(false)
+        }
+        touch(mediaID)
+        mode = .fullScreen(activeMediaID: mediaID, returnMode: returnMode)
+        evictIfNeeded()
+    }
+
+    func selectFullScreenMedia(_ mediaID: String) {
+        guard case .fullScreen(let currentID, let returnMode) = mode, currentID != mediaID else { return }
+        let wasPlaying = sessions[currentID]?.playback.isPlaying == true
+        previousActiveMediaID = currentID
+        sessions[currentID]?.playback.pause()
+        mode = .fullScreen(activeMediaID: mediaID, returnMode: returnMode)
+        touch(mediaID)
+        if let target = sessions[mediaID] {
+            target.playback.setMuted(false)
+            if wasPlaying, target.playback.player != nil {
+                pendingAutoplayMediaID = nil
+                target.playback.play()
+            } else {
+                pendingAutoplayMediaID = wasPlaying ? mediaID : nil
+            }
+        } else {
+            pendingAutoplayMediaID = wasPlaying ? mediaID : nil
+        }
+        evictIfNeeded()
+    }
+
+    func exitFullScreen(activeMediaID: String) {
+        guard case .fullScreen(_, let returnMode) = mode else { return }
+        pendingAutoplayMediaID = nil
+        switch returnMode {
+        case .single:
+            mode = .single(mediaID: activeMediaID)
+            for (id, session) in sessions where id != activeMediaID {
+                session.playback.pause()
+            }
+            sessions[activeMediaID]?.playback.setMuted(false)
+            touch(activeMediaID)
+        case .compare(let visibleIDs):
+            let visibleSet = Set(visibleIDs)
+            mode = .compare(visibleIDs: visibleIDs)
+            for (id, session) in sessions where !visibleSet.contains(id) {
+                session.playback.pause()
+            }
+            if visibleSet.contains(activeMediaID) {
+                activeAudioMediaID = activeMediaID
+            } else if activeAudioMediaID == nil || !visibleSet.contains(activeAudioMediaID ?? "") {
+                activeAudioMediaID = visibleIDs.first
+            }
+            for id in visibleIDs {
+                sessions[id]?.playback.setMuted(id != activeAudioMediaID)
+                touch(id)
+            }
+        }
+        evictIfNeeded()
+    }
+
+    // MARK: 비교 무대 재생 제어
+
+    func playback(for mediaID: String) -> MediaPlayback {
+        session(for: mediaID).playback
+    }
+
+    func activePlaybacks(for mediaIDs: [String]) -> [MediaPlayback] {
+        mediaIDs.compactMap { sessions[$0]?.playback }
+    }
+
+    func anyPlaying(for mediaIDs: [String]) -> Bool {
+        activePlaybacks(for: mediaIDs).contains(where: \.isPlaying)
+    }
+
+    func setActiveAudio(_ mediaID: String?) {
+        activeAudioMediaID = mediaID
+        if case .compare = mode {
+            for (id, session) in sessions {
+                session.playback.setMuted(id != mediaID)
+            }
+        }
+    }
+
+    func toggleAudio(for mediaID: String) {
+        if activeAudioMediaID == mediaID {
+            setActiveAudio(nil)
+        } else {
+            setActiveAudio(mediaID)
+        }
+    }
+
+    func togglePlayAll(for mediaIDs: [String]) {
+        let targets = activePlaybacks(for: mediaIDs)
+        guard !targets.isEmpty else { return }
+        if targets.contains(where: \.isPlaying) {
+            for pb in targets { pb.pause() }
+        } else {
+            if activeAudioMediaID == nil, let first = mediaIDs.first {
+                setActiveAudio(first)
+            }
+            for id in mediaIDs {
+                guard let pb = sessions[id]?.playback else { continue }
+                pb.setMuted(id != activeAudioMediaID)
+                pb.play()
+            }
+        }
+    }
+
+    func restartAll(for mediaIDs: [String]) {
+        for mediaID in mediaIDs {
+            guard let pb = sessions[mediaID]?.playback else { continue }
+            pb.seek(to: 0, precise: true)
+            pb.setMuted(mediaID != activeAudioMediaID)
+            pb.play()
+        }
+    }
+
+    func setLoopAll(_ enabled: Bool) {
+        for session in sessions.values {
+            session.playback.setLooping(enabled)
+        }
+    }
+
+    func stopAll() {
+        for session in sessions.values {
+            session.playback.stop()
+        }
+        sessions.removeAll()
+        activeAudioMediaID = nil
+        pendingAutoplayMediaID = nil
+        previousActiveMediaID = nil
+    }
+
+    private func touch(_ mediaID: String) {
+        tick &+= 1
+        sessions[mediaID]?.lastUsedTick = tick
+    }
+
+    private func applyMutePolicy(to session: Session) {
+        switch mode {
+        case .single(let active):
+            if let active {
+                session.playback.setMuted(session.mediaID != active)
+            } else {
+                session.playback.setMuted(false)
+            }
+        case .compare:
+            session.playback.setMuted(session.mediaID != activeAudioMediaID)
+        case .fullScreen(let active, _):
+            session.playback.setMuted(session.mediaID != active)
+        }
+    }
+
+    private func protectedSessionIDs() -> Set<String> {
+        var ids: Set<String> = []
+        switch mode {
+        case .single(let active):
+            if let active { ids.insert(active) }
+        case .compare(let visibleIDs):
+            ids.formUnion(visibleIDs)
+        case .fullScreen(let active, let returnMode):
+            ids.insert(active)
+            if case .compare(let visibleIDs) = returnMode {
+                ids.formUnion(visibleIDs)
+            }
+            if let prev = previousActiveMediaID {
+                ids.insert(prev)
+            }
+        }
+        return ids
+    }
+
+    private func evictIfNeeded() {
+        guard sessions.count > maxLiveSessions else { return }
+        let protected = protectedSessionIDs()
+        while sessions.count > maxLiveSessions {
+            let candidates = sessions.values.filter { !protected.contains($0.mediaID) }
+            guard let victim = candidates.min(by: { $0.lastUsedTick < $1.lastUsedTick }) else { break }
+            victim.playback.stop()
+            sessions.removeValue(forKey: victim.mediaID)
+        }
     }
 }

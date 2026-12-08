@@ -215,10 +215,38 @@ struct AVPlayerLayerView: UIViewRepresentable {
     }
 }
 
+// MARK: - 화면 전환 줌 연결
+
+struct ZoomTransitionSourceModifier: ViewModifier {
+    let id: String?
+    let namespace: Namespace.ID?
+
+    func body(content: Content) -> some View {
+        if let id, let namespace {
+            content.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
+struct ZoomNavigationTransitionModifier: ViewModifier {
+    let sourceID: String?
+    let namespace: Namespace.ID?
+
+    func body(content: Content) -> some View {
+        if let sourceID, let namespace {
+            content.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        } else {
+            content
+        }
+    }
+}
+
 // MARK: - 공통 조작부
 
 /// 동영상 위에 놓는 흰 아이콘 단추(누르는 영역 44pt 이상).
-private struct OverlayIconButton: View {
+struct OverlayIconButton: View {
     let systemImage: String
     let label: LocalizedStringKey
     var size: CGFloat = 44
@@ -240,7 +268,7 @@ private struct OverlayIconButton: View {
 }
 
 /// 반투명 검은 원 안의 재생·일시 정지 단추. 불러오는 중이면 진행 표시.
-private struct OverlayPlayButton: View {
+struct OverlayPlayButton: View {
     let playback: MediaPlayback
     let size: CGFloat
     let action: () -> Void
@@ -269,7 +297,7 @@ private struct OverlayPlayButton: View {
 }
 
 /// 자막 겹쳐 보기 켬·끔.
-private struct CaptionsToggleButton: View {
+struct CaptionsToggleButton: View {
     @Binding var showsCaptions: Bool
     let interacted: () -> Void
 
@@ -310,7 +338,7 @@ struct RepeatToggleButton: View {
 }
 
 /// 위치 막대와 현재 시각·전체 길이.
-private struct VideoScrubBar: View {
+struct VideoScrubBar: View {
     let playback: MediaPlayback
     let hud: VideoOverlayHUDState
     let isBlocked: Bool
@@ -356,7 +384,7 @@ private struct VideoScrubBar: View {
 }
 
 /// 지금 시각의 WebVTT 자막.
-private struct VideoCaptionText: View {
+struct VideoCaptionText: View {
     let cues: [WebVTT.Cue]
     let time: TimeInterval
     let font: Font
@@ -376,7 +404,7 @@ private struct VideoCaptionText: View {
 }
 
 /// 재생 실패: 가운데 반투명 카드에 오류와 다시 시도.
-private struct VideoErrorCard: View {
+struct VideoErrorCard: View {
     let message: String
     let retry: (() -> Void)?
 
@@ -403,7 +431,7 @@ private struct VideoErrorCard: View {
 }
 
 /// 위·아래 어두운 그러데이션. 누르기를 받지 않는다.
-private struct VideoScrims: View {
+struct VideoScrims: View {
     var top: CGFloat
     var bottom: CGFloat
     var showsBottom = true
@@ -426,7 +454,7 @@ private struct VideoScrims: View {
 
 /// 목록 안에 놓는 동영상 플레이어. 모든 조작부가 동영상 위에 겹쳐 있다.
 ///
-/// 전체 화면 동안에는 `AVPlayerLayerView`를 내리고 자리 표시를 보인다. 같은 `AVPlayer`를 한 층만 붙든다.
+/// 전체 화면 전환 중에도 같은 `AVPlayer`와 영상 표면을 그대로 유지해 줌 전환·복귀 시 깜빡임을 없앤다.
 struct InlineVideoOverlayPlayer<SaveControl: View>: View {
     let playback: MediaPlayback
     let source: MediaPlayback.Source
@@ -435,6 +463,8 @@ struct InlineVideoOverlayPlayer<SaveControl: View>: View {
     @Binding var isFullScreen: Bool
     let fullScreenAccessibilityID: String
     let height: CGFloat
+    let zoomNamespace: Namespace.ID?
+    let zoomSourceID: String?
     let retry: () -> Void
     let saveControl: SaveControl
 
@@ -448,6 +478,8 @@ struct InlineVideoOverlayPlayer<SaveControl: View>: View {
          isFullScreen: Binding<Bool>,
          fullScreenAccessibilityID: String,
          height: CGFloat = 240,
+         zoomNamespace: Namespace.ID? = nil,
+         zoomSourceID: String? = nil,
          retry: @escaping () -> Void,
          @ViewBuilder saveControl: () -> SaveControl) {
         self.playback = playback
@@ -457,6 +489,8 @@ struct InlineVideoOverlayPlayer<SaveControl: View>: View {
         _isFullScreen = isFullScreen
         self.fullScreenAccessibilityID = fullScreenAccessibilityID
         self.height = height
+        self.zoomNamespace = zoomNamespace
+        self.zoomSourceID = zoomSourceID
         self.retry = retry
         self.saveControl = saveControl()
     }
@@ -490,6 +524,7 @@ struct InlineVideoOverlayPlayer<SaveControl: View>: View {
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .modifier(ZoomTransitionSourceModifier(id: zoomSourceID, namespace: zoomNamespace))
         .animation(.easeInOut(duration: 0.2), value: hud.isVisible)
         .onChange(of: playback.isPlaying, initial: true) { syncHUD() }
         .onChange(of: isBlocked) { syncHUD() }
@@ -514,11 +549,7 @@ struct InlineVideoOverlayPlayer<SaveControl: View>: View {
 
     @ViewBuilder
     private var surface: some View {
-        if isFullScreen {
-            Label("전체 화면으로 재생 중", systemImage: "arrow.up.left.and.arrow.down.right")
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(0.8))
-        } else if let player = playback.player, playback.failure == nil {
+        if let player = playback.player, playback.failure == nil {
             AVPlayerLayerView(player: player)
         }
     }
@@ -581,10 +612,12 @@ extension InlineVideoOverlayPlayer where SaveControl == EmptyView {
          isFullScreen: Binding<Bool>,
          fullScreenAccessibilityID: String,
          height: CGFloat = 240,
+         zoomNamespace: Namespace.ID? = nil,
+         zoomSourceID: String? = nil,
          retry: @escaping () -> Void) {
         self.init(playback: playback, source: source, cues: cues, showsCaptions: showsCaptions,
                   isFullScreen: isFullScreen, fullScreenAccessibilityID: fullScreenAccessibilityID,
-                  height: height, retry: retry) { EmptyView() }
+                  height: height, zoomNamespace: zoomNamespace, zoomSourceID: zoomSourceID, retry: retry) { EmptyView() }
     }
 }
 
@@ -601,6 +634,7 @@ struct MediaFullScreenPlayer<SaveControl: View>: View {
     let source: MediaPlayback.Source
     let cues: [WebVTT.Cue]
     @Binding var showsCaptions: Bool
+    let usesZoomTransition: Bool
     let retry: (() -> Void)?
     let saveControl: SaveControl
     let onClose: () -> Void
@@ -618,6 +652,7 @@ struct MediaFullScreenPlayer<SaveControl: View>: View {
          source: MediaPlayback.Source,
          cues: [WebVTT.Cue] = [],
          showsCaptions: Binding<Bool>,
+         usesZoomTransition: Bool = false,
          retry: (() -> Void)? = nil,
          onClose: @escaping () -> Void,
          @ViewBuilder saveControl: () -> SaveControl) {
@@ -626,6 +661,7 @@ struct MediaFullScreenPlayer<SaveControl: View>: View {
         self.source = source
         self.cues = cues
         _showsCaptions = showsCaptions
+        self.usesZoomTransition = usesZoomTransition
         self.retry = retry
         self.saveControl = saveControl()
         self.onClose = onClose
@@ -673,9 +709,10 @@ struct MediaFullScreenPlayer<SaveControl: View>: View {
         .onChange(of: isBlocked) { syncHUD() }
     }
 
-    /// 화면 끝까지 채우는 동영상. 한 번 누르면 조작부, 두 번 누르면 맞춤·채움, 아래로 끌면 닫기.
+    /// 화면 끝까지 채우는 동영상. 한 번 누르면 조작부, 두 번 누르면 맞춤·채움, 줌 전환이 아니면 아래로 끌면 닫기.
+    @ViewBuilder
     private var videoLayer: some View {
-        ZStack {
+        let base = ZStack {
             Color.black
             if let player = playback.player, playback.failure == nil {
                 AVPlayerLayerView(player: player, videoGravity: gravity)
@@ -692,11 +729,16 @@ struct MediaFullScreenPlayer<SaveControl: View>: View {
         .onTapGesture {
             hud.toggle(isPlaying: playback.isPlaying, isBlocked: isBlocked)
         }
-        .gesture(DragGesture(minimumDistance: 30).onEnded { value in
-            guard !hud.isScrubbing, value.translation.height > 100,
-                  abs(value.translation.width) < value.translation.height else { return }
-            close()
-        })
+
+        if usesZoomTransition {
+            base
+        } else {
+            base.gesture(DragGesture(minimumDistance: 30).onEnded { value in
+                guard !hud.isScrubbing, value.translation.height > 100,
+                      abs(value.translation.width) < value.translation.height else { return }
+                close()
+            })
+        }
     }
 
     private var controls: some View {
@@ -828,9 +870,10 @@ extension MediaFullScreenPlayer where SaveControl == EmptyView {
          source: MediaPlayback.Source,
          cues: [WebVTT.Cue] = [],
          showsCaptions: Binding<Bool>,
+         usesZoomTransition: Bool = false,
          retry: (() -> Void)? = nil,
          onClose: @escaping () -> Void) {
         self.init(playback: playback, title: title, source: source, cues: cues, showsCaptions: showsCaptions,
-                  retry: retry, onClose: onClose) { EmptyView() }
+                  usesZoomTransition: usesZoomTransition, retry: retry, onClose: onClose) { EmptyView() }
     }
 }

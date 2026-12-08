@@ -24,7 +24,7 @@ enum FilesLayoutMode: String {
     case grid
 }
 
-private struct FileEntry: Identifiable {
+struct FileEntry: Identifiable {
     enum Payload {
         case file(FileItem)
         case link(ResourceDescriptor)
@@ -115,7 +115,7 @@ private struct FileEntry: Identifiable {
     }
 }
 
-private extension ResourceCategory {
+extension ResourceCategory {
     var title: String {
         switch self {
         case .media: String(localized: "미디어")
@@ -178,6 +178,7 @@ extension PhoneViewState {
 struct FilesScreen: View {
     var state: PhoneViewState
     var actions: PhoneActions
+    var selectedRoute: Binding<FileItem.Route?>? = nil
     @Environment(\.openURL) private var openURL
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// "더 보기"로 펼친 칸.
@@ -185,7 +186,8 @@ struct FilesScreen: View {
     /// 좁은 화면에서 열린 상세 경로.
     @State private var path: [FileItem.Route] = []
     /// 넓은 화면(iPad)에서 오른쪽에 보이는 항목.
-    @State private var selection: FileItem.Route?
+    @State private var localSelection: FileItem.Route?
+    private var selectionBinding: Binding<FileItem.Route?> { selectedRoute ?? $localSelection }
 
     @State private var searchText = ""
     @State private var selectedCategory: ResourceCategory?
@@ -294,15 +296,15 @@ struct FilesScreen: View {
             } else if sizeClass == .regular {
                 // iPad: 왼쪽 목록, 오른쪽 상세.
                 NavigationSplitView {
-                    List(selection: $selection) { listContent }
+                    List(selection: selectionBinding) { listContent }
                         .listStyle(.sidebar)
                         .modifier(chrome)
                         .navigationSplitViewColumnWidth(min: 330, ideal: 365, max: 430)
                 } detail: {
                     NavigationStack {
-                        if let selection {
-                            destination(selection)
-                                .id(selection)
+                        if let current = selectionBinding.wrappedValue {
+                            destination(current)
+                                .id(current)
                         } else if allEntries.isEmpty {
                             ContentUnavailableView("표시할 파일이 없습니다", systemImage: "folder",
                                                    description: Text("Mac에서 파일이나 링크를 보내면 여기에 나타납니다."))
@@ -339,7 +341,7 @@ struct FilesScreen: View {
             if newMode == .grid {
                 path = []
             } else {
-                if let last = path.last { selection = last }
+                if let last = path.last { selectionBinding.wrappedValue = last }
                 path = []
                 ensureSplitSelection()
             }
@@ -347,9 +349,9 @@ struct FilesScreen: View {
         .onChange(of: path) { _, newPath in
             guard sizeClass != .regular || layoutMode == .grid else { return }
             let target = newPath.last
-            if selection != target { selection = target }
+            if selectionBinding.wrappedValue != target { selectionBinding.wrappedValue = target }
         }
-        .onChange(of: selection) { _, newSelection in
+        .onChange(of: selectionBinding.wrappedValue) { _, newSelection in
             guard sizeClass == .regular, layoutMode != .grid else { return }
             let expected = newSelection.map { [$0] } ?? []
             if path != expected { path = expected }
@@ -358,14 +360,14 @@ struct FilesScreen: View {
             // Slide Over·Split View 전환 시 보던 파일·링크를 이어서 보인다.
             if newClass == .regular {
                 if layoutMode == .list {
-                    selection = path.last ?? selection
+                    selectionBinding.wrappedValue = path.last ?? selectionBinding.wrappedValue
                     path = []
                     ensureSplitSelection()
-                } else if path.isEmpty, let selection {
-                    path = [selection]
+                } else if path.isEmpty, let current = selectionBinding.wrappedValue {
+                    path = [current]
                 }
             } else {
-                let expected = selection.map { [$0] } ?? []
+                let expected = selectionBinding.wrappedValue.map { [$0] } ?? []
                 if path != expected { path = expected }
             }
         }
@@ -374,8 +376,8 @@ struct FilesScreen: View {
     private func ensureSplitSelection() {
         guard sizeClass == .regular, layoutMode != .grid else { return }
         let validRoutes = Set(allEntries.map(\.route))
-        if let selection, validRoutes.contains(selection) { return }
-        selection = filteredEntries.first?.route ?? allEntries.first?.route
+        if let current = selectionBinding.wrappedValue, validRoutes.contains(current) { return }
+        selectionBinding.wrappedValue = filteredEntries.first?.route ?? allEntries.first?.route
     }
 
     @ViewBuilder private var filterBar: some View {
@@ -700,7 +702,7 @@ struct FilesScreen: View {
 
     private func openRoute(_ route: FileItem.Route) {
         if sizeClass == .regular && layoutMode != .grid {
-            selection = route
+            selectionBinding.wrappedValue = route
         } else {
             path = [route]
         }
@@ -881,7 +883,7 @@ extension FilesScreen {
     }
 }
 
-private struct LinkRow: View {
+struct LinkRow: View {
     var resource: ResourceDescriptor
     var areaCaption: String? = nil
 
@@ -916,7 +918,7 @@ private struct LinkRow: View {
     }
 }
 
-private struct FileListRow: View {
+struct FileListRow: View {
     var item: FileItem
     var areaCaption: String? = nil
 

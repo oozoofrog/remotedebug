@@ -11,6 +11,8 @@ struct ReviewDetailView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var draft = iOSReviewDraftState()
     @State private var share = ReviewShareCoordinator()
+    @State private var playbackStore = ReviewPlaybackStore()
+    @Namespace private var mediaZoom
     @State private var detailWidth: CGFloat = 0
     @State private var showsInspector = true
     @State private var showsRevise = false
@@ -113,12 +115,37 @@ struct ReviewDetailView: View {
                         mediaList: inspectableMedia,
                         revision: draft.selectedRevision,
                         draft: draft,
+                        playbackStore: playbackStore,
+                        usesZoomTransition: true,
                         onClose: { draft.isFullScreenGallery = false }
                     )
+                    .modifier(ZoomNavigationTransitionModifier(
+                        sourceID: draft.selectedMediaID ?? activeMedia?.id,
+                        namespace: mediaZoom
+                    ))
                 }
-                .onAppear { draft.sync(with: item) }
+                .onAppear {
+                    draft.sync(with: item)
+                    playbackStore.syncContext(reviewID: item.id, revision: draft.selectedRevision ?? item.revision)
+                    playbackStore.setInlineSingle(mediaID: activeMedia?.id)
+                }
                 .onChange(of: item) { _, next in
                     draft.sync(with: next)
+                    playbackStore.syncContext(reviewID: next.id, revision: draft.selectedRevision ?? next.revision)
+                    playbackStore.setInlineSingle(mediaID: activeMedia?.id)
+                }
+                .onChange(of: draft.selectedRevision) { _, rev in
+                    playbackStore.syncContext(reviewID: item.id, revision: rev ?? item.revision)
+                    playbackStore.setInlineSingle(mediaID: activeMedia?.id)
+                }
+                .onChange(of: draft.selectedMediaID) { _, _ in
+                    guard !draft.isFullScreenGallery else { return }
+                    playbackStore.setInlineSingle(mediaID: activeMedia?.id)
+                }
+                .onDisappear {
+                    if !draft.isFullScreenGallery {
+                        playbackStore.stopAll()
+                    }
                 }
             } else {
                 ContentUnavailableView("검토 항목이 없습니다", systemImage: "checkmark.seal",
@@ -246,7 +273,9 @@ struct ReviewDetailView: View {
                     media: media,
                     revision: draft.selectedRevision,
                     draft: draft,
-                    share: share
+                    share: share,
+                    playbackStore: playbackStore,
+                    zoomNamespace: mediaZoom
                 )
                 if isChoiceMode,
                    item.state.isOpen,
@@ -846,7 +875,7 @@ struct ReviewDetailView: View {
 }
 
 /// 검토 링크 카드: `https://`는 임시 웹 미리보기와 함께, `http://`·커스텀 앱 딥 링크(`앱스킴://…`)는 웹 뷰 없이 열기·복사·공유·주소 구성 분해로 보여 준다.
-private struct ReviewLinkCard: View {
+struct ReviewLinkCard: View {
     let raw: String
     let url: URL
     let extraBlockedHosts: [String]

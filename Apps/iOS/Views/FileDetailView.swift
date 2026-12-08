@@ -28,6 +28,7 @@ struct FileDetailView: View {
     @State private var playbackKey: String?
     /// 진행 중인 다시 시도(Mac 목록 새로 받기 → 다시 연결). 화면을 떠나거나 파일이 바뀌면 취소한다.
     @State private var retryTask: Task<Void, Never>?
+    @Namespace private var mediaZoom
 
     /// 받지 않은 오디오·동영상이면 스트리밍할 대상.
     private var streamResource: ResourceDescriptor? {
@@ -66,13 +67,23 @@ struct FileDetailView: View {
                         resource: resource,
                         playback: playback,
                         isFullScreen: $isFullScreen,
-                        retry: retryPlayback
+                        retry: retryPlayback,
+                        zoomNamespace: mediaZoom,
+                        zoomSourceID: "file-media"
                     )
                 }
             }
             if let file = item.received?.url, item.download != .downloading {
                 Section("미리보기") {
-                    FilePreview(url: file, type: item.type, playback: playback, isFullScreen: $isFullScreen, retry: retryPlayback)
+                    FilePreview(
+                        url: file,
+                        type: item.type,
+                        playback: playback,
+                        isFullScreen: $isFullScreen,
+                        retry: retryPlayback,
+                        zoomNamespace: mediaZoom,
+                        zoomSourceID: "file-media"
+                    )
                 }
             }
             infoSection
@@ -127,29 +138,33 @@ struct FileDetailView: View {
                 title: item.name,
                 source: playback.source ?? .local,
                 showsCaptions: .constant(false),
+                usesZoomTransition: true,
                 retry: retryPlayback,
                 onClose: { isFullScreen = false }
             )
+            .navigationTransition(.zoom(sourceID: "file-media", in: mediaZoom))
         }
     }
 
     /// 지금 `mediaKey`로 재생을 준비한다. 다른 대상으로 바뀌었을 때만 전체 화면을 닫는다.
     /// 같은 대상을 다시 시도할 때는 전체 화면을 그대로 두고 새 재생을 붙인다.
-    private func startPlayback() {
+    private func startPlayback(force: Bool = false) {
         let previousKey = playbackKey
         playbackKey = mediaKey
         let isSameTarget = previousKey == mediaKey
-        if let resource = streamResource, let streamModel {
+        if let resource = streamResource, let streamModel, let targetKey = mediaKey {
             if !isSameTarget { isFullScreen = false }
-            playback.stream(MediaStreamLoader.make(model: streamModel, target: .resource(resource)))
-        } else if let url = localMediaURL {
+            playback.ensureStream(targetKey: targetKey, force: force) {
+                MediaStreamLoader.make(model: streamModel, target: .resource(resource))
+            }
+        } else if let url = localMediaURL, let targetKey = mediaKey {
             // 스트리밍하던 것과 같은 파일(id와 SHA-256이 같다)을 다 받았으면 위치와 재생 상태를 이어 저장된 파일로 바꾼다.
             if playback.source == .streaming, let resource = item.resource, let sha256 = item.received?.sha256,
                previousKey == Self.streamKey(id: resource.id, sha256: sha256) {
-                playback.switchToLocal(url)
+                playback.switchToLocal(url, targetKey: targetKey)
             } else {
                 if !isSameTarget { isFullScreen = false }
-                playback.playLocal(url)
+                playback.ensureLocal(url, targetKey: targetKey, force: force)
             }
         } else {
             isFullScreen = false
@@ -166,7 +181,7 @@ struct FileDetailView: View {
         retryTask = Task {
             if refreshes { await actions.refresh() }
             guard !Task.isCancelled, mediaKey == key else { return }
-            startPlayback()
+            startPlayback(force: true)
         }
     }
 
@@ -409,22 +424,34 @@ struct FileThumbnail: View {
 }
 
 /// 종류별 미리보기: 이미지, 동영상·소리, PDF, 텍스트·JSON. 그 밖에는 iOS 미리보기를 안내한다.
-private struct FilePreview: View {
+struct FilePreview: View {
     var url: URL
     var type: UTType?
     let playback: MediaPlayback
     @Binding var isFullScreen: Bool
     let retry: () -> Void
+    var preferredMediaHeight: CGFloat? = nil
+    var zoomNamespace: Namespace.ID? = nil
+    var zoomSourceID: String? = nil
 
     var body: some View {
         if let type, type.conforms(to: .image) {
-            ImagePreview(url: url)
+            ImagePreview(url: url, preferredHeight: preferredMediaHeight)
         } else if let type, type.conforms(to: .audiovisualContent) {
-            MediaPreview(url: url, isVideo: !type.conforms(to: .audio), playback: playback, isFullScreen: $isFullScreen, retry: retry)
+            MediaPreview(
+                url: url,
+                isVideo: !type.conforms(to: .audio),
+                playback: playback,
+                isFullScreen: $isFullScreen,
+                retry: retry,
+                preferredHeight: preferredMediaHeight,
+                zoomNamespace: zoomNamespace,
+                zoomSourceID: zoomSourceID
+            )
         } else if let type, type.conforms(to: .pdf) {
-            PDFPreview(url: url)
+            PDFPreview(url: url, preferredHeight: preferredMediaHeight)
         } else if let type, type.conforms(to: .text) || type.conforms(to: .json) || type.conforms(to: .propertyList) || type.conforms(to: .sourceCode) {
-            TextPreview(url: url, isJSON: type.conforms(to: .json))
+            TextPreview(url: url, isJSON: type.conforms(to: .json), preferredHeight: preferredMediaHeight)
         } else {
             Text("이 형식은 여기서 미리 볼 수 없습니다. 위의 ‘열기’로 iOS 미리보기를 쓰거나 다른 앱으로 보내세요.")
                 .font(.subheadline)
@@ -435,6 +462,7 @@ private struct FilePreview: View {
 
 private struct ImagePreview: View {
     var url: URL
+    var preferredHeight: CGFloat? = nil
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var image: UIImage?
 
@@ -444,7 +472,7 @@ private struct ImagePreview: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
-                    .frame(maxHeight: MediaHeight.image.value(compact: 360, for: sizeClass))
+                    .frame(maxHeight: preferredHeight ?? MediaHeight.image.value(compact: 360, for: sizeClass))
                     .frame(maxWidth: .infinity)
                 Text("\(Int(image.size.width * image.scale)) × \(Int(image.size.height * image.scale)) 픽셀")
                     .font(.caption.monospacedDigit())
@@ -466,6 +494,9 @@ private struct MediaPreview: View {
     let playback: MediaPlayback
     @Binding var isFullScreen: Bool
     let retry: () -> Void
+    var preferredHeight: CGFloat? = nil
+    var zoomNamespace: Namespace.ID? = nil
+    var zoomSourceID: String? = nil
     @State private var info: String?
     @Environment(\.horizontalSizeClass) private var sizeClass
 
@@ -477,7 +508,9 @@ private struct MediaPreview: View {
                     source: .local,
                     isFullScreen: $isFullScreen,
                     fullScreenAccessibilityID: "file.video.fullscreen",
-                    height: MediaHeight.video.value(compact: 240, for: sizeClass),
+                    height: preferredHeight ?? MediaHeight.video.value(compact: 240, for: sizeClass),
+                    zoomNamespace: zoomNamespace,
+                    zoomSourceID: zoomSourceID,
                     retry: retry
                 )
             } else if let failure = playback.failure {
@@ -514,13 +547,14 @@ private struct MediaPreview: View {
 
 private struct PDFPreview: View {
     var url: URL
+    var preferredHeight: CGFloat? = nil
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         let document = PDFDocument(url: url)
         VStack(alignment: .leading, spacing: 8) {
             PDFKitView(document: document)
-                .frame(height: MediaHeight.document.value(compact: 420, for: sizeClass))
+                .frame(height: preferredHeight ?? MediaHeight.document.value(compact: 420, for: sizeClass))
             if let count = document?.pageCount {
                 Text("\(count)쪽")
                     .font(.caption)
@@ -548,6 +582,7 @@ private struct PDFKitView: UIViewRepresentable {
 private struct TextPreview: View {
     var url: URL
     var isJSON: Bool
+    var preferredHeight: CGFloat? = nil
     @State private var text: String?
     @State private var summary: String?
 
@@ -562,7 +597,7 @@ private struct TextPreview: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 360)
+                .frame(maxHeight: preferredHeight ?? 360)
             } else {
                 ProgressView().frame(maxWidth: .infinity)
             }
@@ -607,11 +642,14 @@ extension EnvironmentValues {
 }
 
 /// 아직 받지 않은 오디오·동영상 파일을 Mac에서 범위 요청으로 받아 바로 재생한다.
-private struct StreamingMediaPreview: View {
+struct StreamingMediaPreview: View {
     let resource: ResourceDescriptor
     let playback: MediaPlayback
     @Binding var isFullScreen: Bool
     let retry: () -> Void
+    var preferredMediaHeight: CGFloat? = nil
+    var zoomNamespace: Namespace.ID? = nil
+    var zoomSourceID: String? = nil
 
     private var isVideo: Bool { MediaStreamType.isStreamableVideo(fileName: resource.name) }
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -624,7 +662,9 @@ private struct StreamingMediaPreview: View {
                     source: .streaming,
                     isFullScreen: $isFullScreen,
                     fullScreenAccessibilityID: "file.video.fullscreen",
-                    height: MediaHeight.video.value(compact: 240, for: sizeClass),
+                    height: preferredMediaHeight ?? MediaHeight.video.value(compact: 240, for: sizeClass),
+                    zoomNamespace: zoomNamespace,
+                    zoomSourceID: zoomSourceID,
                     retry: retry
                 )
             } else {

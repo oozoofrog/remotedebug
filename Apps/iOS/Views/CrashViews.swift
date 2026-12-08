@@ -6,10 +6,15 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// 빌드 목록의 앱 하나에서 크래시 기록을 열 때 쓰는 자료.
-@MainActor
-struct CrashPanel {
+struct CrashPanel: Equatable {
     var state: SettingsViewState
     var actions: SettingsActions
+
+    static func == (lhs: CrashPanel, rhs: CrashPanel) -> Bool {
+        lhs.state.crashes == rhs.state.crashes
+            && lhs.state.crashSendError == rhs.state.crashSendError
+            && lhs.state.canSendLogs == rhs.state.canSendLogs
+    }
 }
 
 extension EnvironmentValues {

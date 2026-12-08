@@ -342,6 +342,162 @@ struct MediaStreamLoaderTests {
         #expect(playback.isLooping)
     }
 
+    @Test("펌프+캐시: 루프와 되감기에서 이미 받은 구간을 다시 요청하지 않는다")
+    func pumpWithByteCacheAvoidsRefetchOnLoopAndSeek() async throws {
+        let size = 400_000
+        let host = FakeHost(size: size)
+        let cache = MediaStreamByteCache(maxBytes: 1_024 * 1_024)
+        let firstSink = Sink()
+        let firstDelivered = try await MediaStreamLoader.pump(
+            from: 0,
+            to: Int64(size),
+            cache: cache,
+            fetch: { try host.fetch($0) }
+        ) { data in
+            firstSink.append(data)
+            return true
+        }
+        #expect(firstDelivered == Int64(size))
+        #expect(firstSink.data == host.bytes)
+        let initialFetches = host.ranges.count
+        #expect(initialFetches == 2)
+
+        // 무한 반복(0부터 다시 재생) 및 구간 탐색은 네트워크를 전혀 타지 않는다.
+        let loopSink = Sink()
+        let loopDelivered = try await MediaStreamLoader.pump(
+            from: 0,
+            to: Int64(size),
+            cache: cache,
+            fetch: { try host.fetch($0) }
+        ) { data in
+            loopSink.append(data)
+            return true
+        }
+        #expect(loopDelivered == Int64(size))
+        #expect(loopSink.data == host.bytes)
+        #expect(host.ranges.count == initialFetches)
+
+        let seekSink = Sink()
+        let seekDelivered = try await MediaStreamLoader.pump(
+            from: 100_000,
+            to: 300_000,
+            cache: cache,
+            fetch: { try host.fetch($0) }
+        ) { data in
+            seekSink.append(data)
+            return true
+        }
+        #expect(seekDelivered == 200_000)
+        #expect(seekSink.data == host.bytes.subdata(in: 100_000..<300_000))
+        #expect(host.ranges.count == initialFetches)
+    }
+
+    @Test("캐시: 로더 invalidate는 인메모리 바이트 캐시를 즉시 비운다")
+    func invalidateClearsByteCache() {
+        let loader = MediaStreamLoader(
+            fileName: "clip.mp4",
+            expectedSize: 1000,
+            contentType: "video/mp4",
+            isAudioOnly: false,
+            lease: nil,
+            fetch: { _ in throw CancellationError() }
+        )
+        loader.byteCache.store(start: 0, data: Data(repeating: 0xAA, count: 128))
+        #expect(loader.byteCache.byteCount == 128)
+        loader.invalidate()
+        #expect(loader.byteCache.byteCount == 0)
+    }
+
+    @Test("재생: ensureStream/ensureLocal은 같은 대상에서 AVPlayer·로더·임대를 유지한다")
+    @MainActor
+    func playbackEnsurePreservesSameTargetIdentity() throws {
+        let book = LeaseBook()
+        let playback = MediaPlayback()
+        var makeCount = 0
+
+        playback.ensureStream(targetKey: "stream-1") {
+            makeCount += 1
+            return makeLoader(lease: book.makeLease())
+        }
+        let firstPlayer = try #require(playback.player)
+        let firstLoader = try #require(playback.streamLoader)
+        let firstLease = try #require(firstLoader.lease)
+        firstLease.setPlaying(true)
+
+        playback.ensureStream(targetKey: "stream-1") {
+            makeCount += 1
+            return makeLoader(lease: book.makeLease())
+        }
+        #expect(makeCount == 1)
+        #expect(playback.player === firstPlayer)
+        #expect(playback.streamLoader === firstLoader)
+        #expect(firstLease.isHeld)
+        #expect(book.begins == 1)
+        #expect(book.ends == 0)
+
+        playback.ensureStream(targetKey: "stream-1", force: true) {
+            makeCount += 1
+            return makeLoader(lease: book.makeLease())
+        }
+        #expect(makeCount == 2)
+        #expect(playback.player !== firstPlayer)
+        #expect(!firstLease.isHeld)
+        #expect(book.ends == 1)
+        playback.stop()
+
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("ensure-\(UUID().uuidString).mp4")
+        FileManager.default.createFile(atPath: tempURL.path, contents: Data())
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        playback.ensureLocal(tempURL, targetKey: "local-1")
+        let localPlayer = try #require(playback.player)
+        playback.ensureLocal(tempURL, targetKey: "local-1")
+        #expect(playback.player === localPlayer)
+        playback.stop()
+    }
+
+    @Test("재생: switchToLocal은 같은 AVPlayer를 유지한 채 항목만 교체하고 임대를 놓는다")
+    @MainActor
+    func playbackSwitchToLocalKeepsPlayerAndReleasesStreamLease() throws {
+        let book = LeaseBook()
+        let playback = MediaPlayback()
+        playback.stream(makeLoader(lease: book.makeLease()), targetKey: "stream-1")
+        let originalPlayer = try #require(playback.player)
+        let lease = try #require(playback.streamLoader?.lease)
+        lease.setPlaying(true)
+        playback.seek(to: 3.5, precise: true)
+        #expect(lease.isHeld)
+
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("switch-\(UUID().uuidString).mp4")
+        FileManager.default.createFile(atPath: tempURL.path, contents: Data())
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        playback.switchToLocal(tempURL, targetKey: "local-1")
+        #expect(playback.player === originalPlayer)
+        #expect(playback.source == .local)
+        #expect(playback.targetKey == "local-1")
+        #expect(playback.streamLoader == nil)
+        #expect(!lease.isHeld)
+        #expect(book.begins == 1)
+        #expect(book.ends == 1)
+        #expect(playback.current == 3.5)
+        playback.stop()
+    }
+
+    @Test("재생: 준비 전 seek는 위치를 예약하고 stop 시 초기화한다")
+    @MainActor
+    func playbackSeekBeforeReadyQueuesAndClearsCleanly() {
+        let book = LeaseBook()
+        let playback = MediaPlayback()
+        playback.stream(makeLoader(lease: book.makeLease()), targetKey: "k")
+        playback.seek(to: 4.2, precise: true)
+        #expect(playback.current == 4.2)
+        playback.stop()
+        #expect(playback.current == 0)
+        #expect(playback.targetKey == nil)
+        #expect(playback.player == nil)
+    }
+
     @Test("오류 문구: AVFoundation 일반 오류 안의 실제 원인을 꺼낸다")
     func underlyingErrorMessage() {
         let root = NSError(domain: MediaStreamLoaderTests.testDomain, code: 1, userInfo: [NSLocalizedDescriptionKey: "실제 원인"])
@@ -361,6 +517,241 @@ struct MediaStreamLoaderTests {
             lease: lease,
             fetch: { _ in try await Task.sleep(for: .seconds(60)); throw CancellationError() }
         )
+    }
+}
+
+// MARK: - 바이트 캐시
+
+@Suite("MediaStreamByteCache")
+struct MediaStreamByteCacheTests {
+    @Test("저장한 구간의 부분·앞부분 읽기가 정확하다")
+    func hitAndSlice() {
+        let cache = MediaStreamByteCache(maxBytes: 1024)
+        let bytes = Data((0..<20).map { UInt8($0) })
+        cache.store(start: 10, data: bytes.subdata(in: 10..<20))
+        #expect(cache.byteCount == 10)
+        #expect(cache.readPrefix(from: 12, upTo: 18) == Data(12..<18))
+        #expect(cache.readPrefix(from: 15, upTo: 25) == Data(15..<20))
+        #expect(cache.readPrefix(from: 0, upTo: 10) == nil)
+    }
+
+    @Test("겹치는 구간 저장 시 바이트 합계와 nextCachedStart가 정확하다")
+    func overlappingMergeAndNextCachedStart() {
+        let cache = MediaStreamByteCache(maxBytes: 1024)
+        cache.store(start: 0, data: Data(0..<10))
+        cache.store(start: 5, data: Data(105..<115))
+        #expect(cache.byteCount == 15)
+        #expect(cache.readPrefix(from: 0, upTo: 5) == Data(0..<5))
+        #expect(cache.readPrefix(from: 5, upTo: 15) == Data(105..<115))
+
+        let gapCache = MediaStreamByteCache(maxBytes: 1024)
+        gapCache.store(start: 0, data: Data(repeating: 1, count: 5))
+        gapCache.store(start: 10, data: Data(repeating: 2, count: 5))
+        #expect(gapCache.nextCachedStart(after: 6) == 10)
+        #expect(gapCache.nextCachedStart(after: 12) == nil)
+    }
+
+    @Test("상한 초과 시 가장 오래 쓰지 않은 구간부터 LRU 제거한다")
+    func lruEvictionRespectsMaxBytes() {
+        let cache = MediaStreamByteCache(maxBytes: 10)
+        cache.store(start: 0, data: Data(repeating: 0x01, count: 4))
+        cache.store(start: 4, data: Data(repeating: 0x02, count: 4))
+        #expect(cache.byteCount == 8)
+
+        // 앞 구간(A)을 다시 읽어 최근 사용 시각을 갱신한다.
+        #expect(cache.readPrefix(from: 0, upTo: 4) == Data(repeating: 0x01, count: 4))
+
+        // 새 구간(C)을 넣으면 12바이트 → 상한 10바이트 초과로 B(4..<8)가 먼저 비워진다.
+        cache.store(start: 8, data: Data(repeating: 0x03, count: 4))
+        #expect(cache.byteCount == 8)
+        #expect(cache.readPrefix(from: 0, upTo: 4) == Data(repeating: 0x01, count: 4))
+        #expect(cache.readPrefix(from: 4, upTo: 8) == nil)
+        #expect(cache.readPrefix(from: 8, upTo: 12) == Data(repeating: 0x03, count: 4))
+    }
+
+    @Test("clear는 모든 캐시와 바이트 합계를 지운다")
+    func clearResetsBytes() {
+        let cache = MediaStreamByteCache(maxBytes: 1024)
+        cache.store(start: 0, data: Data(repeating: 9, count: 16))
+        #expect(cache.byteCount == 16)
+        cache.clear()
+        #expect(cache.byteCount == 0)
+        #expect(cache.readPrefix(from: 0, upTo: 16) == nil)
+    }
+}
+
+// MARK: - 검토 재생 저장소
+
+@MainActor
+@Suite("ReviewPlaybackStore")
+struct ReviewPlaybackStoreTests {
+    private func makeTestLoader(lease: MediaStreamLease?) -> MediaStreamLoader {
+        MediaStreamLoader(
+            fileName: "clip.mp4",
+            expectedSize: 1000,
+            contentType: "video/mp4",
+            isAudioOnly: false,
+            lease: lease,
+            fetch: { _ in try await Task.sleep(for: .seconds(60)); throw CancellationError() }
+        )
+    }
+
+    @Test("단독 → 전체 화면 → 단독 왕복 시 AVPlayer·로더·임대를 그대로 유지한다")
+    func singleFullscreenRoundTripPreservesIdentitiesAndLease() throws {
+        let book = LeaseBook()
+        let store = ReviewPlaybackStore()
+        store.syncContext(reviewID: "rv_1", revision: 1)
+        let s1 = store.session(for: "m1")
+
+        store.prepare(session: s1, targetKey: "k1", localURL: nil, looping: true, onToggleLoop: { _ in }) {
+            makeTestLoader(lease: book.makeLease())
+        }
+        let lease = try #require(s1.playback.streamLoader?.lease)
+        lease.setPlaying(true)
+        let p1 = try #require(s1.playback.player)
+        let l1 = try #require(s1.playback.streamLoader)
+
+        store.enterFullScreen(mediaID: "m1")
+        #expect(store.mode == .fullScreen(activeMediaID: "m1", returnMode: .single))
+        store.prepare(session: s1, targetKey: "k1", localURL: nil, looping: true, onToggleLoop: { _ in }) {
+            makeTestLoader(lease: book.makeLease())
+        }
+        #expect(s1.playback.player === p1)
+        #expect(s1.playback.streamLoader === l1)
+        #expect(lease.isHeld)
+
+        store.exitFullScreen(activeMediaID: "m1")
+        #expect(store.mode == .single(mediaID: "m1"))
+        store.prepare(session: s1, targetKey: "k1", localURL: nil, looping: true, onToggleLoop: { _ in }) {
+            makeTestLoader(lease: book.makeLease())
+        }
+        #expect(s1.playback.player === p1)
+        #expect(s1.playback.streamLoader === l1)
+        #expect(book.begins == 1)
+        #expect(book.ends == 0)
+
+        store.stopAll()
+        #expect(book.begins == book.ends)
+    }
+
+    @Test("전체 화면 스와이프 시 이전 항목을 파괴하지 않고 일시 정지·복귀 유지한다")
+    func fullScreenSwipePausesWithoutStopping() throws {
+        let book = LeaseBook()
+        let store = ReviewPlaybackStore()
+        let s1 = store.session(for: "m1")
+        store.prepare(session: s1, targetKey: "k1", localURL: nil, looping: false, onToggleLoop: { _ in }) {
+            makeTestLoader(lease: book.makeLease())
+        }
+        let p1 = try #require(s1.playback.player)
+        store.enterFullScreen(mediaID: "m1")
+
+        store.selectFullScreenMedia("m2")
+        #expect(store.liveSessionIDs.contains("m1"))
+        #expect(s1.playback.player === p1)
+        let s2 = store.session(for: "m2")
+        store.prepare(session: s2, targetKey: "k2", localURL: nil, looping: false, onToggleLoop: { _ in }) {
+            makeTestLoader(lease: book.makeLease())
+        }
+        #expect(!s2.playback.isMuted)
+
+        store.selectFullScreenMedia("m1")
+        #expect(s1.playback.player === p1)
+        #expect(!s1.playback.isMuted)
+        store.stopAll()
+        #expect(book.begins == book.ends)
+    }
+
+    @Test("비교 → 전체 화면 → 스와이프 → 비교 복귀 시 모든 플레이어를 유지하고 소리를 이어 간다")
+    func compareFullscreenCompareRoundTripAndSoloAudio() throws {
+        let book = LeaseBook()
+        let store = ReviewPlaybackStore()
+        store.setInlineCompare(visibleIDs: ["a", "b", "c"])
+        let sa = store.session(for: "a")
+        let sb = store.session(for: "b")
+        let sc = store.session(for: "c")
+        store.prepare(session: sa, targetKey: "ka", localURL: nil, looping: true, onToggleLoop: { _ in }) { makeTestLoader(lease: book.makeLease()) }
+        store.prepare(session: sb, targetKey: "kb", localURL: nil, looping: true, onToggleLoop: { _ in }) { makeTestLoader(lease: book.makeLease()) }
+        store.prepare(session: sc, targetKey: "kc", localURL: nil, looping: true, onToggleLoop: { _ in }) { makeTestLoader(lease: book.makeLease()) }
+        let pa = try #require(sa.playback.player)
+        let pb = try #require(sb.playback.player)
+        let pc = try #require(sc.playback.player)
+
+        #expect(store.activeAudioMediaID == "a")
+        #expect(!sa.playback.isMuted && sb.playback.isMuted && sc.playback.isMuted)
+
+        store.enterFullScreen(mediaID: "b")
+        #expect(store.mode == .fullScreen(activeMediaID: "b", returnMode: .compare(visibleIDs: ["a", "b", "c"])))
+        #expect(!sb.playback.isMuted)
+
+        store.selectFullScreenMedia("c")
+        #expect(!sc.playback.isMuted)
+
+        store.exitFullScreen(activeMediaID: "c")
+        #expect(store.mode == .compare(visibleIDs: ["a", "b", "c"]))
+        #expect(store.activeAudioMediaID == "c")
+        #expect(sa.playback.isMuted && sb.playback.isMuted && !sc.playback.isMuted)
+        #expect(sa.playback.player === pa && sb.playback.player === pb && sc.playback.player === pc)
+
+        store.stopAll()
+        #expect(book.begins == book.ends)
+    }
+
+    @Test("세션 상한을 넘기면 보호 대상 외 가장 오래된 세션을 LRU 정리하고 임대를 놓는다")
+    func lruEvictionProtectsActiveAndReleasesLease() throws {
+        let book = LeaseBook()
+        let store = ReviewPlaybackStore(maxLiveSessions: 2)
+
+        store.setInlineSingle(mediaID: "a")
+        let sa = store.session(for: "a")
+        store.prepare(session: sa, targetKey: "ka", localURL: nil, looping: false, onToggleLoop: { _ in }) {
+            makeTestLoader(lease: book.makeLease())
+        }
+        let leaseA = try #require(sa.playback.streamLoader?.lease)
+        leaseA.setPlaying(true)
+
+        store.setInlineSingle(mediaID: "b")
+        let sb = store.session(for: "b")
+        store.prepare(session: sb, targetKey: "kb", localURL: nil, looping: false, onToggleLoop: { _ in }) {
+            makeTestLoader(lease: book.makeLease())
+        }
+
+        store.setInlineSingle(mediaID: "c")
+        let sc = store.session(for: "c")
+        store.prepare(session: sc, targetKey: "kc", localURL: nil, looping: false, onToggleLoop: { _ in }) {
+            makeTestLoader(lease: book.makeLease())
+        }
+
+        #expect(store.liveSessionIDs == Set(["b", "c"]))
+        #expect(!leaseA.isHeld)
+        #expect(sa.playback.player == nil)
+        #expect(!sc.playback.isMuted)
+
+        store.stopAll()
+        #expect(book.begins == book.ends)
+    }
+
+    @Test("컨텍스트 전환과 전체 정리는 잡은 모든 임대를 놓는다")
+    func syncContextAndStopAllReleaseAllLeases() throws {
+        let book = LeaseBook()
+        let store = ReviewPlaybackStore()
+        store.syncContext(reviewID: "rv_1", revision: 1)
+
+        let sa = store.session(for: "a")
+        let sb = store.session(for: "b")
+        store.prepare(session: sa, targetKey: "ka", localURL: nil, looping: false, onToggleLoop: { _ in }) { makeTestLoader(lease: book.makeLease()) }
+        store.prepare(session: sb, targetKey: "kb", localURL: nil, looping: false, onToggleLoop: { _ in }) { makeTestLoader(lease: book.makeLease()) }
+        sa.playback.streamLoader?.lease?.setPlaying(true)
+        sb.playback.streamLoader?.lease?.setPlaying(true)
+
+        // 첫 동일 컨텍스트 재호출은 유지
+        store.syncContext(reviewID: "rv_1", revision: 1)
+        #expect(store.liveSessionIDs == Set(["a", "b"]))
+
+        // 다른 수정본으로 바뀌면 모두 정리
+        store.syncContext(reviewID: "rv_1", revision: 2)
+        #expect(store.liveSessionIDs.isEmpty)
+        #expect(book.begins == 2)
+        #expect(book.ends == 2)
     }
 }
 

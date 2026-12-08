@@ -19,12 +19,7 @@ final class iOSReviewDraftState {
     var selectedMediaID: String?
     var selectedRevision: Int?
     var loopPlaybackOverride: Bool?
-    var isMediaCurrentlyPlaying = false
-    var shouldAutoplayOnMediaSwitch = false
     var isFullScreenGallery = false
-    var handoffMediaID: String?
-    var handoffTime: TimeInterval?
-    var handoffWasPlaying = false
 
     var pendingSeekMediaID: String?
     var pendingSeekTime: Double?
@@ -54,12 +49,7 @@ final class iOSReviewDraftState {
             selectedMediaID = item.inspectableMedia.first?.id
             selectedRevision = nil
             loopPlaybackOverride = nil
-            isMediaCurrentlyPlaying = false
-            shouldAutoplayOnMediaSwitch = false
             isFullScreenGallery = false
-            handoffMediaID = nil
-            handoffTime = nil
-            handoffWasPlaying = false
         }
         if let draft = item.draft, draft.revision == item.revision {
             baseVersion = draft.version
@@ -123,10 +113,9 @@ final class iOSReviewDraftState {
         loopPlaybackOverride ?? ((media.durationSeconds ?? .infinity) <= 15)
     }
 
-    /// 현재 재생 중이었다면 다른 후보·첨부로 옮겨도 자연스럽게 재생을 이어 간다.
+    /// 선택한 후보·첨부로 전환한다.
     func selectMedia(_ mediaID: String) {
         guard selectedMediaID != mediaID else { return }
-        shouldAutoplayOnMediaSwitch = isMediaCurrentlyPlaying
         selectedMediaID = mediaID
     }
 

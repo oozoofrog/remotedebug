@@ -262,7 +262,11 @@ struct ReviewMediaViewerSection: View {
     let revision: Int?
     @Bindable var draft: iOSReviewDraftState
     @Bindable var share: ReviewShareCoordinator
+    var playbackStore: ReviewPlaybackStore
+    var zoomNamespace: Namespace.ID? = nil
     var allowsFullScreen: Bool = true
+    var preferredMediaHeight: CGFloat? = nil
+    var showsInlineShareBar: Bool = true
 
     private var effectiveRevision: Int { revision ?? item.revision }
     private var mediaTaskID: String { "\(item.id)-\(media.id)-\(media.sha256)-\(effectiveRevision)" }
@@ -294,15 +298,32 @@ struct ReviewMediaViewerSection: View {
             } else {
                 switch media.kind {
                 case .video, .audio:
-                    ReviewPlayableSection(model: model, item: item, media: media, revision: revision, draft: draft)
+                    ReviewPlayableSection(
+                        model: model,
+                        item: item,
+                        media: media,
+                        revision: revision,
+                        draft: draft,
+                        playbackStore: playbackStore,
+                        preferredHeight: preferredMediaHeight,
+                        zoomNamespace: zoomNamespace
+                    )
                 case .image:
-                    ReviewImageSection(model: model, item: item, media: media, revision: revision, draft: draft)
+                    ReviewImageSection(
+                        model: model,
+                        item: item,
+                        media: media,
+                        revision: revision,
+                        draft: draft,
+                        preferredHeight: preferredMediaHeight,
+                        zoomNamespace: zoomNamespace
+                    )
                 case .document where media.isPDF:
-                    ReviewPDFSection(model: model, item: item, media: media, revision: revision, draft: draft)
+                    ReviewPDFSection(model: model, item: item, media: media, revision: revision, draft: draft, preferredHeight: preferredMediaHeight)
                 case .document, .subtitle:
-                    ReviewTextSection(model: model, item: item, media: media, revision: revision, draft: draft)
+                    ReviewTextSection(model: model, item: item, media: media, revision: revision, draft: draft, preferredHeight: preferredMediaHeight)
                 case .webBundle:
-                    ReviewBundleSection(model: model, item: item, media: media, revision: revision)
+                    ReviewBundleSection(model: model, item: item, media: media, revision: revision, preferredHeight: preferredMediaHeight)
                 case .file:
                     ReviewGenericFileSection(model: model, item: item, media: media, revision: revision)
                 }
@@ -326,79 +347,81 @@ struct ReviewMediaViewerSection: View {
                         }
                     }
                 }
-                ScrollView(.horizontal) {
-                    HStack(spacing: 10) {
-                        Button {
-                            Task {
-                                await share.shareSingle(
-                                    model: model,
-                                    item: item,
-                                    media: media,
-                                    revision: revision,
-                                    anchor: .mediaFooter
-                                )
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                if share.activeOperation == "single-\(media.id)" {
-                                    ProgressView().controlSize(.mini)
-                                } else {
-                                    Image(systemName: "square.and.arrow.up")
-                                }
-                                Text("공유")
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(share.isBusy)
-                        .background {
-                            ActivityShareAnchor(request: $share.request, anchor: .mediaFooter)
-                        }
-
-                        Button {
-                            Task {
-                                await share.saveToFiles(model: model, item: item, media: media, revision: revision)
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                if share.activeOperation == "save-\(media.id)" {
-                                    ProgressView().controlSize(.mini)
-                                } else {
-                                    Image(systemName: "folder.badge.plus")
-                                }
-                                Text("파일 탭에 보관")
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(share.isBusy)
-
-                        if media.kind != .webBundle && media.kind != .video && media.kind != .audio {
+                if showsInlineShareBar {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 10) {
                             Button {
                                 Task {
-                                    await share.openQuickLook(model: model, item: item, media: media, revision: revision)
+                                    await share.shareSingle(
+                                        model: model,
+                                        item: item,
+                                        media: media,
+                                        revision: revision,
+                                        anchor: .mediaFooter
+                                    )
                                 }
                             } label: {
-                                Label("빠른 보기", systemImage: "eye")
+                                HStack(spacing: 4) {
+                                    if share.activeOperation == "single-\(media.id)" {
+                                        ProgressView().controlSize(.mini)
+                                    } else {
+                                        Image(systemName: "square.and.arrow.up")
+                                    }
+                                    Text("공유")
+                                }
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                             .disabled(share.isBusy)
-                        }
+                            .background {
+                                ActivityShareAnchor(request: $share.request, anchor: .mediaFooter)
+                            }
 
-                        if allowsFullScreen && item.inspectableMedia.count > 1
-                            && media.kind != .video && media.kind != .image {
                             Button {
-                                draft.isFullScreenGallery = true
+                                Task {
+                                    await share.saveToFiles(model: model, item: item, media: media, revision: revision)
+                                }
                             } label: {
-                                Label("전체 화면", systemImage: "arrow.up.left.and.arrow.down.right")
+                                HStack(spacing: 4) {
+                                    if share.activeOperation == "save-\(media.id)" {
+                                        ProgressView().controlSize(.mini)
+                                    } else {
+                                        Image(systemName: "folder.badge.plus")
+                                    }
+                                    Text("파일 탭에 보관")
+                                }
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
+                            .disabled(share.isBusy)
+
+                            if media.kind != .webBundle && media.kind != .video && media.kind != .audio {
+                                Button {
+                                    Task {
+                                        await share.openQuickLook(model: model, item: item, media: media, revision: revision)
+                                    }
+                                } label: {
+                                    Label("빠른 보기", systemImage: "eye")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(share.isBusy)
+                            }
+
+                            if allowsFullScreen && item.inspectableMedia.count > 1
+                                && media.kind != .video && media.kind != .image {
+                                Button {
+                                    draft.isFullScreenGallery = true
+                                } label: {
+                                    Label("전체 화면", systemImage: "arrow.up.left.and.arrow.down.right")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
                         }
                     }
+                    .scrollIndicators(.hidden)
                 }
-                .scrollIndicators(.hidden)
             }
         }
         .id(mediaTaskID)
@@ -420,16 +443,14 @@ private struct ReviewPlayableSection: View {
     let media: ReviewMedia
     let revision: Int?
     @Bindable var draft: iOSReviewDraftState
+    var playbackStore: ReviewPlaybackStore
+    var preferredHeight: CGFloat? = nil
+    var zoomNamespace: Namespace.ID? = nil
 
-    @State private var playback = MediaPlayback()
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var cues: [WebVTT.Cue] = []
-    @State private var subtitleError: String?
-    @State private var showsCaptions = true
-    /// 재생을 준비한 `taskKey`. 전체 화면에서 돌아올 때 다시 연결한다.
-    @State private var preparedKey: String?
-    @State private var subtitlesKey: String?
 
+    private var session: ReviewPlaybackStore.Session { playbackStore.session(for: media.id) }
+    private var playback: MediaPlayback { session.playback }
     private var taskKey: String { "\(item.id)-\(media.id)-\(media.sha256)-\(revision ?? item.revision)" }
     private var current: TimeInterval { playback.current }
     private var saveState: ReviewMediaState? { model.reviewMediaState(for: item, media: media, revision: revision) }
@@ -447,14 +468,16 @@ private struct ReviewPlayableSection: View {
                 InlineVideoOverlayPlayer(
                     playback: playback,
                     source: isSaved ? .local : .streaming,
-                    cues: cues,
-                    showsCaptions: $showsCaptions,
+                    cues: session.cues,
+                    showsCaptions: Binding(get: { session.showsCaptions }, set: { session.showsCaptions = $0 }),
                     isFullScreen: Binding(
                         get: { draft.isFullScreenGallery },
                         set: { opening in if opening { openGallery() } }
                     ),
                     fullScreenAccessibilityID: "review.video.fullscreen",
-                    height: MediaHeight.video.value(compact: 260, for: sizeClass),
+                    height: preferredHeight ?? MediaHeight.video.value(compact: 260, for: sizeClass),
+                    zoomNamespace: zoomNamespace,
+                    zoomSourceID: media.id,
                     retry: retry
                 ) {
                     overlaySaveControl
@@ -494,13 +517,13 @@ private struct ReviewPlayableSection: View {
                     }
                 }
             }
-            if !cues.isEmpty {
+            if !session.cues.isEmpty {
                 if media.kind == .audio {
-                    Toggle("자막 겹쳐 보기", isOn: $showsCaptions)
+                    Toggle("자막 겹쳐 보기", isOn: Binding(get: { session.showsCaptions }, set: { session.showsCaptions = $0 }))
                 }
-                DisclosureGroup("자막 \(String(cues.count))줄") {
+                DisclosureGroup("자막 \(String(session.cues.count))줄") {
                     LazyVStack(alignment: .leading, spacing: 6) {
-                        ForEach(cues) { cue in
+                        ForEach(session.cues) { cue in
                             Button { playback.seek(to: cue.start) } label: {
                                 HStack(alignment: .top, spacing: 8) {
                                     Text("\(WebVTT.format(cue.start)) → \(WebVTT.format(cue.end))")
@@ -514,43 +537,22 @@ private struct ReviewPlayableSection: View {
                     }
                 }
             }
-            if let subtitleError { Text(subtitleError).font(.footnote).foregroundStyle(.orange) }
+            if let subtitleError = session.subtitleError { Text(subtitleError).font(.footnote).foregroundStyle(.orange) }
         }
         .task(id: taskKey) { await prepare() }
         .onChange(of: saveState) { _, state in
             // 저장을 마치면 같은 위치·재생 상태로 저장된 파일로 바꾸고 스트림과 VPN 임대를 놓는다.
-            if case .ready(let url) = state, playback.source == .streaming {
-                playback.switchToLocal(url)
-            }
-        }
-        .onChange(of: playback.isPlaying, initial: true) { _, playing in
-            if !draft.isFullScreenGallery {
-                draft.isMediaCurrentlyPlaying = playing
-            }
-        }
-        .onChange(of: draft.isFullScreenGallery) { _, isOpen in
-            if !isOpen {
-                Task { await prepare(force: true) }
+            if case .ready(let url) = state {
+                playbackStore.handleSavedURL(url, for: media.id, targetKey: taskKey)
             }
         }
         .onChange(of: draft.pendingSeekTime) { _, seek in
-            guard let seek, draft.pendingSeekMediaID == nil || draft.pendingSeekMediaID == media.id else { return }
-            playback.seek(to: seek, precise: true)
-            draft.pendingSeekTime = nil
-            draft.pendingSeekMediaID = nil
-        }
-        .onDisappear {
-            playback.stop()
-            preparedKey = nil
+            applyPendingSeekIfNeeded(seek)
         }
     }
 
     private func openGallery() {
-        draft.handoffMediaID = media.id
-        draft.handoffTime = playback.current
-        draft.handoffWasPlaying = playback.isPlaying
-        playback.stop()
-        preparedKey = nil
+        playbackStore.enterFullScreen(mediaID: media.id)
         draft.isFullScreenGallery = true
     }
 
@@ -612,8 +614,8 @@ private struct ReviewPlayableSection: View {
             } else {
                 ProgressView().frame(maxHeight: .infinity)
             }
-            if showsCaptions, playback.player != nil, playback.failure == nil {
-                let text = WebVTT.active(cues, at: current).map(\.text).joined(separator: "\n")
+            if session.showsCaptions, playback.player != nil, playback.failure == nil {
+                let text = WebVTT.active(session.cues, at: current).map(\.text).joined(separator: "\n")
                 if !text.isEmpty {
                     Text(text)
                         .font(.callout.weight(.semibold)).foregroundStyle(.white).multilineTextAlignment(.center)
@@ -624,7 +626,7 @@ private struct ReviewPlayableSection: View {
                 }
             }
         }
-        .frame(height: cues.isEmpty ? 90 : 140)
+        .frame(height: session.cues.isEmpty ? 90 : 140)
         .frame(maxWidth: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
@@ -634,54 +636,50 @@ private struct ReviewPlayableSection: View {
     }
 
     /// 저장된 파일이 있으면 그것을, 없으면 Mac에서 바로 스트리밍해 재생을 준비한다.
-    /// 전체 화면 갤러리가 열려 있는 동안에는 이중 플레이어·임대를 만들지 않는다.
+    /// 이미 준비된 세션이면 `AVPlayer`와 스트림 임대를 그대로 유지한다.
     private func prepare(force: Bool = false) async {
-        guard !draft.isFullScreenGallery else {
-            playback.stop()
-            preparedKey = nil
-            return
+        let currentSession = session
+        playbackStore.prepare(
+            session: currentSession,
+            targetKey: taskKey,
+            localURL: model.cachedReviewMediaURL(for: item, media: media, revision: revision),
+            looping: draft.effectiveLooping(for: media),
+            onToggleLoop: { enabled in
+                draft.loopPlaybackOverride = enabled
+                playbackStore.setLoopAll(enabled)
+            },
+            force: force
+        ) {
+            let target = MediaStreamTarget.reviewMedia(reviewID: item.id, revision: apiRevision, media: media)
+            return MediaStreamLoader.make(model: model, target: target)
         }
-        if force || preparedKey != taskKey || playback.player == nil {
-            playback.stop()
-            cues = []
-            subtitleError = nil
-            subtitlesKey = nil
-            playback.setLooping(draft.effectiveLooping(for: media))
-            playback.onUserToggleLoop = { draft.loopPlaybackOverride = $0 }
-            if let local = model.cachedReviewMediaURL(for: item, media: media, revision: revision) {
-                playback.playLocal(local)
-            } else {
-                let target = MediaStreamTarget.reviewMedia(reviewID: item.id, revision: apiRevision, media: media)
-                playback.stream(MediaStreamLoader.make(model: model, target: target))
-            }
-            preparedKey = taskKey
-            if draft.handoffMediaID == media.id {
-                let seekTime = draft.handoffTime
-                let resume = draft.handoffWasPlaying
-                draft.handoffMediaID = nil
-                draft.handoffTime = nil
-                draft.handoffWasPlaying = false
-                if let seekTime, seekTime > 0 { playback.seek(to: seekTime, precise: true) }
-                if resume { playback.play() }
-            } else if draft.shouldAutoplayOnMediaSwitch {
-                draft.shouldAutoplayOnMediaSwitch = false
-                playback.play()
-            }
+        if playbackStore.consumeAutoplayIfPending(for: media.id) {
+            currentSession.playback.play()
         }
-        guard subtitlesKey != taskKey else { return }
+        applyPendingSeekIfNeeded(draft.pendingSeekTime)
+        guard currentSession.subtitlesKey != taskKey else { return }
+        currentSession.cues = []
+        currentSession.subtitleError = nil
         if let subtitle = item.subtitles(for: media).first {
             await model.loadReviewMedia(item, subtitle, revision: revision)
             if case .ready(let url) = model.reviewMediaState(for: item, media: subtitle, revision: revision) {
-                do { cues = try WebVTT.parse(String(contentsOf: url, encoding: .utf8)) }
-                catch { subtitleError = String(localized: "자막을 읽지 못했습니다(WEBVTT 파일이 아닙니다).") }
+                do { currentSession.cues = try WebVTT.parse(String(contentsOf: url, encoding: .utf8)) }
+                catch { currentSession.subtitleError = String(localized: "자막을 읽지 못했습니다(WEBVTT 파일이 아닙니다).") }
             }
         }
-        if !Task.isCancelled { subtitlesKey = taskKey }
+        if !Task.isCancelled { currentSession.subtitlesKey = taskKey }
     }
 
     /// 최신 수정본이면 `nil`. `loadReviewMedia`가 API에 보내는 값과 같다.
     private var apiRevision: Int? {
         (revision == nil || revision == item.revision) ? nil : revision
+    }
+
+    private func applyPendingSeekIfNeeded(_ seek: TimeInterval?) {
+        guard let seek, draft.pendingSeekMediaID == nil || draft.pendingSeekMediaID == media.id else { return }
+        session.playback.seek(to: seek, precise: true)
+        draft.pendingSeekTime = nil
+        draft.pendingSeekMediaID = nil
     }
 
     /// 스트리밍은 그대로 두고 전체 파일을 받아 SHA-256을 확인한 뒤 캐시에 둔다.
@@ -746,6 +744,8 @@ private struct ReviewImageSection: View {
     let media: ReviewMedia
     let revision: Int?
     @Bindable var draft: iOSReviewDraftState
+    var preferredHeight: CGFloat? = nil
+    var zoomNamespace: Namespace.ID? = nil
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var pinMode = false
@@ -838,9 +838,11 @@ private struct ReviewImageSection: View {
                     }
                 }
             }
-            .frame(height: MediaHeight.image.value(compact: 260, for: sizeClass))
+            .frame(height: preferredHeight ?? MediaHeight.image.value(compact: 260, for: sizeClass))
             .frame(maxWidth: .infinity)
             .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .modifier(ZoomTransitionSourceModifier(id: interactive && compareRevision == nil ? target.id : nil, namespace: zoomNamespace))
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
                 guard interactive, !pinMode else { return }
@@ -943,6 +945,7 @@ private struct ReviewPDFSection: View {
     let media: ReviewMedia
     let revision: Int?
     @Bindable var draft: iOSReviewDraftState
+    var preferredHeight: CGFloat? = nil
 
     @State private var currentPage = 1
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -953,7 +956,7 @@ private struct ReviewPDFSection: View {
         VStack(alignment: .leading, spacing: 8) {
             if case .ready(let url) = model.reviewMediaState(for: item, media: media, revision: revision) {
                 iOSPDFKitView(url: url, currentPage: $currentPage, totalPages: $totalPages, jumpPage: $draft.pendingJumpPage, mediaID: media.id, jumpMediaID: $draft.pendingJumpMediaID)
-                    .frame(height: MediaHeight.document.value(compact: 440, for: sizeClass))
+                    .frame(height: preferredHeight ?? MediaHeight.document.value(compact: 440, for: sizeClass))
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 HStack {
                     Text("\(String(currentPage)) / \(String(max(1, totalPages)))쪽")
@@ -1046,6 +1049,7 @@ private struct ReviewTextSection: View {
     let media: ReviewMedia
     let revision: Int?
     @Bindable var draft: iOSReviewDraftState
+    var preferredHeight: CGFloat? = nil
 
     @State private var text = ""
     @State private var diffLines: [ReviewDiffLine] = []
@@ -1092,7 +1096,7 @@ private struct ReviewTextSection: View {
                         }
                     }
                 }
-                .frame(maxHeight: 360)
+                .frame(maxHeight: preferredHeight ?? 360)
                 .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             } else {
                 let lines = text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -1119,7 +1123,7 @@ private struct ReviewTextSection: View {
                         }
                         .padding(.vertical, 4)
                     }
-                    .frame(maxHeight: 360)
+                    .frame(maxHeight: preferredHeight ?? 360)
                     .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                     .onChange(of: draft.pendingHighlightLine) { _, target in
                         guard let target, draft.pendingHighlightMediaID == nil || draft.pendingHighlightMediaID == media.id else { return }
@@ -1156,6 +1160,7 @@ private struct ReviewBundleSection: View {
     let item: ReviewItem
     let media: ReviewMedia
     let revision: Int?
+    var preferredHeight: CGFloat? = nil
 
     @State private var resolved: (rootURL: URL, entryURL: URL)?
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -1176,7 +1181,7 @@ private struct ReviewBundleSection: View {
                     extraBlockedHosts: model.host.map { [$0.fqdn] } ?? []
                 )
                 .id(resolved.rootURL)
-                .frame(height: MediaHeight.document.value(compact: 440, for: sizeClass))
+                .frame(height: preferredHeight ?? MediaHeight.document.value(compact: 440, for: sizeClass))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             } else {
                 ProgressView("웹 번들 준비 중…").frame(maxWidth: .infinity, minHeight: 200)
@@ -1255,13 +1260,14 @@ struct ReviewFullScreenGallery: View {
     let mediaList: [ReviewMedia]
     let revision: Int?
     @Bindable var draft: iOSReviewDraftState
+    var playbackStore: ReviewPlaybackStore
+    var usesZoomTransition: Bool = false
     let onClose: () -> Void
 
     @State private var currentMediaID: String
-    @State private var hudVisible = true
+    @State private var hud = VideoOverlayHUDState()
     @State private var orientationToken: UUID?
     @State private var isZoomedImage = false
-    @State private var registeredStop: (id: String, action: () -> Void)?
     @State private var share = ReviewShareCoordinator()
 
     init(
@@ -1270,6 +1276,8 @@ struct ReviewFullScreenGallery: View {
         mediaList: [ReviewMedia],
         revision: Int?,
         draft: iOSReviewDraftState,
+        playbackStore: ReviewPlaybackStore,
+        usesZoomTransition: Bool = false,
         onClose: @escaping () -> Void
     ) {
         self.model = model
@@ -1277,6 +1285,8 @@ struct ReviewFullScreenGallery: View {
         self.mediaList = mediaList
         self.revision = revision
         self.draft = draft
+        self.playbackStore = playbackStore
+        self.usesZoomTransition = usesZoomTransition
         self.onClose = onClose
         let initial = draft.selectedMediaID.flatMap { id in mediaList.contains { $0.id == id } ? id : nil }
             ?? mediaList.first?.id
@@ -1308,7 +1318,7 @@ struct ReviewFullScreenGallery: View {
                 Button("닫기", action: close)
                     .buttonStyle(.borderedProminent)
             } else {
-                TabView(selection: $currentMediaID) {
+                let pager = TabView(selection: $currentMediaID) {
                     ForEach(mediaList) { media in
                         pageView(for: media)
                             .tag(media.id)
@@ -1316,17 +1326,22 @@ struct ReviewFullScreenGallery: View {
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 .ignoresSafeArea()
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 45).onEnded { value in
-                        guard !isZoomedImage,
-                              value.translation.height > 110,
-                              abs(value.translation.height) > abs(value.translation.width) * 1.6 else { return }
-                        close()
-                    }
-                )
+
+                if usesZoomTransition {
+                    pager
+                } else {
+                    pager.simultaneousGesture(
+                        DragGesture(minimumDistance: 45).onEnded { value in
+                            guard !isZoomedImage,
+                                  value.translation.height > 110,
+                                  abs(value.translation.height) > abs(value.translation.width) * 1.6 else { return }
+                            close()
+                        }
+                    )
+                }
             }
 
-            if hudVisible {
+            if hud.isVisible {
                 VStack(spacing: 0) {
                     galleryTopBar
                     Spacer(minLength: 0)
@@ -1339,21 +1354,26 @@ struct ReviewFullScreenGallery: View {
         .modifier(ReviewSharePresenter(share: share))
         .hideSystemStatusBar()
         .persistentSystemOverlays(.hidden)
-        .animation(.easeInOut(duration: 0.2), value: hudVisible)
+        .animation(.easeInOut(duration: 0.2), value: hud.isVisible)
         .onAppear {
+            playbackStore.enterFullScreen(mediaID: currentMediaID)
             if orientationToken == nil {
                 orientationToken = VideoOrientationLock.shared.beginFullscreen()
             }
         }
         .onDisappear {
-            if let registeredStop, registeredStop.id == currentMediaID {
-                registeredStop.action()
-            }
+            hud.cancel()
+            playbackStore.exitFullScreen(activeMediaID: currentMediaID)
             releaseOrientation()
         }
         .onChange(of: currentMediaID) { _, nextID in
             isZoomedImage = false
+            playbackStore.selectFullScreenMedia(nextID)
             draft.selectedMediaID = nextID
+            if mediaList.first(where: { $0.id == nextID })?.kind != .video {
+                hud.cancel()
+                hud.isVisible = true
+            }
         }
     }
 
@@ -1368,11 +1388,9 @@ struct ReviewFullScreenGallery: View {
                 media: media,
                 revision: revision,
                 draft: draft,
+                playbackStore: playbackStore,
                 isActive: isActive,
-                hudVisible: $hudVisible,
-                registerStopHandler: { handler in
-                    registeredStop = (media.id, handler)
-                }
+                hud: hud
             )
         case .image:
             ReviewFullScreenImagePage(
@@ -1382,7 +1400,10 @@ struct ReviewFullScreenGallery: View {
                 revision: revision,
                 isActive: isActive,
                 isZoomed: $isZoomedImage,
-                onSingleTap: { hudVisible.toggle() }
+                onSingleTap: {
+                    hud.cancel()
+                    hud.isVisible.toggle()
+                }
             )
         case .audio:
             ReviewFullScreenAudioPage(
@@ -1391,10 +1412,8 @@ struct ReviewFullScreenGallery: View {
                 media: media,
                 revision: revision,
                 draft: draft,
-                isActive: isActive,
-                registerStopHandler: { handler in
-                    registeredStop = (media.id, handler)
-                }
+                playbackStore: playbackStore,
+                isActive: isActive
             )
         default:
             ScrollView {
@@ -1405,6 +1424,7 @@ struct ReviewFullScreenGallery: View {
                     revision: revision,
                     draft: draft,
                     share: share,
+                    playbackStore: playbackStore,
                     allowsFullScreen: false
                 )
                 .padding()
@@ -1414,9 +1434,6 @@ struct ReviewFullScreenGallery: View {
                 .padding(.top, 72)
                 .padding(.bottom, 100)
                 .frame(maxWidth: .infinity)
-            }
-            .onAppear {
-                if isActive { registeredStop = nil }
             }
         }
     }
@@ -1598,10 +1615,50 @@ struct ReviewFullScreenGallery: View {
                 .keyboardShortcut(.leftArrow, modifiers: .command)
             Button("다음 첨부") { stepPage(1) }
                 .keyboardShortcut(.rightArrow, modifiers: .command)
+            Button("재생 / 일시 정지") {
+                guard let kind = currentMedia?.kind, kind == .video || kind == .audio,
+                      let session = playbackStore.existingSession(for: currentMediaID) else { return }
+                session.playback.togglePlay()
+                if kind == .video {
+                    hud.userInteracted(isPlaying: session.playback.isPlaying, isBlocked: isVideoBlocked(session.playback))
+                }
+            }
+            .keyboardShortcut(.space, modifiers: [])
+            Button("10초 뒤로") {
+                guard currentMedia?.kind == .video, let session = playbackStore.existingSession(for: currentMediaID) else { return }
+                skipActiveVideo(session.playback, delta: -MediaFullScreenPlayer<EmptyView>.skipInterval)
+            }
+            .keyboardShortcut(.leftArrow, modifiers: [])
+            Button("10초 앞으로") {
+                guard currentMedia?.kind == .video, let session = playbackStore.existingSession(for: currentMediaID) else { return }
+                skipActiveVideo(session.playback, delta: MediaFullScreenPlayer<EmptyView>.skipInterval)
+            }
+            .keyboardShortcut(.rightArrow, modifiers: [])
+            Button("반복 재생") {
+                guard let kind = currentMedia?.kind, kind == .video || kind == .audio,
+                      let session = playbackStore.existingSession(for: currentMediaID) else { return }
+                session.playback.toggleLoop()
+                if kind == .video {
+                    hud.userInteracted(isPlaying: session.playback.isPlaying, isBlocked: isVideoBlocked(session.playback))
+                }
+            }
+            .keyboardShortcut("l", modifiers: [])
         }
         .opacity(0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func isVideoBlocked(_ playback: MediaPlayback) -> Bool {
+        playback.player == nil || playback.isBuffering || playback.failure != nil
+    }
+
+    private func skipActiveVideo(_ playback: MediaPlayback, delta: TimeInterval) {
+        guard playback.player != nil else { return }
+        var target = max(0, playback.current + delta)
+        if let duration = playback.duration { target = min(target, duration) }
+        playback.seek(to: target)
+        hud.userInteracted(isPlaying: playback.isPlaying, isBlocked: isVideoBlocked(playback))
     }
 
     private func stepPage(_ delta: Int) {
@@ -1613,10 +1670,8 @@ struct ReviewFullScreenGallery: View {
     }
 
     private func close() {
-        if let registeredStop, registeredStop.id == currentMediaID {
-            registeredStop.action()
-        }
-        registeredStop = nil
+        hud.cancel()
+        playbackStore.exitFullScreen(activeMediaID: currentMediaID)
         draft.selectedMediaID = currentMediaID
         releaseOrientation()
         onClose()
@@ -1635,25 +1690,22 @@ private struct ReviewFullScreenVideoPage: View {
     let media: ReviewMedia
     let revision: Int?
     @Bindable var draft: iOSReviewDraftState
+    var playbackStore: ReviewPlaybackStore
     let isActive: Bool
-    @Binding var hudVisible: Bool
-    let registerStopHandler: (@escaping () -> Void) -> Void
+    var hud: VideoOverlayHUDState
 
-    @State private var playback = MediaPlayback()
-    @State private var cues: [WebVTT.Cue] = []
-    @State private var showsCaptions = true
     @State private var gravity: AVLayerVideoGravity = .resizeAspect
-    @State private var isScrubbing = false
-    @State private var scrubbingTime: TimeInterval?
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
-    private var activeTaskKey: String { "\(item.id)-\(media.id)-\(media.sha256)-\(revision ?? item.revision)-\(isActive)" }
+    private var session: ReviewPlaybackStore.Session { playbackStore.session(for: media.id) }
+    private var playback: MediaPlayback { session.playback }
+    private var targetKey: String { "\(item.id)-\(media.id)-\(media.sha256)-\(revision ?? item.revision)" }
+    private var activeTaskKey: String { "\(targetKey)-\(isActive)" }
     private var saveState: ReviewMediaState? { model.reviewMediaState(for: item, media: media, revision: revision) }
     private var apiRevision: Int? { (revision == nil || revision == item.revision) ? nil : revision }
 
-    private var isSaved: Bool {
-        if playback.source == .local { return true }
-        if case .ready = saveState { return true }
-        return false
+    private var isBlocked: Bool {
+        playback.player == nil || playback.isBuffering || playback.failure != nil || voiceOverEnabled
     }
 
     var body: some View {
@@ -1665,189 +1717,121 @@ private struct ReviewFullScreenVideoPage: View {
                 ProgressView().tint(.white)
             }
 
-            if showsCaptions, playback.failure == nil {
-                let text = WebVTT.active(cues, at: playback.current).map(\.text).joined(separator: "\n")
-                if !text.isEmpty {
-                    VStack {
-                        Spacer(minLength: 0)
-                        Text(text)
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, hudVisible ? 120 : 20)
-                    .allowsHitTesting(false)
+            if session.showsCaptions, playback.failure == nil {
+                VStack {
+                    Spacer(minLength: 0)
+                    VideoCaptionText(cues: session.cues, time: playback.current, font: .title3.weight(.semibold))
                 }
+                .padding(.horizontal, 24)
+                .padding(.bottom, hud.isVisible ? 120 : 20)
+                .allowsHitTesting(false)
             }
 
-            if hudVisible, playback.failure == nil {
+            if hud.isVisible, playback.failure == nil {
                 ZStack {
                     HStack(spacing: 36) {
-                        Button { skip(-10) } label: {
-                            Image(systemName: "gobackward.10")
-                                .font(.title2.weight(.semibold))
-                                .frame(width: 48, height: 48)
+                        OverlayIconButton(systemImage: "gobackward.10", label: "10초 뒤로", size: 48, font: .title2) {
+                            skip(-MediaFullScreenPlayer<EmptyView>.skipInterval)
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.5), radius: 2)
                         .disabled(playback.player == nil)
 
-                        Button { playback.togglePlay() } label: {
-                            ZStack {
-                                Circle().fill(.black.opacity(0.5))
-                                if playback.player == nil || playback.isBuffering {
-                                    ProgressView().tint(.white)
-                                } else {
-                                    Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
-                                        .font(.title)
-                                        .foregroundStyle(.white)
-                                }
-                            }
-                            .frame(width: 64, height: 64)
+                        OverlayPlayButton(playback: playback, size: 64) {
+                            playback.togglePlay()
+                            interacted()
                         }
-                        .buttonStyle(.plain)
-                        .disabled(playback.player == nil)
 
-                        Button { skip(10) } label: {
-                            Image(systemName: "goforward.10")
-                                .font(.title2.weight(.semibold))
-                                .frame(width: 48, height: 48)
+                        OverlayIconButton(systemImage: "goforward.10", label: "10초 앞으로", size: 48, font: .title2) {
+                            skip(MediaFullScreenPlayer<EmptyView>.skipInterval)
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.5), radius: 2)
                         .disabled(playback.player == nil)
                     }
 
                     VStack {
                         Spacer(minLength: 0)
-                        HStack(spacing: 10) {
-                            Text(MediaTransportControls.label(scrubbingTime ?? playback.current))
-                            Slider(
-                                value: Binding(get: { scrubbingTime ?? playback.current }, set: { val in
-                                    if isScrubbing { scrubbingTime = val } else { playback.seek(to: val) }
-                                }),
-                                in: 0...max(playback.duration ?? 0, 0.1),
-                                onEditingChanged: { editing in
-                                    isScrubbing = editing
-                                    if !editing, let target = scrubbingTime {
-                                        playback.seek(to: target)
-                                        scrubbingTime = nil
-                                    }
-                                }
-                            )
-                            .tint(.white)
-                            .disabled(playback.duration == nil)
-                            Text(playback.duration.map(MediaTransportControls.label) ?? "--:--")
-                            RepeatToggleButton(playback: playback) {}
-                            if !cues.isEmpty {
-                                Button {
-                                    showsCaptions.toggle()
-                                } label: {
-                                    Image(systemName: showsCaptions ? "captions.bubble.fill" : "captions.bubble")
-                                        .font(.body.weight(.semibold))
-                                        .frame(width: 36, height: 36)
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(.white)
+                        HStack(spacing: 4) {
+                            VideoScrubBar(playback: playback, hud: hud, isBlocked: isBlocked)
+                            RepeatToggleButton(playback: playback, interacted: interacted)
+                            if !session.cues.isEmpty {
+                                CaptionsToggleButton(
+                                    showsCaptions: Binding(get: { session.showsCaptions }, set: { session.showsCaptions = $0 }),
+                                    interacted: interacted
+                                )
                             }
                         }
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, 12)
                         .padding(.bottom, 12)
                     }
                 }
             }
 
             if let failure = playback.failure {
-                VStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.title3).foregroundStyle(.orange)
-                    Text(failure).font(.footnote).foregroundStyle(.white).multilineTextAlignment(.center)
-                    Button("다시 시도") { Task { await activate() } }
-                        .buttonStyle(.borderedProminent)
+                VideoErrorCard(message: failure) {
+                    Task { await prepare(force: true) }
                 }
-                .padding(14)
-                .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
             }
         }
         .ignoresSafeArea()
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
             gravity = gravity == .resizeAspect ? .resizeAspectFill : .resizeAspect
+            interacted()
         }
         .onTapGesture {
             guard playback.failure == nil else { return }
-            hudVisible.toggle()
+            hud.toggle(isPlaying: playback.isPlaying, isBlocked: isBlocked)
         }
         .task(id: activeTaskKey) {
-            if isActive {
-                await activate()
-            } else {
-                deactivate()
-            }
+            guard isActive else { return }
+            await prepare()
+            syncHUD()
         }
         .onChange(of: saveState) { _, state in
-            if isActive, case .ready(let url) = state, playback.source == .streaming {
-                playback.switchToLocal(url)
+            if isActive, case .ready(let url) = state {
+                playbackStore.handleSavedURL(url, for: media.id, targetKey: targetKey)
             }
         }
-        .onChange(of: playback.isPlaying) { _, playing in
-            if isActive { draft.isMediaCurrentlyPlaying = playing }
-        }
-        .onDisappear {
-            playback.stop()
-        }
+        .onChange(of: playback.isPlaying) { syncHUD() }
+        .onChange(of: isBlocked) { syncHUD() }
     }
 
-    private func activate() async {
-        playback.stop()
-        cues = []
-        playback.setLooping(draft.effectiveLooping(for: media))
-        playback.onUserToggleLoop = { draft.loopPlaybackOverride = $0 }
-        if let local = model.cachedReviewMediaURL(for: item, media: media, revision: revision) {
-            playback.playLocal(local)
-        } else {
+    private func prepare(force: Bool = false) async {
+        let currentSession = session
+        playbackStore.prepare(
+            session: currentSession,
+            targetKey: targetKey,
+            localURL: model.cachedReviewMediaURL(for: item, media: media, revision: revision),
+            looping: draft.effectiveLooping(for: media),
+            onToggleLoop: { enabled in
+                draft.loopPlaybackOverride = enabled
+                playbackStore.setLoopAll(enabled)
+            },
+            force: force
+        ) {
             let target = MediaStreamTarget.reviewMedia(reviewID: item.id, revision: apiRevision, media: media)
-            playback.stream(MediaStreamLoader.make(model: model, target: target))
+            return MediaStreamLoader.make(model: model, target: target)
         }
-        registerStopHandler {
-            draft.handoffMediaID = media.id
-            draft.handoffTime = playback.current
-            draft.handoffWasPlaying = playback.isPlaying
-            playback.stop()
-        }
-        if draft.handoffMediaID == media.id {
-            let seekTime = draft.handoffTime
-            let resume = draft.handoffWasPlaying
-            draft.handoffMediaID = nil
-            draft.handoffTime = nil
-            draft.handoffWasPlaying = false
-            if let seekTime, seekTime > 0 { playback.seek(to: seekTime, precise: true) }
-            if resume { playback.play() }
-        } else if draft.shouldAutoplayOnMediaSwitch {
-            draft.shouldAutoplayOnMediaSwitch = false
-            playback.play()
+        if playbackStore.consumeAutoplayIfPending(for: media.id) {
+            currentSession.playback.play()
         }
 
+        guard currentSession.subtitlesKey != targetKey else { return }
         if let subtitle = item.subtitles(for: media).first {
             await model.loadReviewMedia(item, subtitle, revision: revision)
             if case .ready(let url) = model.reviewMediaState(for: item, media: subtitle, revision: revision),
                let parsed = try? WebVTT.parse(String(contentsOf: url, encoding: .utf8)) {
-                cues = parsed
+                currentSession.cues = parsed
             }
         }
+        if !Task.isCancelled { currentSession.subtitlesKey = targetKey }
     }
 
-    private func deactivate() {
-        if playback.player != nil {
-            draft.shouldAutoplayOnMediaSwitch = playback.isPlaying
-        }
-        playback.stop()
+    private func interacted() {
+        hud.userInteracted(isPlaying: playback.isPlaying, isBlocked: isBlocked)
+    }
+
+    private func syncHUD() {
+        guard isActive else { return }
+        hud.updatePlayback(isPlaying: playback.isPlaying, isBlocked: isBlocked)
     }
 
     private func skip(_ delta: TimeInterval) {
@@ -1855,6 +1839,7 @@ private struct ReviewFullScreenVideoPage: View {
         var target = max(0, playback.current + delta)
         if let duration = playback.duration { target = min(target, duration) }
         playback.seek(to: target)
+        interacted()
     }
 }
 
@@ -1906,11 +1891,13 @@ private struct ReviewFullScreenAudioPage: View {
     let media: ReviewMedia
     let revision: Int?
     @Bindable var draft: iOSReviewDraftState
+    var playbackStore: ReviewPlaybackStore
     let isActive: Bool
-    let registerStopHandler: (@escaping () -> Void) -> Void
 
-    @State private var playback = MediaPlayback()
-    private var activeTaskKey: String { "\(item.id)-\(media.id)-\(media.sha256)-\(revision ?? item.revision)-\(isActive)" }
+    private var session: ReviewPlaybackStore.Session { playbackStore.session(for: media.id) }
+    private var playback: MediaPlayback { session.playback }
+    private var targetKey: String { "\(item.id)-\(media.id)-\(media.sha256)-\(revision ?? item.revision)" }
+    private var activeTaskKey: String { "\(targetKey)-\(isActive)" }
     private var apiRevision: Int? { (revision == nil || revision == item.revision) ? nil : revision }
 
     var body: some View {
@@ -1932,30 +1919,24 @@ private struct ReviewFullScreenAudioPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: activeTaskKey) {
-            if isActive {
-                playback.stop()
-                playback.setLooping(draft.effectiveLooping(for: media))
-                playback.onUserToggleLoop = { draft.loopPlaybackOverride = $0 }
-                if let local = model.cachedReviewMediaURL(for: item, media: media, revision: revision) {
-                    playback.playLocal(local)
-                } else {
-                    let target = MediaStreamTarget.reviewMedia(reviewID: item.id, revision: apiRevision, media: media)
-                    playback.stream(MediaStreamLoader.make(model: model, target: target))
+            guard isActive else { return }
+            let currentSession = session
+            playbackStore.prepare(
+                session: currentSession,
+                targetKey: targetKey,
+                localURL: model.cachedReviewMediaURL(for: item, media: media, revision: revision),
+                looping: draft.effectiveLooping(for: media),
+                onToggleLoop: { enabled in
+                    draft.loopPlaybackOverride = enabled
+                    playbackStore.setLoopAll(enabled)
                 }
-                registerStopHandler {
-                    draft.handoffMediaID = media.id
-                    draft.handoffTime = playback.current
-                    draft.handoffWasPlaying = playback.isPlaying
-                    playback.stop()
-                }
-                if draft.shouldAutoplayOnMediaSwitch {
-                    draft.shouldAutoplayOnMediaSwitch = false
-                    playback.play()
-                }
-            } else {
-                playback.stop()
+            ) {
+                let target = MediaStreamTarget.reviewMedia(reviewID: item.id, revision: apiRevision, media: media)
+                return MediaStreamLoader.make(model: model, target: target)
+            }
+            if playbackStore.consumeAutoplayIfPending(for: media.id) {
+                currentSession.playback.play()
             }
         }
-        .onDisappear { playback.stop() }
     }
 }
