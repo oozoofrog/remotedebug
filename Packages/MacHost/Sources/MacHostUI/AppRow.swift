@@ -43,9 +43,8 @@ struct AppRow: View {
         return project.name
     }
 
-    /// `1.2 (34) · 게시 3분 전`.
     static func latestText(_ d: BuildDescriptor) -> String {
-        String(localized: "\(d.version) (\(d.buildNumber)) · 게시 \(d.publishedAt.formatted(.relative(presentation: .named)))")
+        String(localized: "\(d.version) (\(d.buildNumber)) · 게시 \(d.publishedAt.formatted(date: .abbreviated, time: .shortened))")
     }
 
     /// 프로비저닝 프로필이 30일 안에 만료되거나 이미 만료됐을 때만 보이는 문장.
@@ -182,7 +181,7 @@ struct AppRow: View {
         HStack(spacing: 10) {
             if let d = build?.descriptor {
                 Text(Self.latestText(d))
-                    .help(d.publishedAt.formatted(date: .abbreviated, time: .shortened))
+                    .help(d.publishedAt.formatted(.relative(presentation: .named)))
                 if let notice = Self.profileNotice(d.signing.profileExpires) {
                     Label(notice, systemImage: "exclamationmark.circle")
                         .foregroundStyle(d.signing.profileExpires.timeIntervalSinceNow < 7 * 86_400 ? Color.orange : Color.secondary)

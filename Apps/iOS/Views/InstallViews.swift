@@ -55,7 +55,7 @@ struct BuildRow: View {
             HStack(alignment: .center, spacing: 12) {
                 if isOlder {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(published) 게시").font(.subheadline.weight(.medium))
+                        Text("게시 \(published)").font(.subheadline.weight(.medium))
                         Text("버전 \(build.version) (\(build.buildNumber)) · \(Self.size(build.ipa.size))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -66,6 +66,9 @@ struct BuildRow: View {
                         Text(build.displayName).font(.headline)
                         Text("버전 \(build.version) (\(build.buildNumber)) · \(Self.size(build.ipa.size))")
                             .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Text("게시 \(published)")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                         Text(build.bundleId)
                             .font(.caption)

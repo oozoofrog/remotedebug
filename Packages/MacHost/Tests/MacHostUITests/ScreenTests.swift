@@ -430,6 +430,12 @@ struct ScreenTests {
         #expect(AppRow.projectCaption(both[0]) == nil)
     }
 
+    @Test func latestBuildShowsPublicationDateAndTime() {
+        let build = PreviewFactory.sampleBuilds()[0].descriptor
+        let published = build.publishedAt.formatted(date: .abbreviated, time: .shortened)
+        #expect(AppRow.latestText(build).contains(published))
+    }
+
     @Test func profileExpiryShowsOnlyWithin30Days() {
         let t = Date(timeIntervalSince1970: 1_900_000_000)
         #expect(AppRow.profileNotice(t.addingTimeInterval(31 * 86_400), now: t) == nil)
