@@ -116,12 +116,14 @@
 		A8DB7EE3EF7DDB338D77BDBE /* SerialApplier.swift in Sources */ = {isa = PBXBuildFile; fileRef = F65912D9AFBFEC3A856F185E /* SerialApplier.swift */; };
 		A91BB8E239DB21D72C21ED01 /* ConnectionViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EE36BDF4114D79C2F00D5EA /* ConnectionViews.swift */; };
 		AA2026120200020000000001 /* ReviewContentViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000001 /* ReviewContentViews.swift */; };
+		AA2026121700020000000201 /* PreviewImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026121700010000000201 /* PreviewImage.swift */; };
 		AA2026120200020000000002 /* ReviewDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000002 /* ReviewDetailView.swift */; };
 		AA2026120200020000000003 /* ReviewInboxScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000003 /* ReviewInboxScreen.swift */; };
 		AA2026120200020000000004 /* ReviewVerificationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000004 /* ReviewVerificationViews.swift */; };
 		AA2026120200020000000005 /* ReviewWebBundleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000005 /* ReviewWebBundleView.swift */; };
 		AA2026120200020000000101 /* MediaStreamLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000101 /* MediaStreamLoader.swift */; };
 		AA2026120200020000000102 /* MediaStreamLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000102 /* MediaStreamLoaderTests.swift */; };
+		AA2026121700020000000202 /* PreviewGestureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026121700010000000202 /* PreviewGestureTests.swift */; };
 		AA2026120200020000000103 /* VideoOverlayPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000103 /* VideoOverlayPlayer.swift */; };
 		AA2026120200020000000104 /* PendingPairRequestsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000104 /* PendingPairRequestsSheet.swift */; };
 		AA2026120200020000000105 /* DeviceOwnerAuthenticator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026120200010000000105 /* DeviceOwnerAuthenticator.swift */; };
@@ -305,12 +307,14 @@
 		9FAC9F8F9667D4E825B6BAAF /* TunnelLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelLifecycle.swift; sourceTree = "<group>"; };
 		A60EED960BD24AEEF8C3566B /* RemoteDebugMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RemoteDebugMac.entitlements; sourceTree = "<group>"; };
 		AA2026120200010000000001 /* ReviewContentViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewContentViews.swift; sourceTree = "<group>"; };
+		AA2026121700010000000201 /* PreviewImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewImage.swift; sourceTree = "<group>"; };
 		AA2026120200010000000002 /* ReviewDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewDetailView.swift; sourceTree = "<group>"; };
 		AA2026120200010000000003 /* ReviewInboxScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewInboxScreen.swift; sourceTree = "<group>"; };
 		AA2026120200010000000004 /* ReviewVerificationViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewVerificationViews.swift; sourceTree = "<group>"; };
 		AA2026120200010000000005 /* ReviewWebBundleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewWebBundleView.swift; sourceTree = "<group>"; };
 		AA2026120200010000000101 /* MediaStreamLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaStreamLoader.swift; sourceTree = "<group>"; };
 		AA2026120200010000000102 /* MediaStreamLoaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaStreamLoaderTests.swift; sourceTree = "<group>"; };
+		AA2026121700010000000202 /* PreviewGestureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewGestureTests.swift; sourceTree = "<group>"; };
 		AA2026120200010000000103 /* VideoOverlayPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoOverlayPlayer.swift; sourceTree = "<group>"; };
 		AA2026120200010000000104 /* PendingPairRequestsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingPairRequestsSheet.swift; sourceTree = "<group>"; };
 		AA2026120200010000000105 /* DeviceOwnerAuthenticator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceOwnerAuthenticator.swift; sourceTree = "<group>"; };
@@ -615,6 +619,7 @@
 				CCAD93E6D03315BB273CDD3D /* PhoneViewState.swift */,
 				0B2CAB837911FD95005A1C4C /* QRScannerView.swift */,
 				AA2026120200010000000001 /* ReviewContentViews.swift */,
+				AA2026121700010000000201 /* PreviewImage.swift */,
 				AA2026120200010000000002 /* ReviewDetailView.swift */,
 				AA2026120200010000000003 /* ReviewInboxScreen.swift */,
 				AA2026120200010000000004 /* ReviewVerificationViews.swift */,
@@ -671,6 +676,7 @@
 			isa = PBXGroup;
 			children = (
 				AA2026120200010000000102 /* MediaStreamLoaderTests.swift */,
+				AA2026121700010000000202 /* PreviewGestureTests.swift */,
 				E9957678BB6561D654FA9DA3 /* SettingsTranslatorTests.swift */,
 				075803F44C6993007E551AC3 /* SharedContainerTests.swift */,
 				F9B5F043DBFD25A28F48125D /* SwiftailPairingServiceTests.swift */,
@@ -1080,6 +1086,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA2026120200020000000102 /* MediaStreamLoaderTests.swift in Sources */,
+				AA2026121700020000000202 /* PreviewGestureTests.swift in Sources */,
 				1F7C9FF3E2DFB9BB3C542ACB /* SettingsTranslatorTests.swift in Sources */,
 				93EEE52C7A6870E69C0DE316 /* SharedContainerTests.swift in Sources */,
 				CF2787140C75A5354722DB25 /* SwiftailPairingServiceTests.swift in Sources */,
@@ -1150,6 +1157,7 @@
 				AA2026120200020000000101 /* MediaStreamLoader.swift in Sources */,
 				CB4EE201663CC38C413CDB00 /* RemoteDebugPhoneApp.swift in Sources */,
 				AA2026120200020000000001 /* ReviewContentViews.swift in Sources */,
+				AA2026121700020000000201 /* PreviewImage.swift in Sources */,
 				AA2026120200020000000002 /* ReviewDetailView.swift in Sources */,
 				AA2026120200020000000003 /* ReviewInboxScreen.swift in Sources */,
 				AA2026120200020000000004 /* ReviewVerificationViews.swift in Sources */,
@@ -1385,7 +1393,7 @@
 				ARCHS = arm64;
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 83;
+				CURRENT_PROJECT_VERSION = 84;
 				INFOPLIST_FILE = Apps/iOSWidgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1409,7 +1417,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 83;
+				CURRENT_PROJECT_VERSION = 84;
 				INFOPLIST_FILE = Apps/iOS/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1450,7 +1458,7 @@
 				CODE_SIGN_ENTITLEMENTS = Apps/iOSTunnel/RemoteDebugTunnel.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 83;
+				CURRENT_PROJECT_VERSION = 84;
 				INFOPLIST_FILE = Apps/iOSTunnel/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1521,7 +1529,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 83;
+				CURRENT_PROJECT_VERSION = 84;
 				INFOPLIST_FILE = Apps/iOS/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1691,7 +1699,7 @@
 				ARCHS = arm64;
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 83;
+				CURRENT_PROJECT_VERSION = 84;
 				INFOPLIST_FILE = Apps/iOSWidgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1713,7 +1721,7 @@
 				CODE_SIGN_ENTITLEMENTS = Apps/iOSTunnel/RemoteDebugTunnel.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 83;
+				CURRENT_PROJECT_VERSION = 84;
 				INFOPLIST_FILE = Apps/iOSTunnel/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

@@ -84,6 +84,7 @@ struct FileDetailView: View {
                         zoomNamespace: mediaZoom,
                         zoomSourceID: "file-media"
                     )
+                    .id(item.received)
                 }
             }
             infoSection
@@ -464,25 +465,18 @@ private struct ImagePreview: View {
     var url: URL
     var preferredHeight: CGFloat? = nil
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var image: UIImage?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
+        PreviewImage(url: url, maxPixels: 4096) { preview in
+            VStack(alignment: .leading, spacing: 8) {
+                ZoomablePreview(image: preview.image)
+                    .aspectRatio(preview.image.size.width / preview.image.size.height, contentMode: .fit)
                     .frame(maxHeight: preferredHeight ?? MediaHeight.image.value(compact: 360, for: sizeClass))
                     .frame(maxWidth: .infinity)
-                Text("\(Int(image.size.width * image.scale)) × \(Int(image.size.height * image.scale)) 픽셀")
+                Text("\(Int(preview.pixels.width)) × \(Int(preview.pixels.height)) 픽셀")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
-            } else {
-                ProgressView().frame(maxWidth: .infinity)
             }
-        }
-        .task(id: url) {
-            image = await Task.detached { UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: CGSize(width: 1600, height: 1600)) ?? UIImage(contentsOfFile: url.path) }.value
         }
     }
 }
@@ -550,8 +544,9 @@ private struct PDFPreview: View {
     var preferredHeight: CGFloat? = nil
     @Environment(\.horizontalSizeClass) private var sizeClass
 
+    @State private var document: PDFDocument?
+
     var body: some View {
-        let document = PDFDocument(url: url)
         VStack(alignment: .leading, spacing: 8) {
             PDFKitView(document: document)
                 .frame(height: preferredHeight ?? MediaHeight.document.value(compact: 420, for: sizeClass))
@@ -560,6 +555,9 @@ private struct PDFPreview: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+        }
+        .task(id: url) {
+            if document?.documentURL != url { document = PDFDocument(url: url) }
         }
     }
 }

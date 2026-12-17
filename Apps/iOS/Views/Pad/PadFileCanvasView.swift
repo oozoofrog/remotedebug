@@ -81,6 +81,7 @@ struct PadFileCanvasView: View {
                             zoomNamespace: mediaZoom,
                             zoomSourceID: "file-media"
                         )
+                        .id(item.received)
                     }
                 } else if item.download == nil && item.received == nil {
                     PadSurfaceCard(padding: 28, cornerRadius: 16) {

@@ -297,9 +297,10 @@ struct ReviewThumbnail: View {
     var body: some View {
         Group {
             if let thumb = item.thumbnail,
-               case .ready(let url) = model.reviewMediaState(for: item, media: thumb),
-               let image = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: image).resizable().scaledToFill()
+               case .ready(let url) = model.reviewMediaState(for: item, media: thumb) {
+                PreviewImage(url: url, maxPixels: 256) { preview in
+                    Image(uiImage: preview.image).resizable().scaledToFill()
+                }
             } else {
                 let firstKind = item.inspectableMedia.first?.kind
                 Image(systemName: firstKind.map(ReviewWords.symbol) ?? "globe")

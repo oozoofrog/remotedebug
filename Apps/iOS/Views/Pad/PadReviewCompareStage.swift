@@ -281,8 +281,6 @@ private struct PadCompareCandidateCard: View {
     @Bindable var share: ReviewShareCoordinator
     let onOpenSingle: () -> Void
 
-    @State private var image: UIImage?
-
     private var media: ReviewMedia { slot.media }
     private var session: ReviewPlaybackStore.Session { playbackStore.session(for: media.id) }
     private var playback: MediaPlayback { session.playback }
@@ -362,8 +360,6 @@ private struct PadCompareCandidateCard: View {
             guard case .ready(let url) = next else { return }
             if media.kind == .video {
                 playbackStore.handleSavedURL(url, for: media.id, targetKey: taskKey)
-            } else {
-                loadImage(from: url)
             }
         }
     }
@@ -441,13 +437,15 @@ private struct PadCompareCandidateCard: View {
                     ProgressView().tint(.white)
                 }
             } else {
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) { openFullscreen() }
+                if case .ready(let url) = saveState {
+                    PreviewImage(url: url, maxPixels: 1400) { preview in
+                        Image(uiImage: preview.image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) { openFullscreen() }
+                    }
                 } else if case .failed(let msg) = saveState {
                     Text(msg)
                         .font(.caption)
@@ -576,18 +574,6 @@ private struct PadCompareCandidateCard: View {
             if !Task.isCancelled { currentSession.subtitlesKey = taskKey }
         } else {
             await model.loadReviewMedia(item, media, revision: revision)
-            if case .ready(let url) = model.reviewMediaState(for: item, media: media, revision: revision) {
-                loadImage(from: url)
-            }
-        }
-    }
-
-    private func loadImage(from url: URL) {
-        Task {
-            image = await Task.detached {
-                UIImage(contentsOfFile: url.path)?.preparingThumbnail(of: CGSize(width: 1400, height: 1400))
-                    ?? UIImage(contentsOfFile: url.path)
-            }.value
         }
     }
 }

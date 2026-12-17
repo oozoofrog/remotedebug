@@ -804,11 +804,13 @@ private struct ReviewImageSection: View {
             if let title { Text(title).font(.caption).foregroundStyle(.secondary) }
             GeometryReader { geo in
                 ZStack {
-                    if let url = readyURL(target, rev: targetRevision), let img = UIImage(contentsOfFile: url.path) {
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: geo.size.width, height: geo.size.height)
+                    if let url = readyURL(target, rev: targetRevision) {
+                        PreviewImage(url: url, maxPixels: 2048) { preview in
+                            Image(uiImage: preview.image)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                        }
                     } else if case .failed(let msg) = model.reviewMediaState(for: item, media: target, revision: targetRevision) {
                         Text(msg).font(.caption).foregroundStyle(.secondary).padding()
                     } else {
@@ -828,7 +830,7 @@ private struct ReviewImageSection: View {
                         if pinMode {
                             Color.clear
                                 .contentShape(Rectangle())
-                                .gesture(DragGesture(minimumDistance: 0).onEnded { val in
+                                .gesture(SpatialTapGesture().onEnded { val in
                                     let x = min(max(val.location.x / max(1, geo.size.width), 0), 1)
                                     let y = min(max(val.location.y / max(1, geo.size.height), 0), 1)
                                     draft.beginAnnotation(mediaId: target.id, anchor: .point(x: x, y: y))
@@ -855,85 +857,6 @@ private struct ReviewImageSection: View {
     private func readyURL(_ m: ReviewMedia, rev: Int?) -> URL? {
         if case .ready(let url) = model.reviewMediaState(for: item, media: m, revision: rev) { return url }
         return nil
-    }
-}
-
-private struct ZoomableImageView: View {
-    let url: URL?
-    var isActive: Bool = true
-    var onZoomChanged: (Bool) -> Void = { _ in }
-    var onSingleTap: () -> Void = {}
-
-    @State private var scale: CGFloat = 1
-    @State private var base: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var dragBase: CGSize = .zero
-
-    private var panGesture: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onChanged { val in
-                guard scale > 1.01 else { return }
-                offset = CGSize(width: dragBase.width + val.translation.width, height: dragBase.height + val.translation.height)
-            }
-            .onEnded { _ in dragBase = offset }
-    }
-
-    var body: some View {
-        Group {
-            if let url, let img = UIImage(contentsOfFile: url.path) {
-                let imageView = Image(uiImage: img)
-                    .resizable()
-                    .scaledToFit()
-                    .scaleEffect(scale)
-                    .offset(offset)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        let next: CGFloat = scale > 1.01 ? 1 : 2.5
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            scale = next
-                            base = next
-                            if next == 1 {
-                                offset = .zero
-                                dragBase = .zero
-                            }
-                        }
-                    }
-                    .onTapGesture {
-                        onSingleTap()
-                    }
-                    .gesture(
-                        MagnifyGesture()
-                            .onChanged { scale = min(max(base * $0.magnification, 1), 6) }
-                            .onEnded { _ in
-                                base = scale
-                                if scale <= 1.01 {
-                                    scale = 1
-                                    base = 1
-                                    offset = .zero
-                                    dragBase = .zero
-                                }
-                            }
-                    )
-                if scale > 1.01 {
-                    imageView.gesture(panGesture)
-                } else {
-                    imageView
-                }
-            } else {
-                ProgressView().tint(.white)
-            }
-        }
-        .onChange(of: scale) { _, next in
-            onZoomChanged(next > 1.01)
-        }
-        .onChange(of: isActive) { _, active in
-            if !active {
-                scale = 1
-                base = 1
-                offset = .zero
-                dragBase = .zero
-            }
-        }
     }
 }
 
@@ -1052,6 +975,7 @@ private struct ReviewTextSection: View {
     var preferredHeight: CGFloat? = nil
 
     @State private var text = ""
+    @State private var lines: [String] = []
     @State private var diffLines: [ReviewDiffLine] = []
     @State private var compareRevision: Int?
     @State private var error: String?
@@ -1099,11 +1023,10 @@ private struct ReviewTextSection: View {
                 .frame(maxHeight: preferredHeight ?? 360)
                 .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
             } else {
-                let lines = text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(lines.enumerated()), id: \.offset) { idx, line in
+                            ForEach(lines.enumerated(), id: \.offset) { idx, line in
                                 let lineNo = idx + 1
                                 HStack(alignment: .top, spacing: 6) {
                                     Button {
@@ -1137,8 +1060,18 @@ private struct ReviewTextSection: View {
         .task(id: taskKey) {
             error = nil
             compareRevision = nil
-            do { text = try await model.loadTextContent(for: item, media: media, revision: revision) }
-            catch { self.error = error.localizedDescription }
+            do {
+                let source = try await model.loadTextContent(for: item, media: media, revision: revision)
+                let prepared = await Task.detached {
+                    source.replacingOccurrences(of: "\r\n", with: "\n")
+                        .split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+                }.value
+                guard !Task.isCancelled else { return }
+                text = source
+                lines = prepared
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
         }
         .task(id: compareRevision) {
             guard let rev = compareRevision,
@@ -1855,7 +1788,7 @@ private struct ReviewFullScreenImagePage: View {
     private var taskKey: String { "\(item.id)-\(media.id)-\(media.sha256)-\(revision ?? item.revision)" }
     private var readyURL: URL? {
         if case .ready(let url) = model.reviewMediaState(for: item, media: media, revision: revision) { return url }
-        return model.cachedReviewMediaURL(for: item, media: media, revision: revision)
+        return nil
     }
 
     var body: some View {
@@ -1864,13 +1797,18 @@ private struct ReviewFullScreenImagePage: View {
             if let msg = failedMessage {
                 Label(msg, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.white)
+            } else if let url = readyURL {
+                PreviewImage(url: url, maxPixels: 4096) { preview in
+                    ZoomablePreview(
+                        image: preview.image,
+                        isActive: isActive,
+                        onZoomChanged: { if isActive { isZoomed = $0 } },
+                        onSingleTap: onSingleTap
+                    )
+                }
+                .tint(.white)
             } else {
-                ZoomableImageView(
-                    url: readyURL,
-                    isActive: isActive,
-                    onZoomChanged: { if isActive { isZoomed = $0 } },
-                    onSingleTap: onSingleTap
-                )
+                ProgressView().tint(.white)
             }
         }
         .ignoresSafeArea()
