@@ -26,11 +26,11 @@ git merge-base --is-ancestor "$landing_sha" FETCH_HEAD
 git rev-parse FETCH_HEAD
 ```
 
-Build from a clean checkout at the selected commit. The selected commit must be reachable from remote `main` and must contain all changes in the release. Record its full SHA. On the release Mac, check the mount and free space with `df -h /Volumes/eyedisk` before creating the checkout and build output.
+Build from a clean checkout at the selected commit. The selected commit must be reachable from remote `main` and must contain all changes in the release. Record its full SHA. On the release Mac, check the mount and free space with `df -h /Volumes/InternalFast` (build output, `eyebuild dir`) before creating the checkout and build output.
 
 ## 3. Publish the Mac release
 
-1. Use the repository's [Developer ID signing setup](setup.md#다른-mac에-나눠-줄-mac-앱developer-id). Check the signing team and the GitHub account for the intended release. Keep build output under `/Volumes/eyedisk/build` on the release Mac.
+1. Use the repository's [Developer ID signing setup](setup.md#다른-mac에-나눠-줄-mac-앱developer-id). Check the signing team and the GitHub account for the intended release. Keep build output under `/Volumes/InternalFast/build` on the release Mac.
 2. Run `scripts/release-mac.sh` to produce the Developer ID signed, notarized zip. The script checks the app signature and notarization. Check the bundle version and any entitlements changed by the release.
 3. Check that the zip name matches the release version and build. Stage a byte-identical copy named `RemoteDebug.zip` for the download alias.
 4. Create and push the release tag `v<version>-<build>` at the selected commit. Confirm that the remote tag resolves to that commit. Create the GitHub Release with that tag, the release notes, and both zip assets.
