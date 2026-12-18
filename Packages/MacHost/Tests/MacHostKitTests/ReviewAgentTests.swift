@@ -110,16 +110,49 @@ struct ReviewAgentTests {
             let response = await model.handleAgentRequest("\(command)\n\(path)\n\(scheme)\n\(project)\n")
             return (try? JSONEncoder().encode(response)) ?? Data()
         }
-        _ = await server.handle(Data(#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"remotedebug_review_request","arguments":{"title":"Paseo 자동 푸시","review_url":"https://example.com/p"}}}"#.utf8))
+        let paseoRaw = try #require(await server.handle(Data(#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"remotedebug_review_request","arguments":{"title":"Paseo 자동 푸시","review_url":"https://example.com/p"}}}"#.utf8)))
         let caller = ReviewCallerContext.decode(try #require(sent.all.first?[3]))
         #expect(caller?.paseoAgentId == "agent_paseo_1")
+        let paseoJSON = try #require(String(data: paseoRaw, encoding: .utf8))
+        #expect(paseoJSON.contains(#"\"autoDelivery\":true"#) && paseoJSON.contains(#"\"deliveryMode\":\"push\""#))
 
         let paseoReview = try #require(w.desk.reviews.first)
         #expect(paseoReview.notifyTargets == [.paseo(agentId: "agent_paseo_1")])
 
-        // 단독 환경(호출자 환경 없음)은 waitCommand와 폴링 금지 안내를 돌려준다.
+        // Orca 구조화 세션(ORCA_AGENT_SESSION_ID) 자동 감지 확인
+        let orcaServer = AgentMCPServer(environment: ["ORCA_AGENT_SESSION_ID": "260ded5a-b849-415a-b955-ea30f1e3d48a"]) { command, path, scheme, project in
+            let response = await model.handleAgentRequest("\(command)\n\(path)\n\(scheme)\n\(project)\n")
+            return (try? JSONEncoder().encode(response)) ?? Data()
+        }
+        _ = await orcaServer.handle(Data(#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"remotedebug_review_request","arguments":{"title":"Orca 자동 푸시","review_url":"https://example.com/o"}}}"#.utf8))
+        let orcaReview = try #require(w.desk.reviews.first)
+        #expect(orcaReview.notifyTargets == [.orca(target: "orca_session_id:260ded5a-b849-415a-b955-ea30f1e3d48a")])
+
+        // 구버전 MCP·rd가 빈 호출자 환경을 보냈을 때 요청 id의 PID에서 상위 프로세스 환경을 복구한다.
+        let paseoHome = w.tmp.path("paseo-home")
+        try FileManager.default.createDirectory(at: paseoHome, withIntermediateDirectories: true)
+        let pidModel = ProjectsModel(
+            root: w.tmp.path("state-pid"),
+            hostStatus: { .init(sharing: true, installPage: nil) },
+            reviewChannel: .desk(w.desk),
+            callerContextForPID: { pid in
+                pid == 42424 ? ReviewCallerContext(paseoAgentId: "agent_recovered_from_parent", paseoHome: paseoHome.path) : nil
+            }
+        ) { url, _ in .accepted(LibraryBuild(descriptor: sampleDescriptor(bundleId: "com.example.app"), sourcePath: url.path)) }
+        let recovered = await pidModel.handleAgentRequest(
+            "review\n\n{\"title\":\"상위 프로세스 복구\",\"review_url\":\"https://example.com/r\"}\n\n",
+            requestId: "1797600000-42424-deadbeef"
+        )
+        #expect(recovered.ok)
+        #expect(recovered.autoDelivery == true)
+        #expect(recovered.deliveryMode == "push")
+        #expect(recovered.review?.stored.notifyTargets == [.paseo(agentId: "agent_recovered_from_parent", home: paseoHome.path)])
+
+        // 단독 환경(호출자 환경 없음)은 autoDelivery=false, deliveryMode="background_wait", waitCommand와 폴링 금지 안내를 돌려준다.
         let standalone = await model.handleAgentRequest("review\n\n{\"title\":\"단독 검토\",\"review_url\":\"https://example.com/s\"}\n\n")
         #expect(standalone.ok)
+        #expect(standalone.autoDelivery == false)
+        #expect(standalone.deliveryMode == "background_wait")
         #expect(standalone.waitCommand?.contains("review-wait ") == true)
         #expect(standalone.decisionFile?.hasSuffix(".json") == true)
         #expect(standalone.deliveryGuidance?.contains("waitCommand") == true)
@@ -130,9 +163,11 @@ struct ReviewAgentTests {
         #expect(script.contains("review <검토 JSON 파일> | reviews [pending|held|done|all] [봇]"))
         #expect(script.contains("review-wait"))
         #expect(script.contains("exec \"$app\" --review-wait \"$@\""))
+        #expect(script.contains("ORCA_AGENT_SESSION_ID"))
         #expect(script.contains("  review) case \"$path\" in"))
         let skill = AgentScript.globalSkill(script: "/tmp/rd")
         #expect(skill.contains("remotedebug_review_request") && skill.contains("review-redeliver <검토 id>") && skill.contains("review-wait <검토 id>"))
+        #expect(skill.contains("ORCA_AGENT_SESSION_ID") && skill.contains("autoDelivery"))
     }
 }
 

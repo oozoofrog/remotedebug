@@ -286,6 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return await model.importDiagnostics(url)
                 },
                 crashLogs: model.crashLogs,
+                skillsHome: isolatedState ? nil : FileManager.default.homeDirectoryForCurrentUser,
                 importer: { [weak model] url, notes in await model?.importBuild(url, releaseNotes: notes) })
             // 새로 받은 피드백은 그 프로젝트에 이슈 저장소가 있고 주인이 자동 등록을 켰으면 이슈로 올린다(한도와 줄 서기는 `receivedForIssue`).
             let issueProjects = projects

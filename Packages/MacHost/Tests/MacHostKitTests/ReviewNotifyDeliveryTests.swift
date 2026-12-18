@@ -270,6 +270,9 @@ struct ReviewNotifyDeliveryTests {
         let env = transport.sanitizedEnvironment()
         #expect(env["ORCA_CLI_COMMAND"] == nil)
         #expect(env["ORCA_ENVIRONMENT"] == nil)
+        #expect(env["ORCA_TERMINAL_HANDLE"] == nil)
+        #expect(env["ORCA_AGENT_SESSION_ID"] == nil)
+        #expect(env["ORCA_SESSION_ID"] == nil)
         #expect(env["PASEO_AGENT_ID"] == nil)
         #expect(env["PASEO_HOST"] == nil)
         #expect(env["PATH"]?.contains("/usr/bin") == true)
@@ -370,9 +373,142 @@ struct ReviewNotifyDeliveryTests {
             webhookDelivery: ReviewDelivery(state: .pending)
         )
         try JSONFile<[StoredReview]>(url: paths.reviewsFile).save([badStored])
-        let desk = ReviewDesk(paths: paths, core: FakeHostCore(), tokens: MemoryReviewTokenStore(), notifier: FakeReviewNotifier(), sleep: { _ in })
+        let fixedNow = try #require(ISO8601DateFormatter().date(from: "2026-12-04T00:00:00Z"))
+        let desk = ReviewDesk(paths: paths, core: FakeHostCore(), tokens: MemoryReviewTokenStore(), notifier: FakeReviewNotifier(), now: { fixedNow }, sleep: { _ in })
         desk.load()
         await desk.waitForDeliveries()
         #expect(desk.find("rv_badurl0001")?.item.delivery?.state == ReviewDeliveryState.failed)
+    }
+
+    @Test func orcaAgentSessionIDAndProcArgs2ParsingAndRequestIDPID() {
+        // ORCA_AGENT_SESSION_ID가 ORCA_SESSION_ID·ORCA_TERMINAL_HANDLE보다 우선한다.
+        let env = [
+            "ORCA_AGENT_SESSION_ID": "260ded5a-b849-415a-b955-ea30f1e3d48a",
+            "ORCA_SESSION_ID": "old-session",
+            "ORCA_TERMINAL_HANDLE": "term_fallback",
+        ]
+        let ctx = ReviewCallerContext.current(environment: env)
+        #expect(ctx.orcaSessionId == "260ded5a-b849-415a-b955-ea30f1e3d48a")
+        #expect(ctx.autoTarget() == .orca(target: "orca_session_id:260ded5a-b849-415a-b955-ea30f1e3d48a", chat: nil, item: nil, messageType: .handoff, onHold: false))
+
+        // KERN_PROCARGS2 버퍼 파싱(허용된 키만 수집, 비밀 키는 무시).
+        var raw = Data()
+        var argc: Int32 = 2
+        withUnsafeBytes(of: &argc) { raw.append(contentsOf: $0) }
+        raw.append(contentsOf: "/usr/local/bin/codex\0\0\0".utf8)
+        raw.append(contentsOf: "codex\0app-server\0".utf8)
+        raw.append(contentsOf: "SECRET_TOKEN=do-not-read\0".utf8)
+        raw.append(contentsOf: "PASEO_AGENT_ID=49f618f0-0058-443f-9db0-4c91a4b7c2bf\0".utf8)
+        raw.append(contentsOf: "PASEO_HOME=/Users/me/.paseo\0".utf8)
+        raw.append(contentsOf: "ORCA_AGENT_SESSION_ID=ad98d38d-faac-4915-9a92-30dd13a9500f\0".utf8)
+        let parsed = ProcessEnvironmentInspector.parseProcArgs2(raw, allowedKeys: ProcessEnvironmentInspector.allowedKeys)
+        #expect(parsed["SECRET_TOKEN"] == nil)
+        #expect(parsed["PASEO_AGENT_ID"] == "49f618f0-0058-443f-9db0-4c91a4b7c2bf")
+        #expect(parsed["PASEO_HOME"] == "/Users/me/.paseo")
+        #expect(parsed["ORCA_AGENT_SESSION_ID"] == "ad98d38d-faac-4915-9a92-30dd13a9500f")
+
+        // 요청 id에서 호출자 PID 추출(자기 자신 PID·잘못된 형식은 제외).
+        #expect(ReviewCallerContext.callerPID(fromRequestID: "1797600000-7762-a1b2c3d4", excludingPID: 999) == 7762)
+        #expect(ReviewCallerContext.callerPID(fromRequestID: "1797600000-7762", excludingPID: 999) == 7762)
+        #expect(ReviewCallerContext.callerPID(fromRequestID: "1797600000-999-a1b2c3d4", excludingPID: 999) == nil)
+        #expect(ReviewCallerContext.callerPID(fromRequestID: "invalid", excludingPID: 999) == nil)
+    }
+
+    @Test func processTransportRoutesOrcaTargetsWithoutSenderTerminal() async {
+        let sampleItem = ReviewItem(id: "rv_orca1", title: "Orca 푸시", revision: 1, state: .approved,
+                                    createdAt: "2026-12-18T00:00:00Z", updatedAt: "2026-12-18T00:00:00Z", media: [])
+        let sampleDecision = ReviewDecision(decision: .approve, note: "좋습니다", revision: 1, decidedAt: "2026-12-18T00:01:00Z",
+                                            deviceId: "d1", deviceName: "eyephone", via: .app, decisionId: "dec-orca-1")
+        let doc = ReviewDecisionDocument(item: sampleItem, decision: sampleDecision)
+
+        // 1. orca_session_id -> `orca agent send --id ... --text ... --environment local --json`
+        let calls1 = SentCommands()
+        let t1 = ProcessReviewNotifyTransport(executableResolver: { _ in "/usr/local/bin/orca" }) { _, _, args in
+            calls1.append(args)
+            return .init(exitCode: 0, stdout: Data(#"{"ok":true}"#.utf8), stderr: Data(), transportError: nil)
+        }
+        let err1 = await t1.deliver(.orca(target: "orca_session_id:260ded5a-b849-415a-b955-ea30f1e3d48a", item: 464),
+                                    document: doc, decisionFilePath: "/tmp/dec.json", idempotencyKey: "k1")
+        #expect(err1 == nil)
+        #expect(calls1.all.count == 1)
+        #expect(calls1.all[0].prefix(4) == ["agent", "send", "--id", "orca_session_id:260ded5a-b849-415a-b955-ea30f1e3d48a"])
+        #expect(!calls1.all[0].contains("orchestration"))
+        #expect(!calls1.all[0].contains("--retry-request"))
+
+        // 2. bot:<name> + item -> `bot item show` -> `agent send`
+        let calls2 = SentCommands()
+        let t2 = ProcessReviewNotifyTransport(executableResolver: { _ in "/usr/local/bin/orca" }) { _, _, args in
+            calls2.append(args)
+            if args.starts(with: ["bot", "item", "show"]) {
+                return .init(exitCode: 0, stdout: Data(#"{"ok":true,"result":{"item":{"chat":{"id":"f025ba6d-dedd-4866-8e5a-995711fb9964"}}}}"#.utf8), stderr: Data(), transportError: nil)
+            }
+            return .init(exitCode: 0, stdout: Data(#"{"ok":true}"#.utf8), stderr: Data(), transportError: nil)
+        }
+        let err2 = await t2.deliver(.orca(target: "bot:스위프티", item: 484), document: doc, decisionFilePath: nil, idempotencyKey: "k2")
+        #expect(err2 == nil)
+        #expect(calls2.all.count == 2)
+        #expect(calls2.all[0].prefix(4) == ["bot", "item", "show", "484"])
+        #expect(calls2.all[1].prefix(4) == ["agent", "send", "--id", "orca_session_id:f025ba6d-dedd-4866-8e5a-995711fb9964"])
+
+        // 3. bot:<name> + 닫힌 chat -> `bot chats open` 재시도 실패 시 Home Chat 폴백
+        let calls3 = SentCommands()
+        let t3 = ProcessReviewNotifyTransport(executableResolver: { _ in "/usr/local/bin/orca" }) { _, _, args in
+            calls3.append(args)
+            if args.starts(with: ["agent", "send", "--id", "orca_session_id:closed-chat-1"]) {
+                return .init(exitCode: 1, stdout: Data(#"{"ok":false,"error":{"code":"agent_unknown","data":{"effectsApplied":false}}}"#.utf8), stderr: Data(), transportError: nil)
+            }
+            if args.starts(with: ["bot", "chats", "open"]) {
+                return .init(exitCode: 1, stdout: Data(#"{"ok":false,"error":{"code":"chat_closed"}}"#.utf8), stderr: Data(), transportError: nil)
+            }
+            if args.starts(with: ["bot", "chats", "--bot"]) {
+                return .init(exitCode: 0, stdout: Data(#"{"ok":true,"result":{"chats":[{"id":"home-chat-1","home":true,"closed":false}]}}"#.utf8), stderr: Data(), transportError: nil)
+            }
+            return .init(exitCode: 0, stdout: Data(#"{"ok":true}"#.utf8), stderr: Data(), transportError: nil)
+        }
+        let err3 = await t3.deliver(.orca(target: "bot:스위프티", chat: "closed-chat-1"), document: doc, decisionFilePath: nil, idempotencyKey: "k3")
+        #expect(err3 == nil)
+        #expect(calls3.all.count == 4)
+        #expect(calls3.all[1].prefix(4) == ["bot", "chats", "open", "closed-chat-1"])
+        #expect(calls3.all[3].prefix(4) == ["agent", "send", "--id", "orca_session_id:home-chat-1"])
+
+        // 4. effectsApplied == true인 오류는 중복 전달 방지를 위해 재시도·폴백하지 않는다.
+        let calls4 = SentCommands()
+        let t4 = ProcessReviewNotifyTransport(executableResolver: { _ in "/usr/local/bin/orca" }) { _, _, args in
+            calls4.append(args)
+            return .init(exitCode: 1, stdout: Data(#"{"ok":false,"error":{"code":"ambiguous_delivery","data":{"effectsApplied":true}}}"#.utf8), stderr: Data(), transportError: nil)
+        }
+        let err4 = await t4.deliver(.orca(target: "bot:스위프티", chat: "chat-x"), document: doc, decisionFilePath: nil, idempotencyKey: "k4")
+        #expect(err4 == "orca: ambiguous_delivery")
+        #expect(calls4.all.count == 1)
+
+        // 5. 터미널 핸들 -> `orca terminal send --terminal ... --text ... --enter`
+        let calls5 = SentCommands()
+        let t5 = ProcessReviewNotifyTransport(executableResolver: { _ in "/usr/local/bin/orca" }) { _, _, args in
+            calls5.append(args)
+            return .init(exitCode: 0, stdout: Data(#"{"ok":true}"#.utf8), stderr: Data(), transportError: nil)
+        }
+        let err5 = await t5.deliver(.orca(target: "term_abc123"), document: doc, decisionFilePath: nil, idempotencyKey: "k5")
+        #expect(err5 == nil)
+        #expect(calls5.all.count == 1)
+        #expect(calls5.all[0].prefix(4) == ["terminal", "send", "--terminal", "term_abc123"])
+        #expect(calls5.all[0].contains("--enter"))
+
+        // 6. dispatch -> `worker-show` -> 살아 있는 터미널이면 `terminal send`, 종료됐으면 명확한 오류.
+        let calls6 = SentCommands()
+        let t6 = ProcessReviewNotifyTransport(executableResolver: { _ in "/usr/local/bin/orca" }) { _, _, args in
+            calls6.append(args)
+            if args.starts(with: ["orchestration", "worker-show"]) {
+                return .init(exitCode: 0, stdout: Data(#"{"ok":true,"result":{"terminal":"term_w1","terminalState":"active","liveness":"running"}}"#.utf8), stderr: Data(), transportError: nil)
+            }
+            return .init(exitCode: 0, stdout: Data(#"{"ok":true}"#.utf8), stderr: Data(), transportError: nil)
+        }
+        #expect(await t6.deliver(.orca(target: "dispatch:ctx_1"), document: doc, decisionFilePath: nil, idempotencyKey: "k6") == nil)
+        #expect(calls6.all.count == 2)
+        #expect(calls6.all[1].prefix(4) == ["terminal", "send", "--terminal", "term_w1"])
+
+        let t6Dead = ProcessReviewNotifyTransport(executableResolver: { _ in "/usr/local/bin/orca" }) { _, _, _ in
+            .init(exitCode: 0, stdout: Data(#"{"ok":true,"result":{"terminal":"term_w1","terminalState":"released","liveness":"exited"}}"#.utf8), stderr: Data(), transportError: nil)
+        }
+        #expect(await t6Dead.deliver(.orca(target: "dispatch:ctx_1"), document: doc, decisionFilePath: nil, idempotencyKey: "k6d") == "orca: dispatch_not_running")
     }
 }

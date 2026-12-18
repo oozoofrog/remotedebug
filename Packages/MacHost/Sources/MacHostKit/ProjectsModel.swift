@@ -331,6 +331,10 @@ public final class ProjectsModel {
     @ObservationIgnored let crashLogs: CrashLogStore?
     /// 프로젝트 폴더의 git origin 주소를 읽는다.
     @ObservationIgnored let originURL: @Sendable (URL) async -> String?
+    /// 이미 설치된 전역 `remotedebug/SKILL.md`를 갱신할 사용자 홈 폴더(실행 앱만 주입, 테스트는 nil).
+    @ObservationIgnored private let skillsHome: URL?
+    /// 기존 MCP·`rd` 요청 id의 PID에서 호출자 환경을 복구하는 함수(테스트가 주입할 수 있다).
+    @ObservationIgnored private let callerContextForPID: @Sendable (pid_t) -> ReviewCallerContext?
     /// 이슈로 올리다 실패한 기록과 그 까닭(기록 id → 안내). 다시 올려 성공하면 지운다.
     public internal(set) var issueErrors: [String: String] = [:]
     @ObservationIgnored var issuesInFlight: Set<String> = []
@@ -362,11 +366,15 @@ public final class ProjectsModel {
         crashLogs: CrashLogStore? = nil,
         issueFiler: any IssueFiling = GHIssueFiler(),
         originURL: @escaping @Sendable (URL) async -> String? = IssueTarget.originURL,
+        skillsHome: URL? = nil,
+        callerContextForPID: @escaping @Sendable (pid_t) -> ReviewCallerContext? = { ReviewCallerContext.fromProcessTree(startingPID: $0) },
         importer: @escaping Importer
     ) {
         self.crashLogs = crashLogs
         self.issueFiler = issueFiler
         self.originURL = originURL
+        self.skillsHome = skillsHome
+        self.callerContextForPID = callerContextForPID
         self.root = root
         self.file = JSONFile(url: root.appendingPathComponent("projects.json"))
         self.builder = builder
@@ -780,6 +788,10 @@ public final class ProjectsModel {
         var reviews: [AgentReview]?
         /// 검토 결정 스냅샷 JSON 경로(토큰 절약용 상세 읽기·대기).
         var decisionFile: String?
+        /// 자동 푸시 또는 웹훅으로 검토 결과를 바로 받을 수 있는지 여부. false면 waitCommand 백그라운드 실행이 필요하다.
+        var autoDelivery: Bool?
+        /// 전달 방식: `"push"`(Paseo·Orca 자동 푸시), `"webhook"`(callbackUrl), `"background_wait"`(단독 에이전트 waitCommand 필요).
+        var deliveryMode: String?
         /// 단독 Claude Code·Antigravity용 무토큰 백그라운드 대기 명령(`rd review-wait ...`).
         var waitCommand: String?
         /// 에이전트가 폴링 없이 결과를 기다리도록 안내하는 짧은 한 줄.
@@ -790,7 +802,7 @@ public final class ProjectsModel {
 
     /// 검토 요청 명령(addenda U.8). `review`는 둘째 줄이 등록 JSON 파일 경로이거나 셋째 줄이 한 줄 JSON이고, 넷째 줄은 호출자 환경 JSON이다.
     /// `reviews`는 둘째 줄이 거르기, 셋째 줄이 봇 이름이다. 나머지는 둘째 줄이 검토 id다.
-    func reviewResponse(_ command: String, path: String, argument: String, callerRaw: String = "") async -> AgentResponse {
+    func reviewResponse(_ command: String, path: String, argument: String, callerRaw: String = "", requestId: String = "") async -> AgentResponse {
         let key = path.trimmingCharacters(in: .whitespaces)
         switch command {
         case "review":
@@ -821,25 +833,42 @@ public final class ProjectsModel {
             case .success(let found): project = found
             case .failure(let failure): return AgentResponse(ok: false, error: failure.message)
             }
-            let caller = ReviewCallerContext.decode(callerRaw)
+            var caller = ReviewCallerContext.decode(callerRaw)
+            // 이미 실행 중인 구버전 MCP·rd 프로세스가 빈 호출자 환경을 보냈더라도,
+            // 살아 있는 요청 PID와 상위 에이전트 프로세스 환경에서 Paseo·Orca 세션을 복구한다.
+            if (caller == nil || caller?.isEmpty == true),
+               let pid = ReviewCallerContext.callerPID(fromRequestID: requestId) {
+                let lookup = callerContextForPID
+                caller = await Task.detached { lookup(pid) }.value
+            }
             switch await reviewChannel.register(spec, project, caller) {
             case .success(let stored):
                 let canonicalFile = reviewChannel.decisionFile(stored.id)
                 let waitCommand = "\(AgentScript.quoted(agentScript.path)) review-wait \(stored.id) --revision \(stored.item.revision)"
+                let autoDelivery: Bool
+                let deliveryMode: String
                 let guidance: String
                 if !stored.notifyTargets.isEmpty {
                     let labels = stored.notifyTargets.map(\.displayLabel).joined(separator: ", ")
-                    guidance = "자동 푸시 설정됨(\(labels)). 폴링이나 waitCommand 없이 턴을 마치면 검토 결과가 날 때 바로 깨워집니다."
+                    autoDelivery = true
+                    deliveryMode = "push"
+                    guidance = "자동 푸시 활성화됨(\(labels)). 추가 대기 명령이나 폴링 없이 바로 턴을 마치면, 사용자가 승인·수정 요청을 누르는 즉시 이 에이전트에 결과가 자동 전달됩니다."
                 } else if stored.callbackUrl != nil {
-                    guidance = "웹훅(callbackUrl) 전달이 설정돼 있습니다. 폴링 없이 웹훅 결과를 기다리세요."
+                    autoDelivery = true
+                    deliveryMode = "webhook"
+                    guidance = "웹훅(callbackUrl) 전달이 설정돼 있습니다. 추가 대기 명령이나 폴링 없이 웹훅 결과를 기다리세요."
                 } else {
-                    guidance = "자동 푸시 대상이 없습니다. 폴링하지 말고 Claude Code(run_in_background)·Antigravity(run_command 백그라운드)에서 waitCommand를 실행한 뒤 턴을 마치거나, Orca 봇·채팅·Paseo 환경이면 notify를 지정하세요."
+                    autoDelivery = false
+                    deliveryMode = "background_wait"
+                    guidance = "필수 다음 단계: 자동 푸시 대상(Paseo·Orca)을 찾지 못했습니다. 검토 결과를 자동으로 받으려면 턴을 마치기 전에 지금 바로 waitCommand를 백그라운드 셸(Claude Code: Bash run_in_background=true, Antigravity: run_command 백그라운드, Codex: 백그라운드 셸)로 실행한 뒤 턴을 마치세요. 폴링(sleep·remotedebug_reviews 반복 호출)은 금지입니다."
                 }
                 return AgentResponse(
                     ok: true,
                     sharing: hostStatus().sharing,
                     review: AgentReview(stored: stored),
                     decisionFile: stored.decisionFile ?? canonicalFile,
+                    autoDelivery: autoDelivery,
+                    deliveryMode: deliveryMode,
                     waitCommand: waitCommand,
                     deliveryGuidance: guidance
                 )
@@ -1010,6 +1039,9 @@ public final class ProjectsModel {
             try Data(AgentScript.text(agentDir: agentDir.path, bundleID: bundleID, executablePath: executablePath).utf8).write(to: agentScript, options: [.atomic])
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agentScript.path)
             try Data("\(ProcessInfo.processInfo.processIdentifier)\n".utf8).write(to: agentDir.appendingPathComponent("pid"), options: [.atomic])
+            if let skillsHome {
+                AgentInstaller.refreshInstalledSkills(home: skillsHome, scriptPath: agentScript.path)
+            }
         } catch {
             lastError = String(localized: "에이전트 명령을 준비하지 못했습니다: \(HostErrorText.message(for: error))")
         }
@@ -1024,7 +1056,7 @@ public final class ProjectsModel {
             let text = (try? String(contentsOf: item, encoding: .utf8)) ?? ""
             try? FileManager.default.removeItem(at: item)
             Task {
-                let response = await self.handleAgentRequest(text)
+                let response = await self.handleAgentRequest(text, requestId: id)
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
                 encoder.dateEncodingStrategy = .iso8601
@@ -1075,7 +1107,7 @@ public final class ProjectsModel {
 
     /// 요청은 줄 단위다: 명령, 경로, 스킴, 구역(push·link·files의 project).
     /// `build`는 넷째 줄부터 끝까지가 업데이트 내역이다(여러 줄).
-    func handleAgentRequest(_ text: String) async -> AgentResponse {
+    func handleAgentRequest(_ text: String, requestId: String = "") async -> AgentResponse {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let command = lines.first ?? ""
         let path = lines.count > 1 ? lines[1] : ""
@@ -1210,7 +1242,7 @@ public final class ProjectsModel {
         case "issues":
             return issuesResponse()
         case "review", "reviews", "review-show", "review-withdraw", "review-redeliver":
-            return await reviewResponse(command, path: path, argument: scheme, callerRaw: command == "review" ? area : "")
+            return await reviewResponse(command, path: path, argument: scheme, callerRaw: command == "review" ? area : "", requestId: requestId)
         case "connect", "schemes", "build", "feedback", "update-setup", "issue-target":
             guard !path.isEmpty else { return AgentResponse(ok: false, error: "프로젝트 경로가 필요합니다.") }
             lastError = nil
@@ -1324,8 +1356,9 @@ enum AgentScript {
           files) project=$path; path= ;;
           build) project=${4:-}; [ -f "$project" ] && project=$(cat "$project") ;;
           review)
-            if [ -n "${PASEO_AGENT_ID:-}${ORCA_TERMINAL_HANDLE:-}${ORCA_SESSION_ID:-}${ORCA_BOT_NAME:-}" ]; then
-              project="{\\"paseoAgentId\\":\\"$(json_esc "${PASEO_AGENT_ID:-}")\\",\\"paseoHome\\":\\"$(json_esc "${PASEO_HOME:-}")\\",\\"orcaTerminalHandle\\":\\"$(json_esc "${ORCA_TERMINAL_HANDLE:-}")\\",\\"orcaSessionId\\":\\"$(json_esc "${ORCA_SESSION_ID:-}")\\",\\"orcaBotName\\":\\"$(json_esc "${ORCA_BOT_NAME:-}")\\",\\"orcaChatId\\":\\"$(json_esc "${ORCA_CHAT_ID:-}")\\"}"
+            orca_sid="${ORCA_AGENT_SESSION_ID:-${ORCA_SESSION_ID:-}}"
+            if [ -n "${PASEO_AGENT_ID:-}${ORCA_TERMINAL_HANDLE:-}${orca_sid}${ORCA_BOT_NAME:-}" ]; then
+              project="{\\"paseoAgentId\\":\\"$(json_esc "${PASEO_AGENT_ID:-}")\\",\\"paseoHome\\":\\"$(json_esc "${PASEO_HOME:-}")\\",\\"orcaTerminalHandle\\":\\"$(json_esc "${ORCA_TERMINAL_HANDLE:-}")\\",\\"orcaSessionId\\":\\"$(json_esc "$orca_sid")\\",\\"orcaBotName\\":\\"$(json_esc "${ORCA_BOT_NAME:-}")\\",\\"orcaChatId\\":\\"$(json_esc "${ORCA_CHAT_ID:-}")\\"}"
             fi ;;
         esac
         # checklist의 셋째 인자는 항목 JSON 파일이다(clear와 빈 값은 그대로).

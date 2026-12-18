@@ -614,5 +614,30 @@ struct AgentIntegrationTests {
         let codex = await installer.install(.codex)
         #expect(!codex.ok && installer.isInstalled(.codex))
         #expect(await installer.uninstall(.codex).ok && !installer.isInstalled(.codex))
+
+        // Antigravity 설치·제거 확인.
+        #expect(await installer.install(.antigravity).ok)
+        #expect(installer.isInstalled(.antigravity))
+        #expect(commands.withLock { $0.last }?.hasSuffix("agy mcp add remotedebug -- '/Applications/Remote Debug.app/Contents/MacOS/RemoteDebug' --mcp") == true)
+        #expect(await installer.uninstall(.antigravity).ok && !installer.isInstalled(.antigravity))
+
+        // 이미 설치된 전역 스킬만 최신으로 동기화하고, 없는 폴더나 다른 이름 스킬은 건드리지 않는다.
+        let home = tmp.path("refresh-home")
+        let agentsSkill = home.appendingPathComponent(".agents/skills/remotedebug/SKILL.md")
+        let claudeSkill = home.appendingPathComponent(".claude/skills/remotedebug/SKILL.md")
+        let customSkill = home.appendingPathComponent(".codex/skills/remotedebug/SKILL.md")
+        try FileManager.default.createDirectory(at: agentsSkill.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: claudeSkill.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: customSkill.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("---\nname: remotedebug\n---\nold\n".utf8).write(to: agentsSkill)
+        try Data("---\nname: \"remotedebug\"\n---\nold2\n".utf8).write(to: claudeSkill)
+        try Data("---\nname: custom-tool\n---\nkeep\n".utf8).write(to: customSkill)
+
+        let refreshed = AgentInstaller.refreshInstalledSkills(home: home, scriptPath: "/s/rd")
+        #expect(Set(refreshed.map(\.path)) == [agentsSkill.path, claudeSkill.path])
+        #expect(try String(contentsOf: agentsSkill, encoding: .utf8).contains("ORCA_AGENT_SESSION_ID"))
+        #expect(try String(contentsOf: claudeSkill, encoding: .utf8).contains("autoDelivery"))
+        #expect(try String(contentsOf: customSkill, encoding: .utf8) == "---\nname: custom-tool\n---\nkeep\n")
+        #expect(!FileManager.default.fileExists(atPath: home.appendingPathComponent(".gemini/config/skills/remotedebug/SKILL.md").path))
     }
 }

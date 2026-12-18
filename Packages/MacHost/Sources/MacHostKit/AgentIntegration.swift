@@ -67,11 +67,11 @@ public struct AgentMCPServer: Sendable {
     let deviceLogsDir: URL?
     /// iPhone 크래시 기록 폴더(`CrashLogs`). 앱을 거치지 않고 직접 읽는다.
     let crashLogsDir: URL?
-    /// 호출자 프로세스의 환경 변수(Paseo·Orca 자동 푸시 감지용). 테스트가 주입한다.
-    let environment: [String: String]
+    /// 호출자 프로세스의 환경 변수(Paseo·Orca 자동 푸시 감지용). nil이면 현재 프로세스와 상위 프로세스 환경을 함께 조회하고, 테스트가 사전으로 주입할 수 있다.
+    let environment: [String: String]?
 
     public init(deviceLogsDir: URL? = nil, crashLogsDir: URL? = nil,
-                environment: [String: String] = ProcessInfo.processInfo.environment,
+                environment: [String: String]? = nil,
                 send: @escaping Send) {
         self.send = send
         self.deviceLogsDir = deviceLogsDir
@@ -80,7 +80,7 @@ public struct AgentMCPServer: Sendable {
     }
 
     /// `channel.agentDir`의 상위 폴더(앱 상태 폴더)의 `DeviceLogs`를 읽는다.
-    public init(channel: AgentChannel, environment: [String: String] = ProcessInfo.processInfo.environment) {
+    public init(channel: AgentChannel, environment: [String: String]? = nil) {
         let root = channel.agentDir.deletingLastPathComponent()
         self.init(deviceLogsDir: root.appendingPathComponent("DeviceLogs", isDirectory: true),
                   crashLogsDir: root.appendingPathComponent("CrashLogs", isDirectory: true),
@@ -204,7 +204,7 @@ public struct AgentMCPServer: Sendable {
         ],
         [
             "name": "remotedebug_review_request",
-            "description": "봇·에이전트가 만든 초안·전달 파일(동영상, 오디오, 이미지, 썸네일, VTT 자막, 문서·PDF·마크다운·JSON·코드, HTML·웹 번들 폴더, 일반 첨부 파일, 파일당 최대 4GiB)과 웹 주소(https://·http://)·앱 딥 링크(앱스킴://…), 검증 체크리스트·후보 선택 그룹을 RemoteDebug 검토함에 올리고 페어링한 iPhone·iPad에 알림을 보낸다. 단일 선택 후보(option_groups, max_selections: 1)이고 필수 체크리스트가 없으면 자동으로 간편 후보 선택 모드(mode: \"choice\")로 열려 영상·이미지를 스와이프·반복 재생하며 제일 좋은 하나를 바로 고를 수 있다(비전문가 검토 시 불필요한 체크리스트는 생략 권장). 사용자는 모든 첨부에서 공유 시트·파일 앱 저장·QuickLook 미리보기를 쓸 수 있고, 딥 링크는 앱에서 바로 열 수 있다. 사용자가 Mac·iPhone·iPad에서 승인(approve), 수정 요청(revise), 보류(hold)로 답하면 토큰 낭비 없이 바로 전달된다: Paseo(PASEO_AGENT_ID)와 Orca 터미널은 notify를 비워도 자동 감지돼 검토 결과로 바로 깨워 주고, Orca 봇·채팅·협업 에이전트는 notify에 지정할 수 있다(기본값은 승인·수정 요청만 깨우고 보류는 건너뜀). 단독 Claude Code·Antigravity 환경에서는 폴링하지 말고 응답의 waitCommand(rd review-wait)를 백그라운드 실행한 뒤 턴을 마치면 결정 즉시 깨워진다. callback_url·decision_file도 함께 지원한다. 같은 source_bot의 같은 item_id를 다시 보내면 새 수정본(revision)이 된다. 이 도구로 답을 정할 수는 없다(사용자만 정한다).",
+            "description": "봇·에이전트가 만든 초안·전달 파일(동영상, 오디오, 이미지, 썸네일, VTT 자막, 문서·PDF·마크다운·JSON·코드, HTML·웹 번들 폴더, 일반 첨부 파일, 파일당 최대 4GiB)과 웹 주소(https://·http://)·앱 딥 링크(앱스킴://…), 검증 체크리스트·후보 선택 그룹을 RemoteDebug 검토함에 올리고 페어링한 iPhone·iPad에 알림을 보낸다. 단일 선택 후보(option_groups, max_selections: 1)이고 필수 체크리스트가 없으면 자동으로 간편 후보 선택 모드(mode: \"choice\")로 열려 영상·이미지를 스와이프·반복 재생하며 제일 좋은 하나를 바로 고를 수 있다(비전문가 검토 시 불필요한 체크리스트는 생략 권장). 사용자는 모든 첨부에서 공유 시트·파일 앱 저장·QuickLook 미리보기를 쓸 수 있고, 딥 링크는 앱에서 바로 열 수 있다. [검토 결과 자동 수신 규칙] Paseo(Claude·Codex·Antigravity)와 Orca(채팅·봇·터미널) 환경에서는 notify를 비워도 호출자 세션이 자동 감지되어(Codex처럼 MCP 환경 변수를 비우는 경우에도 상위 프로세스에서 복구) 사용자가 승인(approve)·수정 요청(revise)을 누르는 즉시 이 에이전트에 결과가 자동 전달된다(기본값은 보류 건너뜀). 호출 뒤 응답의 autoDelivery를 반드시 확인한다: (1) autoDelivery가 true(deliveryMode: \"push\" 또는 \"webhook\")이면 추가 대기 명령이나 폴링 없이 바로 턴을 마친다. (2) autoDelivery가 false(deliveryMode: \"background_wait\", 단독 Claude Code·Codex·Antigravity 등)이면 턴을 마치기 전에 반드시 응답의 waitCommand(rd review-wait)를 백그라운드 셸로 실행한 뒤 턴을 마친다(폴링 금지, kqueue 무토큰 대기). 다른 Orca 봇·채팅과 협업할 때만 notify를 추가 지정한다. callback_url·decision_file도 함께 지원한다. 같은 source_bot의 같은 item_id를 다시 보내면 새 수정본(revision)이 된다. 이 도구로 답을 정할 수는 없다(사용자만 정한다).",
             "inputSchema": ["type": "object", "properties": [
                 "title": ["type": "string", "description": "검토 제목(200바이트까지)"],
                 "summary": ["type": "string", "description": "요약(선택, 8KB까지, 여러 줄)"],
@@ -244,7 +244,7 @@ public struct AgentMCPServer: Sendable {
                 "callback_url": ["type": "string", "description": "답을 POST할 이 Mac의 주소(선택, http(s)://127.0.0.1·localhost·[::1]만)"],
                 "callback_token": ["type": "string", "description": "callback_url에 Authorization: Bearer로 싣는 값(선택). Mac 키체인에만 둔다"],
                 "decision_file": ["type": "string", "description": "답을 JSON으로 쓸 절대 경로(선택). 폴더는 있어야 한다"],
-                "notify": ["description": "검토 결과를 푸시로 깨울 에이전트 대상(선택, 최대 4개). 생략(callback_url 없을 때) 또는 \"auto\"면 호출자의 Paseo(PASEO_AGENT_ID)·Orca 환경을 자동 감지한다. \"none\" 또는 []면 자동 푸시 끔. 객체 또는 배열([\"auto\", {...}]): Paseo는 {kind:\"paseo\", agent_id, home?, behavior?:\"queue\"|\"steer\"|\"interrupt\", on_hold?}, Orca는 {kind:\"orca\", target:\"bot:<이름>|orca_session_id:<id>|dispatch:<id>|run:<id>|<터미널핸들>\", chat?, item?, message_type?:\"handoff\"|\"question\"|\"decision_gate\", on_hold?}."],
+                "notify": ["description": "검토 결과를 푸시로 깨울 에이전트 대상(선택, 최대 4개). 생략(callback_url 없을 때) 또는 \"auto\"면 호출자(및 상위 에이전트 프로세스)의 Paseo(PASEO_AGENT_ID)·Orca(ORCA_AGENT_SESSION_ID·ORCA_TERMINAL_HANDLE) 환경을 자동 감지한다. \"none\" 또는 []면 자동 푸시 끔. 객체 또는 배열([\"auto\", {...}]): Paseo는 {kind:\"paseo\", agent_id, home?, behavior?:\"queue\"|\"steer\"|\"interrupt\", on_hold?}, Orca는 {kind:\"orca\", target:\"bot:<이름>|orca_session_id:<id>|dispatch:<id>|run:<id>|<터미널핸들>\", chat?, item?, message_type?:\"handoff\"|\"question\"|\"decision_gate\", on_hold?}."],
             ] as [String: Any], "required": ["title"]] as [String: Any],
         ],
         [
@@ -432,7 +432,9 @@ public struct AgentMCPServer: Sendable {
                 guard let json = try? JSONSerialization.data(withJSONObject: spec) else {
                     return Self.encode(["jsonrpc": "2.0", "id": id, "error": ["code": -32602, "message": "검토 내용을 읽을 수 없습니다."]])
                 }
-                let caller = ReviewCallerContext.current(environment: environment).encodedOneLine()
+                let callerContext = environment.map { ReviewCallerContext.current(environment: $0) }
+                    ?? ReviewCallerContext.currentIncludingAncestors()
+                let caller = callerContext.encodedOneLine()
                 let data = await send("review", "", String(decoding: json, as: UTF8.self), caller)
                 let ok = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["ok"] as? Bool ?? false
                 return result(["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]], "isError": !ok])
@@ -488,15 +490,33 @@ public struct AgentMCPServer: Sendable {
     }
 }
 
-/// Claude Code와 Codex에 RemoteDebug MCP 서버와 스킬을 설치한다(사용자 전체 범위).
+/// Claude Code, Codex, Antigravity에 RemoteDebug MCP 서버와 스킬을 설치한다(사용자 전체 범위).
 public struct AgentInstaller: Sendable {
     public enum Target: String, CaseIterable, Sendable, Identifiable {
-        case claude, codex
+        case claude, codex, antigravity
 
         public var id: String { rawValue }
-        public var title: String { self == .claude ? "Claude Code" : "Codex" }
-        var cli: String { rawValue }
-        var skillsFolder: String { self == .claude ? ".claude/skills" : ".codex/skills" }
+        public var title: String {
+            switch self {
+            case .claude: "Claude Code"
+            case .codex: "Codex"
+            case .antigravity: "Antigravity"
+            }
+        }
+        var cli: String {
+            switch self {
+            case .claude: "claude"
+            case .codex: "codex"
+            case .antigravity: "agy"
+            }
+        }
+        var skillsFolder: String {
+            switch self {
+            case .claude: ".claude/skills"
+            case .codex: ".codex/skills"
+            case .antigravity: ".gemini/config/skills"
+            }
+        }
     }
 
     public struct Outcome: Sendable, Hashable {
@@ -537,11 +557,45 @@ public struct AgentInstaller: Sendable {
             return "claude mcp remove --scope user \(name) >/dev/null 2>&1; claude mcp add --scope user \(name) -- \(server) \(AgentMCPServer.argument)"
         case .codex:
             return "codex mcp remove \(name) >/dev/null 2>&1; codex mcp add \(name) -- \(server) \(AgentMCPServer.argument)"
+        case .antigravity:
+            return "agy mcp remove \(name) >/dev/null 2>&1; agy mcp add \(name) -- \(server) \(AgentMCPServer.argument)"
         }
     }
 
     func unregisterCommand(_ target: Target) -> String {
-        target == .claude ? "claude mcp remove --scope user \(AgentMCPServer.serverName)" : "codex mcp remove \(AgentMCPServer.serverName)"
+        switch target {
+        case .claude: "claude mcp remove --scope user \(AgentMCPServer.serverName)"
+        case .codex: "codex mcp remove \(AgentMCPServer.serverName)"
+        case .antigravity: "agy mcp remove \(AgentMCPServer.serverName)"
+        }
+    }
+
+    /// 이미 설치돼 있는 전역 `remotedebug/SKILL.md`를 최신 내용으로 동기화한다.
+    /// 파일이 없거나 다른 도구의 스킬 파일이면 건드리지 않는다.
+    @discardableResult
+    public static func refreshInstalledSkills(home: URL, scriptPath: String) -> [URL] {
+        let fm = FileManager.default
+        let latest = AgentScript.globalSkill(script: scriptPath)
+        let folders = [".claude/skills", ".codex/skills", ".agents/skills", ".gemini/config/skills"]
+        var updated: [URL] = []
+        for folder in folders {
+            let file = home.appendingPathComponent("\(folder)/remotedebug/SKILL.md")
+            guard fm.fileExists(atPath: file.path),
+                  let current = try? String(contentsOf: file, encoding: .utf8),
+                  isManagedSkill(current),
+                  current != latest
+            else { continue }
+            if (try? Data(latest.utf8).write(to: file, options: [.atomic])) != nil {
+                updated.append(file)
+            }
+        }
+        return updated
+    }
+
+    private static func isManagedSkill(_ text: String) -> Bool {
+        guard text.hasPrefix("---") else { return false }
+        let header = text.prefix(512)
+        return header.contains("\nname: remotedebug\n") || header.contains("\nname: \"remotedebug\"\n")
     }
 
     /// 스킬 파일을 쓰고 MCP 서버를 등록한다.
@@ -631,10 +685,9 @@ extension AgentScript {
         - `remotedebug_push_file`: `file_path`(절대 경로), `project`(선택, 프로젝트 이름이나 `.xcodeproj`·`.xcworkspace` 경로, 비우면 공통). 결정 없이 iPhone 파일 탭으로 보낼 단순 전달 파일(폴더는 압축, 4GB까지).
         - `remotedebug_push_link`: `url`(스킴 필수, `https://`·`http://`·`앱스킴://…`), `title`(선택), `project`(선택). 결정 없이 바로 열어 볼 링크를 파일 탭에 넣는다.
         - `remotedebug_files`: `project`(선택). 파일 탭에 보낸 파일·링크 목록.
-        - `remotedebug_review_request`: 봇·에이전트가 만든 초안·전달 파일(동영상, 오디오, 이미지, VTT 자막, 문서·PDF·마크다운·JSON·코드, HTML·웹 번들 폴더, 일반 첨부 파일, 파일당 최대 4GiB)과 웹 주소(`https://`·`http://`)·앱 딥 링크(`앱스킴://…`, `review_url`), `mode`(`"standard"` | `"choice"`), `checklist`·`option_groups`를 RemoteDebug **검토 탭**에 올린다. 여러 후보 중 하나를 고르는 비교 검토는 `option_groups`의 각 후보에 `media_id`를 연결하고 필수 체크리스트를 생략하면 자동으로 간편 선택 모드(`"choice"`)가 되며, 짧은 영상·오디오는 무한 반복 재생되고 전체 화면에서 스와이프 페이징과 즉시 후보 선택을 지원한다. `media`는 `file_path`, `role`(primary·thumbnail), `label`, `id`, `for_media`(자막 대상), `entry_point`(웹 번들 폴더·웹 번들 `.zip` 시작 HTML). 사용자는 모든 첨부에서 공유 시트·파일 앱 저장·QuickLook을 쓸 수 있고 딥 링크는 앱에서 바로 열 수 있다. **토큰을 아끼며 검토 결과를 바로 받기(폴링 금지)**:
-          - **Paseo(Claude·Antigravity·Codex)**: `PASEO_AGENT_ID`가 자동 감지돼 `notify`를 생략해도 검토가 승인·수정 요청되면 `paseo send --behavior queue --no-wait`로 바로 깨워진다. 응답의 `deliveryGuidance`에 자동 푸시가 표시되면 `waitCommand` 없이 턴을 마친다.
-          - **Orca(봇·채팅·터미널·워크플로)**: 터미널(`ORCA_TERMINAL_HANDLE`)은 자동 감지되고, 봇·채팅·협업 에이전트는 `notify: {"kind":"orca","target":"bot:<이름>|orca_session_id:<id>|dispatch:<id>|run:<id>","chat?":"..."}`(또는 `["auto", {...}]` 다중 협업)으로 지정한다.
-          - **단독 Claude Code / Antigravity**: `notify` 대상이 없으면 응답의 `waitCommand`(`rd review-wait <id> --revision <N>`)를 백그라운드 실행(`run_in_background: true` / `run_command`)하고 턴을 마친다. kqueue 이벤트 대기라 LLM 토큰과 CPU를 쓰지 않고 결정 즉시 깨워진다.
+        - `remotedebug_review_request`: 봇·에이전트가 만든 초안·전달 파일(동영상, 오디오, 이미지, VTT 자막, 문서·PDF·마크다운·JSON·코드, HTML·웹 번들 폴더, 일반 첨부 파일, 파일당 최대 4GiB)과 웹 주소(`https://`·`http://`)·앱 딥 링크(`앱스킴://…`, `review_url`), `mode`(`"standard"` | `"choice"`), `checklist`·`option_groups`를 RemoteDebug **검토 탭**에 올린다. 여러 후보 중 하나를 고르는 비교 검토는 `option_groups`의 각 후보에 `media_id`를 연결하고 필수 체크리스트를 생략하면 자동으로 간편 선택 모드(`"choice"`)가 되며, 짧은 영상·오디오는 무한 반복 재생되고 전체 화면에서 스와이프 페이징과 즉시 후보 선택을 지원한다. `media`는 `file_path`, `role`(primary·thumbnail), `label`, `id`, `for_media`(자막 대상), `entry_point`(웹 번들 폴더·웹 번들 `.zip` 시작 HTML). 사용자는 모든 첨부에서 공유 시트·파일 앱 저장·QuickLook을 쓸 수 있고 딥 링크는 앱에서 바로 열 수 있다. **검토 결과 자동 수신(폴링 금지)**:
+          - **Paseo(Claude·Antigravity·Codex) & Orca(채팅·봇·터미널)**: `PASEO_AGENT_ID`·`ORCA_AGENT_SESSION_ID`·`ORCA_TERMINAL_HANDLE`이 자동 감지돼(Codex처럼 MCP 환경 변수를 비워도 상위 프로세스에서 복구) `notify`를 생략해도 사용자가 승인·수정 요청을 누르면 이 에이전트에 결과가 바로 전달된다. 다른 Orca 봇·채팅과 협업할 때만 `notify: ["auto", {"kind":"orca","target":"bot:<이름>","chat?":"...","item?":N}]`을 추가한다.
+          - **응답의 `autoDelivery` 확인**: `autoDelivery: true`(`deliveryMode: "push"` 또는 `"webhook"`)이면 `waitCommand`나 폴링 없이 바로 턴을 마친다. `autoDelivery: false`(`deliveryMode: "background_wait"`, 단독 Claude Code·Codex·Antigravity 등)이면 턴을 마치기 전에 **반드시 응답의 `waitCommand`(`rd review-wait <id> --revision <N>`)를 백그라운드 셸**(`run_in_background: true` / `run_command` 비동기)로 실행하고 턴을 마친다. kqueue 이벤트 대기라 LLM 토큰과 CPU를 쓰지 않고 결정 즉시 깨워진다.
           - `callback_url`(이 Mac 주소만)·`decision_file`도 함께 지원한다. 같은 `source_bot`·`item_id`로 다시 보내면 새 수정본이 된다. 답은 사용자만 정한다: 에이전트는 답을 정하는 도구가 없다.
         - `remotedebug_reviews`(`id`, `state`, `source_bot`), `remotedebug_review_withdraw`(`id`), `remotedebug_review_redeliver`(`id`): 검토 목록과 답, 철회, 웹훅·에이전트 푸시 다시 보내기.
         - `remotedebug_status`

@@ -1,7 +1,7 @@
 import MacHostKit
 import SwiftUI
 
-/// Claude Code와 Codex에 MCP 서버와 스킬을 설치·제거한다.
+/// Claude Code, Codex, Antigravity에 MCP 서버와 스킬을 설치·제거한다.
 struct AgentInstallSheet: View {
     @Environment(\.dismiss) private var dismiss
     let installer: AgentInstaller
