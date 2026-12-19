@@ -166,6 +166,13 @@ final class ProgressThrottle: @unchecked Sendable {
     }
 }
 
+/// 시스템 백그라운드 세션에서 받는 중인 전송을 멈춘다. `key`는 받기를 시작할 때 준 값(파일 id)이다.
+public protocol FileTransferCancelling: Sendable {
+    func cancel(key: String)
+}
+
+extension FileDownloader: FileTransferCancelling {}
+
 @MainActor
 @Observable
 public final class ClientModel {
@@ -248,6 +255,12 @@ public final class ClientModel {
     public private(set) var pairRequestsError: String?
     /// Mac이 보낸 파일 목록(docs/protocol-addenda.md H). Mac 앱이 이 기능을 모르면 빈 목록.
     public private(set) var resources: [ResourceDescriptor] = []
+    /// `resources`를 Mac에서 받은 시각. 저장해 둔 목록을 보이는 중이면 그 목록을 받았던 시각이고, 받은 적이 없으면 `nil`.
+    public private(set) var resourcesLoadedAt: Date?
+    /// `resources`가 이번 실행에서 받은 것이 아니라 저장해 둔 목록이다(아직 Mac에 닿지 못했다).
+    public private(set) var resourcesFromCache = false
+    /// 파일 탭에 보일 실패 안내(목록 받기, 지우기, 알림으로 연 항목 찾기). 다음에 성공하거나 사용자가 닫으면 `nil`.
+    public private(set) var filesError: String?
     /// Mac의 에이전트 요청 상태(docs/protocol-addenda.md K). 아직 받지 못했으면 `nil`.
     public private(set) var agentBoard: AgentBoard?
     /// 에이전트 상태를 받지 못했거나 요청을 보내지 못한 이유.
@@ -324,6 +337,9 @@ public final class ClientModel {
     private let pairingService: any PairingService
     private let timing: Timing
     private let receivedStore: ReceivedFileStore
+    private let resourceSnapshots: any ResourceSnapshotStoring
+    /// 시스템 백그라운드 세션의 전송을 멈추는 곳.
+    private let downloader: any FileTransferCancelling
     private let reviewOutbox: any ReviewOutboxStoring
     private let reviewDrafts: any ReviewDraftStoring
     /// 검토 미디어를 받아 두는 폴더(Caches/Reviews).
@@ -407,8 +423,12 @@ public final class ClientModel {
         push: PushSetup? = nil,
         reviewOutbox: (any ReviewOutboxStoring)? = nil,
         reviewDrafts: (any ReviewDraftStoring)? = nil,
-        reviewCacheDirectory: URL? = nil
+        reviewCacheDirectory: URL? = nil,
+        resourceSnapshots: (any ResourceSnapshotStoring)? = nil,
+        downloader: any FileTransferCancelling = FileDownloader.shared
     ) {
+        self.resourceSnapshots = resourceSnapshots ?? MemoryResourceSnapshotStore()
+        self.downloader = downloader
         let outbox = reviewOutbox ?? MemoryReviewOutboxStore()
         self.reviewOutbox = outbox
         self.pendingReviewDecisions = outbox.load()
@@ -467,6 +487,10 @@ public final class ClientModel {
         lastError = nil
     }
 
+    public func clearFilesError() {
+        filesError = nil
+    }
+
     // MARK: 복원
 
     /// 저장된 호스트를 불러오고 빌드 목록을 받는다. 앱이 시작할 때 부른다.
@@ -487,6 +511,7 @@ public final class ClientModel {
         hostGeneration &+= 1
         let generation = hostGeneration
         host = saved
+        hydrateResources(for: saved)
         log(.info, "pairing", "저장된 Mac 불러옴: \(saved.hostName) (\(saved.fqdn))")
         if phase == .unpaired { phase = .paired }
         guard generation == hostGeneration else { return }
@@ -975,7 +1000,7 @@ public final class ClientModel {
             failRefresh(Self.message(for: error))
             return
         }
-        await refreshResources(api: api, generation: generation)
+        await refreshResources(api: api, host: current, generation: generation)
         await refreshReviews(api: api, generation: generation)
         await flushReviewOutbox()
         await flushReviewDrafts()
@@ -988,28 +1013,49 @@ public final class ClientModel {
 
     // MARK: 파일
 
-    /// 파일 목록은 빌드 목록과 따로 받는다. 받지 못해도 빌드 목록은 그대로 쓴다.
-    private func refreshResources(api: HostAPI, generation: Int) async {
+    /// 저장해 둔 파일 목록을 먼저 보인다. Mac에 닿기 전에도 받아 둔 파일이 어느 항목의 사본인지 알 수 있다.
+    private func hydrateResources(for current: PairedHost) {
+        guard resourcesLoadedAt == nil, let snapshot = resourceSnapshots.load(hostID: current.hostId) else { return }
+        resources = snapshot.resources
+        resourcesLoadedAt = snapshot.loadedAt
+        resourcesFromCache = true
+    }
+
+    /// Mac에서 방금 받은 목록을 쓰고, 다음 실행을 위해 저장한다.
+    private func applyResources(_ list: [ResourceDescriptor], from current: PairedHost) {
+        resources = list
+        resourcesLoadedAt = clock.now
+        resourcesFromCache = false
+        filesError = nil
+        resourceSnapshots.save(ResourceSnapshot(hostID: current.hostId, resources: list, loadedAt: clock.now))
+    }
+
+    /// 파일 목록은 빌드 목록과 따로 받는다. 받지 못해도 빌드 목록은 그대로 쓰고, 이전 파일 목록도 그대로 둔다.
+    private func refreshResources(api: HostAPI, host current: PairedHost, generation: Int) async {
         do {
             let list = try await api.resources()
             guard generation == hostGeneration else { return }
             if resources.map(\.id) != list.map(\.id) {
                 log(.info, "files", "파일 목록 \(list.count)개: " + list.map { "\($0.name) \($0.id)" }.joined(separator: ", "))
             }
-            resources = list
+            applyResources(list, from: current)
         } catch let error as HostAPIError where error.code == "not_found" {
             // 파일 보내기를 모르는 이전 Mac 앱.
-            if generation == hostGeneration { resources = [] }
+            if generation == hostGeneration { applyResources([], from: current) }
         } catch {
-            guard !(error is CancellationError) else { return }
-            log(.warning, "files", "파일 목록 받기 실패: \(Self.message(for: error))")
+            guard !(error is CancellationError), generation == hostGeneration else { return }
+            let message = Self.message(for: error)
+            log(.warning, "files", "파일 목록 받기 실패: \(message)")
+            // 백그라운드에서 끊긴 요청은 앱으로 돌아오면 다시 받으므로 화면에 올리지 않는다.
+            if !isBackgrounded { filesError = message }
         }
         reloadReceivedFiles()
     }
 
     /// 받아 둔 파일 중 Mac 목록의 같은 내용이 있는지.
     public func isReceived(_ resource: ResourceDescriptor) -> Bool {
-        receivedFiles.contains { $0.name == resource.name && $0.size == resource.size && $0.sha256 == resource.sha256.lowercased() }
+        ReceivedFileMatches(resources: resources.contains(resource) ? resources : resources + [resource], files: receivedFiles)
+            .copies[resource.id]?.hasContent(of: resource) == true
     }
 
     /// 파일을 받아 Documents에 저장한다(같은 이름은 바꾼다). 이미 받는 중이면 아무것도 하지 않는다.
@@ -1017,6 +1063,7 @@ public final class ClientModel {
         guard !resource.isLink, downloadTasks[resource.id] == nil, let current = host, makeAPI(current.fqdn) != nil else { return }
         guard direct?.mayReach(current) == true || tunnelUsable() else { return }
         let generation = hostGeneration
+        transferResources[resource.id] = resource
         fileDownloads[resource.id] = .downloading
         fileProgress[resource.id] = FileTransferProgress(received: 0, total: resource.size, startedAt: clock.now)
         log(.info, "files", "파일 받기 시작: \(resource.name) \(resource.size)바이트")
@@ -1039,21 +1086,24 @@ public final class ClientModel {
             guard let self else { return }
             self.directDownloads.remove(resource.id)
             self.downloadTasks[resource.id] = nil
-            defer { self.fileProgress[resource.id] = nil }
-            guard generation == self.hostGeneration else {
+            // 사용자가 그만둔 받기는 `cancelDownload`가 이미 상태를 지우고 알렸다. 그 사이 끝난 결과는 버린다.
+            let wasCancelled = self.cancelledDownloads.remove(resource.id) != nil
+            guard generation == self.hostGeneration, !wasCancelled else {
                 if case .success(let temp) = result { try? FileManager.default.removeItem(at: temp) }
                 return
             }
+            self.transferResources[resource.id] = nil
+            defer { self.fileProgress[resource.id] = nil }
             switch result {
             case .success(let temp):
                 do {
-                    try self.receivedStore.save(temp, as: resource)
+                    try self.receivedStore.save(temp, as: resource, liveResourceIDs: Set(self.resources.map(\.id)))
                     self.fileDownloads[resource.id] = nil
                     self.log(.info, "files", "파일 받음: \(resource.name)")
                     self.notifyTransfer(resource, .received, received: resource.size)
                 } catch {
                     try? FileManager.default.removeItem(at: temp)
-                    let message = String(localized: "iPhone에 저장하지 못했습니다. 저장 공간을 확인하세요.")
+                    let message = Self.fileSaveFailedMessage(for: error)
                     self.fileDownloads[resource.id] = .failed(message)
                     self.log(.error, "files", "파일 저장 실패: \(resource.name) \(error)")
                     self.notifyTransfer(resource, .failed(message))
@@ -1082,6 +1132,7 @@ public final class ClientModel {
         for t in transfers {
             guard let resource = Self.resource(from: t.context), downloadTasks[resource.id] == nil else { continue }
             active.append(resource.id)
+            transferResources[resource.id] = resource
             fileDownloads[resource.id] = .downloading
             fileProgress[resource.id] = FileTransferProgress(received: t.received, total: resource.size, startedAt: clock.now)
             log(.info, "files", "백그라운드 전송 이어받음: \(resource.name) \(t.received)/\(resource.size)바이트")
@@ -1091,36 +1142,54 @@ public final class ClientModel {
     }
 
     @ObservationIgnored private var orphanThrottles: [String: ProgressThrottle] = [:]
+    /// 받는 중인 전송의 항목. 목록에서 빠진 뒤에도 취소를 알릴 수 있게 둔다.
+    @ObservationIgnored private var transferResources: [String: ResourceDescriptor] = [:]
+    /// 사용자가 그만둔 받기. 늦게 끝난 결과를 버리는 데 쓴다(이 실행에서 시작한 받기 / iOS에서 넘겨받은 전송).
+    @ObservationIgnored private var cancelledDownloads: Set<String> = []
+    @ObservationIgnored private var cancelledOrphans: Set<String> = []
 
-    private func handleOrphan(_ event: FileDownloader.OrphanEvent) {
+    /// 앱을 다시 띄운 뒤 iOS가 넘겨준 전송의 소식을 화면 상태에 반영한다. 사용자가 그만둔 전송의 소식은 버린다.
+    func handleOrphan(_ event: FileDownloader.OrphanEvent) {
         switch event {
         case .progress(_, let context, let received, let expected):
-            guard let resource = Self.resource(from: context), downloadTasks[resource.id] == nil else { return }
+            guard let resource = Self.resource(from: context), downloadTasks[resource.id] == nil,
+                  !cancelledOrphans.contains(resource.id)
+            else { return }
             let throttle = orphanThrottles[resource.id] ?? ProgressThrottle()
             orphanThrottles[resource.id] = throttle
             guard throttle.shouldReport(received, expected) else { return }
+            transferResources[resource.id] = resource
             fileDownloads[resource.id] = .downloading
             fileProgress[resource.id] = FileTransferProgress(received: received, total: resource.size,
                                                              startedAt: fileProgress[resource.id]?.startedAt ?? clock.now)
             notifyTransfer(resource, .receiving, received: received)
         case .finished(_, let context, let result):
-            guard let resource = Self.resource(from: context) else {
+            guard let resource = Self.resource(from: context), cancelledOrphans.remove(resource.id) == nil else {
                 if case .success(let (file, _)) = result { try? FileManager.default.removeItem(at: file) }
                 return
             }
             orphanThrottles[resource.id] = nil
+            transferResources[resource.id] = nil
             fileProgress[resource.id] = nil
             switch result {
             case .success(let (file, response)):
                 do {
-                    try HostAPI.checkDownloaded(file: file, response: response, resource: resource)
-                    try receivedStore.save(file, as: resource)
+                    do {
+                        try HostAPI.checkDownloaded(file: file, response: response, resource: resource)
+                    } catch {
+                        throw OrphanFailure(message: Self.message(for: error))
+                    }
+                    do {
+                        try receivedStore.save(file, as: resource, liveResourceIDs: Set(resources.map(\.id)))
+                    } catch {
+                        throw OrphanFailure(message: Self.fileSaveFailedMessage(for: error))
+                    }
                     fileDownloads[resource.id] = nil
                     log(.info, "files", "파일 받음(백그라운드): \(resource.name)")
                     notifyTransfer(resource, .received, received: resource.size)
                 } catch {
                     try? FileManager.default.removeItem(at: file)
-                    let message = Self.message(for: error)
+                    let message = (error as? OrphanFailure)?.message ?? Self.message(for: error)
                     fileDownloads[resource.id] = .failed(message)
                     log(.warning, "files", "백그라운드 파일 확인·저장 실패: \(resource.name) \(message)")
                     notifyTransfer(resource, .failed(message))
@@ -1138,6 +1207,16 @@ public final class ClientModel {
         }
     }
 
+    private struct OrphanFailure: Error { var message: String }
+
+    /// 받은 파일을 Documents에 두지 못한 이유의 안내.
+    nonisolated static func fileSaveFailedMessage(for error: any Error) -> String {
+        if (error as? CocoaError)?.code == .fileWriteInvalidFileName {
+            return String(localized: "파일 이름이 올바르지 않아 저장하지 못했습니다.")
+        }
+        return String(localized: "iPhone에 저장하지 못했습니다. 저장 공간을 확인하세요.")
+    }
+
     nonisolated static func resource(from context: Data?) -> ResourceDescriptor? {
         context.flatMap { try? RDJSON.decoder().decode(ResourceDescriptor.self, from: $0) }
     }
@@ -1153,15 +1232,30 @@ public final class ClientModel {
         onFileTransfer?(FileTransferUpdate(resourceID: resource.id, name: resource.name, progress: progress, phase: phase))
     }
 
+    /// 받기를 그만둔다. 이 실행에서 시작한 받기와, 앱을 다시 띄운 뒤 iOS에서 넘겨받은 전송에 모두 쓴다.
+    /// 화면 상태를 바로 지우고 취소를 알린다. 그 뒤에 도착한 결과는 저장하지 않는다.
     public func cancelDownload(_ resourceID: String) {
-        downloadTasks[resourceID]?.cancel()
+        let task = downloadTasks[resourceID]
+        guard task != nil || fileDownloads[resourceID] == .downloading else { return }
+        if task != nil { cancelledDownloads.insert(resourceID) } else { cancelledOrphans.insert(resourceID) }
+        task?.cancel()
+        downloader.cancel(key: resourceID)
+        orphanThrottles[resourceID] = nil
+        if let resource = transferResources.removeValue(forKey: resourceID) ?? resources.first(where: { $0.id == resourceID }) {
+            log(.info, "files", "파일 받기 취소: \(resource.name)")
+            notifyTransfer(resource, .cancelled)
+        }
+        fileDownloads[resourceID] = nil
+        fileProgress[resourceID] = nil
     }
 
+    /// `name`은 Documents 안의 파일 이름(`ReceivedFile.name`)이다.
     public func deleteReceivedFile(_ name: String) {
         do {
             try receivedStore.delete(name)
         } catch {
-            lastError = String(localized: "파일을 지우지 못했습니다.")
+            log(.warning, "files", "파일 지우기 실패: \(name) \(error)")
+            filesError = String(localized: "파일을 지우지 못했습니다. 파일 앱에서 다른 앱이 쓰고 있지 않은지 확인하세요.")
         }
         reloadReceivedFiles()
     }
@@ -1565,7 +1659,15 @@ public final class ClientModel {
         downloadTasks = [:]
         fileDownloads = [:]
         fileProgress = [:]
+        transferResources = [:]
+        cancelledDownloads = []
+        cancelledOrphans = []
+        orphanThrottles = [:]
         resources = []
+        resourcesLoadedAt = nil
+        resourcesFromCache = false
+        filesError = nil
+        resourceSnapshots.clear()
         reviews = []
         reviewsSupported = false
         reviewError = nil
@@ -2032,7 +2134,14 @@ public final class ClientModel {
     public func openNotification(_ open: PushOpen) async -> PushFollowUp {
         log(.info, "push", "알림 열림: \(open.target) \(open.action)")
         await refresh()
-        guard open.action != .show, let id = open.id else { return .none }
+        guard let id = open.id else { return .none }
+        if open.target == .files, !resources.contains(where: { $0.id == id }) {
+            // 파일 알림의 항목이 목록에 없다(Mac에서 지웠거나 목록을 받지 못했다). 파일 탭에서 알린다.
+            log(.warning, "push", "알림의 파일이 목록에 없음: \(id)")
+            filesError = Self.notifiedFileMissingMessage
+            return .none
+        }
+        guard open.action != .show else { return .none }
         let followUp: PushFollowUp = switch open.action {
         case .show: .none
         case .install: builds.first { $0.id == id }.map(PushFollowUp.install) ?? .none
@@ -2253,13 +2362,13 @@ public final class ClientModel {
 
     public nonisolated static let tunnelOffMessage = String(localized: "VPN이 꺼져 있어 Mac에 연결할 수 없습니다. VPN을 켜세요.")
     public nonisolated static let tunnelConnectingMessage = String(localized: "VPN을 연결하는 중입니다. 연결되면 이어서 진행합니다.")
-    public nonisolated static let tunnelNeedsLoginMessage = String(localized: "tailnet 로그인이 필요합니다. 로그인한 뒤 VPN을 켜세요.")
+    public nonisolated static let tunnelNeedsLoginMessage = String(localized: "네트워크 계정 로그인이 필요합니다. 로그인한 뒤 VPN을 켜세요.")
     public nonisolated static let tunnelFailedMessage = String(localized: "VPN 연결에 실패했습니다. ‘다시 연결’을 누르세요.")
     public nonisolated static let pairingNeedsOwnTunnelMessage = String(localized: "다른 VPN이 켜져 있습니다. 이 앱의 VPN을 켜면 페어링을 이어서 진행합니다.")
     public nonisolated static let tunnelMessages: Set<String> = [tunnelOffMessage, tunnelConnectingMessage, tunnelNeedsLoginMessage, tunnelFailedMessage, pairingNeedsOwnTunnelMessage]
     public nonisolated static let tunnelPrepareFailedMessage = String(localized: "VPN 구성을 저장하지 못했습니다. VPN을 다시 켜고 'VPN 구성 추가' 알림이 뜨면 허용을 누르세요.")
     public nonisolated static let vpnNotConnectedMessage = String(localized: "VPN이 연결되지 않았습니다. VPN 상태를 확인한 뒤 다시 시도하세요.")
-    public nonisolated static let vpnLoginBeforeRetryMessage = String(localized: "tailnet 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요.")
+    public nonisolated static let vpnLoginBeforeRetryMessage = String(localized: "네트워크 계정 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요.")
 
     /// 설치·파일 받기를 시작하려다 VPN이 연결되지 않았을 때의 안내.
     public nonisolated static func vpnNotConnectedMessage(for state: TunnelState) -> String {
@@ -2271,6 +2380,7 @@ public final class ClientModel {
     public nonisolated static let pairingInfoFailedMessage = String(localized: "Mac과 짝을 맺었지만 Mac 정보를 받지 못했습니다. VPN 연결을 확인하고 Mac에서 QR 코드를 새로 열어 다시 페어링하세요.")
     public nonisolated static let pairingInterruptedMessage = String(localized: "앱이 화면에서 벗어나 페어링이 중단되었습니다. Mac에서 QR 코드를 새로 열고 다시 시도하세요.")
     public nonisolated static let saveFailedMessage = String(localized: "페어링 정보를 저장하지 못했습니다. 앱을 다시 열면 다시 페어링해야 합니다.")
+    public nonisolated static let notifiedFileMissingMessage = String(localized: "알림의 항목이 Mac 목록에 없습니다. Mac에서 지웠을 수 있습니다. 목록을 새로고침하세요.")
     public nonisolated static let hostChangedMessage = String(localized: "이 주소의 Mac이 페어링한 Mac과 다릅니다. 다시 페어링하세요.")
     public nonisolated static let openFailedMessage = String(localized: "설치 창을 열지 못했습니다. 설치를 다시 누르세요.")
     public nonisolated static let reopenFailedMessage = String(localized: "설치 창을 다시 열지 못했습니다. 설치를 취소한 뒤 다시 설치하세요.")
@@ -2346,6 +2456,7 @@ extension ClientModel {
         guard let saved = store.load(), let fqdn = policy.validatedHost(saved.fqdn), fqdn == saved.fqdn else { return false }
         hostGeneration &+= 1
         host = saved
+        hydrateResources(for: saved)
         savedHostNeedsRefresh = true
         if phase == .unpaired { phase = .paired }
         log(.info, "pairing", "저장된 Mac 불러옴(알림 동작): \(saved.hostName)")

@@ -79,9 +79,14 @@ public struct HostAPIError: Error, Equatable, Sendable {
         case Self.connectionFailedCode, Self.timedOutCode:
             String(localized: "Mac에 연결할 수 없습니다. iPhone의 VPN이 켜져 있는지, Mac 앱이 공유 중인지 확인하세요.")
         case Self.protocolMismatchCode:
-            String(localized: "Mac 앱과 통신 규약 버전이 다릅니다. iPhone 앱과 Mac 앱을 최신 버전으로 맞추세요.")
+            String(localized: "Mac 앱과 앱 버전이 맞지 않습니다. iPhone 앱과 Mac 앱을 최신 버전으로 맞추세요.")
         default:
             String(localized: "Mac에서 알 수 없는 응답을 받았습니다. 잠시 뒤 다시 시도하세요.")
         }
     }
+}
+
+extension HostAPIError: LocalizedError {
+    /// `localizedDescription`과 SwiftUI 알림이 `userMessage`를 보이게 한다.
+    public var errorDescription: String? { userMessage }
 }

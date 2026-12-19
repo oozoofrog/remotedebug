@@ -762,7 +762,7 @@ private let otherInfo = Examples.info
         let h = Harness(storedHost: Harness.pairedHost)
         h.transport.on("GET", "/v1/info", .json(Examples.info.replacingOccurrences(of: "\"protocol\": 1", with: "\"protocol\": 2")))
         await h.model.restore()
-        #expect(h.model.lastError == "Mac 앱과 통신 규약 버전이 다릅니다. iPhone 앱과 Mac 앱을 최신 버전으로 맞추세요.")
+        #expect(h.model.lastError == "Mac 앱과 앱 버전이 맞지 않습니다. iPhone 앱과 Mac 앱을 최신 버전으로 맞추세요.")
         #expect(h.model.refreshError == h.model.lastError)
         #expect(h.transport.count("GET", "/v1/builds") == 0)
         #expect(h.model.buildsLoadedAt == nil)
