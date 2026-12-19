@@ -1,4 +1,5 @@
 import PhoneClientKit
+import Photos
 import QuickLook
 import RDModels
 import SwiftUI
@@ -22,6 +23,9 @@ struct PadFileCanvasView: View {
     @State private var isFullScreen = false
     @State private var playbackKey: String?
     @State private var retryTask: Task<Void, Never>?
+    @State private var streamRequestedKey: String?
+    @State private var photoNotice: String?
+    @State private var isSavingToPhotos = false
     @Namespace private var mediaZoom
 
     private var streamResource: ResourceDescriptor? {
@@ -59,15 +63,35 @@ struct PadFileCanvasView: View {
 
                 if let resource = streamResource {
                     PadSurfaceCard(padding: 16, cornerRadius: 16) {
-                        StreamingMediaPreview(
-                            resource: resource,
-                            playback: playback,
-                            isFullScreen: $isFullScreen,
-                            retry: retryPlayback,
-                            preferredMediaHeight: stageMediaHeight,
-                            zoomNamespace: mediaZoom,
-                            zoomSourceID: "file-media"
-                        )
+                        if streamRequestedKey == mediaKey {
+                            StreamingMediaPreview(
+                                resource: resource,
+                                playback: playback,
+                                isFullScreen: $isFullScreen,
+                                retry: retryPlayback,
+                                preferredMediaHeight: stageMediaHeight,
+                                zoomNamespace: mediaZoom,
+                                zoomSourceID: "file-media"
+                            )
+                        } else {
+                            ContentUnavailableView {
+                                Label("Mac에서 바로 재생", systemImage: "play.circle.fill")
+                            } description: {
+                                Text(tunnelConnected
+                                     ? "받지 않고 Mac에서 바로 재생합니다. 재생하는 동안 Mac과 연결돼 있어야 합니다."
+                                     : "지금은 Mac에 연결돼 있지 않습니다. 재생을 누르면 연결을 시도합니다.")
+                            } actions: {
+                                Button {
+                                    streamRequestedKey = mediaKey
+                                    startPlayback(force: true)
+                                } label: {
+                                    Label("Mac에서 바로 재생", systemImage: "play.circle.fill")
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.large)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
                     }
                 } else if let file = item.received?.url, item.download != .downloading {
                     PadSurfaceCard(padding: 16, cornerRadius: 16) {
@@ -120,12 +144,17 @@ struct PadFileCanvasView: View {
         ))
         .quickLookPreview($quickLook)
         .confirmationDialog("이 기기에서 지울까요?", isPresented: $confirmsDelete, titleVisibility: .visible) {
-            Button("지우기", role: .destructive) {
-                actions.deleteReceivedFile(item.name)
+            Button(item.resource == nil ? "지우기" : "기기 사본 지우기", role: .destructive) {
+                actions.deleteReceivedFile(item.received?.name ?? item.name)
                 if item.resource == nil { dismiss() }
             }
         } message: {
             Text(item.resource == nil ? "이 파일은 Mac 목록에 없어 다시 받을 수 없습니다." : "Mac 목록에 남아 있어 다시 받을 수 있습니다.")
+        }
+        .alert("사진 앱", isPresented: Binding(get: { photoNotice != nil }, set: { if !$0 { photoNotice = nil } })) {
+            Button("확인", role: .cancel) { photoNotice = nil }
+        } message: {
+            Text(photoNotice ?? "")
         }
         .task(id: mediaKey) {
             guard playbackKey != mediaKey || (mediaKey != nil && playback.player == nil) else { return }
@@ -136,12 +165,14 @@ struct PadFileCanvasView: View {
             showsInspector = false
             retryTask?.cancel()
             retryTask = nil
+            streamRequestedKey = nil
             playback.stop()
             playbackKey = nil
         }
         .onChange(of: item.id) {
             retryTask?.cancel()
             retryTask = nil
+            streamRequestedKey = nil
         }
         .fullScreenCover(isPresented: $isFullScreen) {
             MediaFullScreenPlayer(
@@ -255,6 +286,17 @@ struct PadFileCanvasView: View {
                     }
                     .buttonStyle(.bordered)
 
+                    if let kind = photoKind {
+                        Button {
+                            saveToPhotos(file, kind: kind)
+                        } label: {
+                            Label(isSavingToPhotos ? "저장 중…" : "사진에 저장", systemImage: "photo.badge.plus")
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(isSavingToPhotos)
+                    }
+
                     if let link = FilesAppLink.url(for: file.deletingLastPathComponent()) {
                         Button {
                             openURL(link)
@@ -283,7 +325,7 @@ struct PadFileCanvasView: View {
             PadSurfaceCard(accentBorder: PhoneTheme.tint.opacity(0.6), borderWidth: 1.5) {
                 VStack(alignment: .leading, spacing: 8) {
                     TransferProgressView(progress: progress)
-                    Text("앱을 닫아도 iOS가 계속 받습니다. 진행은 잠금 화면과 Dynamic Island에도 보입니다.")
+                    Text("앱을 닫아도 iOS가 계속 받습니다. 다만 앱이 멈춰 있는 동안에는 잠금 화면과 Dynamic Island의 퍼센트가 멈춘 것처럼 보일 수 있고, 다 받거나 앱을 다시 열면 실제 진행으로 바뀝니다.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -301,6 +343,34 @@ struct PadFileCanvasView: View {
         }
     }
 
+    private var photoKind: PHAssetResourceType? {
+        guard let type = item.type else { return nil }
+        if type.conforms(to: .image) { return .photo }
+        if type.conforms(to: .movie) || type.conforms(to: .video) { return .video }
+        return nil
+    }
+
+    private func saveToPhotos(_ file: URL, kind: PHAssetResourceType) {
+        guard !isSavingToPhotos else { return }
+        isSavingToPhotos = true
+        Task {
+            defer { isSavingToPhotos = false }
+            let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard status == .authorized || status == .limited else {
+                photoNotice = String(localized: "사진에 추가할 권한이 없습니다. 설정 앱의 RemoteDebug › 사진에서 ‘사진 추가’를 허용한 뒤 다시 시도하세요.")
+                return
+            }
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetCreationRequest.forAsset().addResource(with: kind, fileURL: file, options: nil)
+                }
+                photoNotice = String(localized: "사진 앱에 저장했습니다.")
+            } catch {
+                photoNotice = String(localized: "사진에 저장하지 못했습니다. 사진 앱이 받지 않는 형식일 수 있습니다. ‘공유’로 다른 앱에 보내 보세요.")
+            }
+        }
+    }
+
     // MARK: - 미디어 재생 수명 주기
 
     private func startPlayback(force: Bool = false) {
@@ -308,6 +378,11 @@ struct PadFileCanvasView: View {
         playbackKey = mediaKey
         let isSameTarget = previousKey == mediaKey
         if let resource = streamResource, let streamModel, let targetKey = mediaKey {
+            guard streamRequestedKey == targetKey else {
+                isFullScreen = false
+                playback.stop()
+                return
+            }
             if !isSameTarget { isFullScreen = false }
             playback.ensureStream(targetKey: targetKey, force: force) {
                 MediaStreamLoader.make(model: streamModel, target: .resource(resource))
@@ -397,37 +472,13 @@ struct PadLinkCanvasView: View {
                         }
 
                         if openFailed {
-                            Label("이 주소를 열 수 있는 앱이 없습니다. 그 스킴을 쓰는 앱이 설치돼 있는지 확인하세요.", systemImage: "exclamationmark.triangle.fill")
+                            Label("이 주소를 열 수 있는 앱이 없습니다. 이 링크를 지원하는 앱이 설치돼 있는지 확인하세요.", systemImage: "exclamationmark.triangle.fill")
                                 .font(.footnote)
                                 .foregroundStyle(.orange)
                         } else if !LinkDetailView.isWeb(resource.link) {
-                            Text("앱 딥 링크는 그 스킴을 등록한 앱이 설치돼 있어야 열립니다.")
+                            Text("앱 링크는 이 링크를 지원하는 앱이 설치돼 있어야 열립니다.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
-                if let components {
-                    PadSurfaceCard {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("주소 구성").font(.headline)
-                            partRow("스킴", components.scheme)
-                            partRow("호스트", components.host)
-                            if let port = components.port { partRow("포트", String(port)) }
-                            partRow("경로", components.path.isEmpty ? nil : components.path)
-                            partRow("프래그먼트", components.fragment)
-                            if let items = components.queryItems, !items.isEmpty {
-                                Divider()
-                                Text("쿼리 \(items.count)개").font(.subheadline.weight(.semibold))
-                                ForEach(Array(items.enumerated()), id: \.offset) { _, q in
-                                    LabeledContent(q.name) {
-                                        Text(q.value ?? String(localized: "(값 없음)"))
-                                            .font(.callout.monospaced())
-                                            .textSelection(.enabled)
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -436,10 +487,34 @@ struct PadLinkCanvasView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("정보").font(.headline)
                         LabeledContent("Mac에서 보낸 시각", value: resource.publishedAt.formatted(date: .abbreviated, time: .shortened))
-                        if let project = resource.project { LabeledContent("구역", value: project.name) }
-                        LabeledContent("주소 길이", value: String(localized: "\(String((resource.link ?? "").count))자"))
-                        LabeledContent("링크 id") {
-                            Text(resource.id).font(.caption.monospaced()).textSelection(.enabled)
+                        if let project = resource.project { LabeledContent("프로젝트", value: project.name) }
+                        DisclosureGroup("자세한 정보") {
+                            VStack(alignment: .leading, spacing: 8) {
+                                if let components {
+                                    partRow("스킴", components.scheme)
+                                    partRow("호스트", components.host)
+                                    if let port = components.port { partRow("포트", String(port)) }
+                                    partRow("경로", components.path.isEmpty ? nil : components.path)
+                                    partRow("프래그먼트", components.fragment)
+                                    if let items = components.queryItems, !items.isEmpty {
+                                        Divider()
+                                        Text("쿼리 \(items.count)개").font(.subheadline.weight(.semibold))
+                                        ForEach(Array(items.enumerated()), id: \.offset) { _, q in
+                                            LabeledContent(q.name) {
+                                                Text(q.value ?? String(localized: "(값 없음)"))
+                                                    .font(.callout.monospaced())
+                                                    .textSelection(.enabled)
+                                            }
+                                        }
+                                    }
+                                    Divider()
+                                }
+                                LabeledContent("주소 길이", value: String(localized: "\(String((resource.link ?? "").count))자"))
+                                LabeledContent("링크 id") {
+                                    Text(resource.id).font(.caption.monospaced()).textSelection(.enabled)
+                                }
+                            }
+                            .padding(.top, 6)
                         }
                     }
                     .font(.subheadline)
@@ -517,62 +592,66 @@ struct PadFileInfoInspectorView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("정보").font(.headline)
                     LabeledContent("종류", value: item.type?.localizedDescription ?? String(localized: "알 수 없음"))
-                    if let identifier = item.type?.identifier {
-                        LabeledContent("형식 식별자") {
-                            Text(identifier)
-                                .font(.caption.monospaced())
-                                .textSelection(.enabled)
-                        }
-                    }
                     LabeledContent("크기") {
-                        Text("\(item.size.formatted(.byteCount(style: .file))) (\(item.size.formatted())바이트)")
+                        Text(item.size.formatted(.byteCount(style: .file)))
                             .monospacedDigit()
                     }
                     if let resource = item.resource {
                         LabeledContent("Mac에서 보낸 시각", value: resource.publishedAt.formatted(date: .abbreviated, time: .shortened))
                         if let project = resource.project {
-                            LabeledContent("구역", value: project.name)
+                            LabeledContent("프로젝트", value: project.name)
                         }
                     }
                     if let received = item.received {
                         LabeledContent("이 기기에 저장", value: received.modifiedAt?.formatted(date: .abbreviated, time: .shortened) ?? String(localized: "알 수 없음"))
                         LabeledContent("저장 위치", value: DeviceCopy.filesLocation(name: received.name))
                     }
-                    if let id = item.resource?.id {
-                        LabeledContent("파일 id") {
-                            Text(id).font(.caption.monospaced()).textSelection(.enabled)
-                        }
-                    }
+                    copyButton(String(localized: "이름 복사"), item.name)
                 }
                 .font(.subheadline)
 
-                if let sha = item.resource?.sha256 ?? item.received?.sha256 {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("SHA-256").font(.headline)
-                            Spacer()
-                            if item.received != nil, item.resource != nil {
-                                Label(item.isCurrent ? "Mac과 같음" : "Mac과 다름", systemImage: item.isCurrent ? "checkmark.seal.fill" : "xmark.seal")
-                                    .font(.caption)
-                                    .foregroundStyle(item.isCurrent ? .green : .orange)
+                DisclosureGroup("자세한 정보") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        LabeledContent("정확한 크기") {
+                            Text("\(item.size.formatted())바이트")
+                                .monospacedDigit()
+                        }
+                        if let identifier = item.type?.identifier {
+                            LabeledContent("형식 식별자") {
+                                Text(identifier)
+                                    .font(.caption.monospaced())
+                                    .textSelection(.enabled)
                             }
                         }
-                        Text(sha)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+                        if let id = item.resource?.id {
+                            LabeledContent("파일 id") {
+                                Text(id).font(.caption.monospaced()).textSelection(.enabled)
+                            }
+                        }
+                        if let sha = item.resource?.sha256 ?? item.received?.sha256 {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text("SHA-256").font(.subheadline.weight(.semibold))
+                                    Spacer()
+                                    if item.received != nil, item.resource != nil {
+                                        Label(item.isCurrent ? "Mac과 같음" : "Mac과 다름", systemImage: item.isCurrent ? "checkmark.seal.fill" : "xmark.seal")
+                                            .font(.caption)
+                                            .foregroundStyle(item.isCurrent ? .green : .orange)
+                                    }
+                                }
+                                Text(sha)
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                            copyButton(String(localized: "SHA-256 복사"), sha)
+                        }
+                        if let path = item.received?.url.path {
+                            copyButton(String(localized: "이 기기 안 경로 복사"), path)
+                        }
                     }
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("복사").font(.headline)
-                    copyButton(String(localized: "이름 복사"), item.name)
-                    if let sha = item.resource?.sha256 ?? item.received?.sha256 {
-                        copyButton(String(localized: "SHA-256 복사"), sha)
-                    }
-                    if let path = item.received?.url.path {
-                        copyButton(String(localized: "이 기기 안 경로 복사"), path)
-                    }
+                    .font(.subheadline)
+                    .padding(.top, 6)
                 }
             }
             .padding(16)

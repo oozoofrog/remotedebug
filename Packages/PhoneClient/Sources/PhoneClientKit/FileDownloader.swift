@@ -88,11 +88,27 @@ public final class FileDownloader: NSObject, @unchecked Sendable {
     }
 
     /// 받는 중인 전송을 멈춘다. 이어받기 데이터를 남긴다.
+    /// 앱 재실행 후 넘겨받은(orphan) 백그라운드 전송도 세션에서 찾아 함께 취소한다.
     public func cancel(key: String) {
-        let task = lock.withLock { tasks[key] }
-        task?.cancel { [weak self] data in
-            guard let self, let data else { return }
-            self.lock.withLock { self.resumeData[key] = data }
+        let (task, activeSession) = lock.withLock { (tasks[key], _session) }
+        if let task {
+            task.cancel { [weak self] data in
+                guard let self, let data else { return }
+                self.lock.withLock { self.resumeData[key] = data }
+            }
+            return
+        }
+        guard let activeSession else { return }
+        activeSession.getAllTasks { [weak self] allTasks in
+            guard let self else { return }
+            for candidate in allTasks {
+                guard let downloadTask = candidate as? URLSessionDownloadTask,
+                      Self.parse(downloadTask.taskDescription)?.key == key else { continue }
+                downloadTask.cancel { [weak self] data in
+                    guard let self, let data else { return }
+                    self.lock.withLock { self.resumeData[key] = data }
+                }
+            }
         }
     }
 
@@ -113,10 +129,15 @@ public final class FileDownloader: NSObject, @unchecked Sendable {
             return pendingOrphans
         }
         queued.forEach(handler)
-        let tasks = await session.allTasks
-        return tasks.compactMap { task -> Transfer? in
-            guard task.state == .running || task.state == .suspended, let d = Self.parse(task.taskDescription) else { return nil }
-            return Transfer(key: d.key, context: d.context, received: task.countOfBytesReceived, expected: task.countOfBytesExpectedToReceive)
+        let sessionTasks = await session.allTasks
+        return lock.withLock {
+            sessionTasks.compactMap { task -> Transfer? in
+                guard task.state == .running || task.state == .suspended, let d = Self.parse(task.taskDescription) else { return nil }
+                if let downloadTask = task as? URLSessionDownloadTask, tasks[d.key] == nil {
+                    tasks[d.key] = downloadTask
+                }
+                return Transfer(key: d.key, context: d.context, received: task.countOfBytesReceived, expected: task.countOfBytesExpectedToReceive)
+            }
         }
     }
 
