@@ -89,8 +89,6 @@ public protocol HostCore: Sendable {
     /// 이미 페어링한 기기가 다른 기기의 페어링 요청을 보고 답하는 통로(대리 승인, issue #1). nil이면 뗀다.
     /// 코어는 이 값을 들고 있다가 다음 `start`에도 다시 붙인다.
     func setDelegatedPairingBridge(_ bridge: DelegatedPairingBridge?) async
-    /// 허용 목록의 기기 하나의 대리 승인 권한을 바꾼다. 코어가 그 기기를 모르면 nil. 저장은 모델이 한다.
-    func setCanApprovePairing(_ allowed: Bool, for deviceID: String) async throws -> DeviceEntry?
 }
 
 /// 대리 승인 결정의 결과. 코어의 HTTP 응답 코드로 옮겨진다(RDHostLogic `DelegatedPairingDecisionResult`와 같은 모양).
@@ -107,7 +105,7 @@ public enum DelegatedPairingOutcome: Sendable, Equatable {
 /// `opened`의 링크는 요청한 기기의 응답에만 싣는다. 로그·활동에는 남기지 않는다.
 public enum DelegatedPairingOfferOutcome: Sendable, Equatable {
     case opened(link: String, expiresAt: Date, issuedByDeviceId: String)
-    /// 요청한 기기가 허용 목록에 없거나 대리 승인 권한이 꺼져 있다.
+    /// 요청한 기기가 지금 허용 목록에 없다.
     case forbidden
     case notRunning(String)
     case failed(String)
@@ -139,11 +137,11 @@ extension DelegatedPairingOfferOutcome: CustomStringConvertible, CustomReflectab
 /// 대리 승인 통로. 모델이 만들어 코어에 넘긴다. 승인 대기 목록과 결정은 Mac 화면과 같은 모델 상태를 쓴다.
 public struct DelegatedPairingBridge: Sendable {
     /// 승인을 기다리는 요청(만료되지 않은 것). 앱 QR 요청은 6자리 확인 숫자를 싣는다.
-    /// 요청한 기기가 지금 허용 목록에 없거나 대리 승인 권한이 꺼져 있으면 nil을 돌려준다.
+    /// 요청한 기기가 지금 허용 목록에 없으면 nil을 돌려준다.
     public var pendingRequests: @Sendable (_ requester: DeviceEntry) async -> [PendingPairingRequest]?
     /// 승인자 기기가 요청에 답한다.
     public var decide: @Sendable (_ requestId: String, _ approve: Bool, _ approver: DeviceEntry) async -> DelegatedPairingOutcome
-    /// 승인 권한이 있는 기기가 새 기기용 키 없는 앱 페어링 제안을 연다.
+    /// 허용 목록의 기기가 새 기기용 키 없는 앱 페어링 제안을 연다.
     public let openOffer: @Sendable (_ requester: DeviceEntry) async -> DelegatedPairingOfferOutcome
 
     public init(pendingRequests: @escaping @Sendable (_ requester: DeviceEntry) async -> [PendingPairingRequest]?,
@@ -177,6 +175,4 @@ extension HostCore {
     public func setAccountJoin(_ policy: AccountJoinPolicy) async throws {}
     public func logOut(_ config: CoreConfig) async {}
     public func setDelegatedPairingBridge(_ bridge: DelegatedPairingBridge?) async {}
-    /// 기본은 nil: 모델이 허용 목록 전체(`setDevices`)를 다시 보내 맞춘다.
-    public func setCanApprovePairing(_ allowed: Bool, for deviceID: String) async throws -> DeviceEntry? { nil }
 }

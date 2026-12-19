@@ -189,7 +189,7 @@ public final class HostModel {
     /// 페어링한 기기가 에이전트 요청을 보냈다.
     @ObservationIgnored public var onAgentRequest: (@MainActor (AgentRequestEvent) -> Void)?
     @ObservationIgnored public var onAgentCancel: (@MainActor (AgentCancelEvent) -> Void)?
-    /// 새 페어링 요청이 왔다(같은 요청을 다시 받으면 부르지 않는다). 앱이 대리 승인 기기에 알림을 보낸다.
+    /// 새 페어링 요청이 왔다(같은 요청을 다시 받으면 부르지 않는다). 앱이 허용 목록의 기기에 알림을 보낸다.
     @ObservationIgnored public var onPairRequest: (@MainActor (PairRequestEvent) -> Void)?
 
     // 기기 목록(코어 호출은 순서대로 하나씩)
@@ -1051,7 +1051,7 @@ public final class HostModel {
 
     /// 에이전트용: RemoteDebug 앱이 이미 있는 iPhone·iPad의 키 없는 페어링 링크를 연다(5분).
     /// Tailscale 키를 만들지도 싣지도 않는다(`oauthClient: nil`). 링크를 연 기기는 같은 tailnet에 이미 있어야 하고,
-    /// 허용은 사람이 Mac 앱이나 대리 승인을 허락한 기기에서 6자리 확인 숫자를 맞춰 본 뒤에 한다. 에이전트에는 허용이 없다.
+    /// 허용은 사람이 Mac 앱이나 이미 페어링한 기기에서 6자리 확인 숫자를 맞춰 본 뒤에 한다. 에이전트에는 허용이 없다.
     /// 제안을 열지 못했거나 키가 실렸으면 던진다(키가 실린 제안은 닫는다).
     public func openAppPairingForAgent() async throws -> AgentAppPairingOffer {
         try await openKeylessAppOffer().offer
@@ -1189,14 +1189,13 @@ public final class HostModel {
             })
     }
 
-    /// 지금 허용 목록에 있고 대리 승인 권한이 켜진 기기. 코어가 넘긴 값의 권한은 믿지 않고 모델 목록으로 다시 본다.
+    /// 지금 활성 허용 목록에 있는 그 기기. 허용 목록의 기기는 모두 대리 승인을 할 수 있다(addenda V.2).
+    /// 코어가 넘긴 값은 믿지 않고 모델 목록으로 다시 본다.
     private func currentDelegate(_ device: DeviceEntry) -> DeviceEntry? {
-        guard let current = activeDevices.first(where: { $0.id == device.id && $0.nodeStableId == device.nodeStableId }),
-              current.canApprovePairing else { return nil }
-        return current
+        activeDevices.first { $0.id == device.id && $0.nodeStableId == device.nodeStableId }
     }
 
-    /// 대리 승인 권한이 있는 기기(`requester`)가 새 기기용 앱 페어링 QR을 연다(5분).
+    /// 허용 목록의 기기(`requester`)가 새 기기용 앱 페어링 QR을 연다(5분).
     /// 에이전트 경로와 같은 키 없는 제안만 연다(`oauthClient: nil`, `AgentAppPairingOffer`로 확인). 새 기기의 허용은 따로 한다.
     /// 활동에는 연 기기만 남기고 링크는 남기지 않는다.
     public func openPairingOfferFromTrustedDevice(requester: DeviceEntry) async -> DelegatedPairingOfferOutcome {
@@ -1211,7 +1210,7 @@ public final class HostModel {
         } catch {
             return .failed(String(localized: "페어링 초대를 열지 못했습니다."))
         }
-        // 제안을 여는 사이에 권한을 거뒀으면 이 호출이 연 제안만 닫는다.
+        // 제안을 여는 사이에 기기를 뺐으면 이 호출이 연 제안만 닫는다.
         guard currentDelegate(requester) != nil else {
             await closeOffer(ifGeneration: generation)
             return .forbidden
@@ -1220,14 +1219,11 @@ public final class HostModel {
         return .opened(link: offer.link, expiresAt: offer.expiresAt, issuedByDeviceId: current.id)
     }
 
-    /// 대리 승인 기기에 보일 대기 요청: 만료되지 않았고 결정 중이 아닌 것. 앱 QR 요청은 6자리 확인 숫자를,
+    /// 대리 승인하는 기기에 보일 대기 요청: 만료되지 않았고 결정 중이 아닌 것. 앱 QR 요청은 6자리 확인 숫자를,
     /// Safari 설치 페이지 요청은 확인 숫자 없이 싣는다(승인 기기는 인증된 TLS 연결로만 받는다).
-    /// 요청 시점에 `devices`(현재 제어 서버 활성 목록)를 다시 확인해 없거나 권한이 꺼져 있으면 nil을 돌려준다.
+    /// 요청 시점에 `devices`(현재 제어 서버 활성 목록)를 다시 확인해 없으면 nil을 돌려준다.
     public func delegatedPendingRequests(for requester: DeviceEntry) -> [PendingPairingRequest]? {
-        guard let current = activeDevices.first(where: { $0.id == requester.id && $0.nodeStableId == requester.nodeStableId }),
-              current.canApprovePairing else {
-            return nil
-        }
+        guard currentDelegate(requester) != nil else { return nil }
         return pendingPairRequests
             .filter { !decidingRequestIDs.contains($0.requestId) && !decidedRequestIDs.contains($0.requestId) }
             .map {
@@ -1237,10 +1233,9 @@ public final class HostModel {
     }
 
     /// 이미 페어링한 기기(`approver`)가 요청에 답한다. Mac 화면의 허용·거부와 같은 결정 경로를 탄다.
-    /// 승인자는 지금 허용 목록에 있고 대리 승인 권한이 켜져 있어야 한다(코어가 이미 확인했어도 다시 본다).
+    /// 승인자는 지금 허용 목록에 있어야 한다(코어가 이미 확인했어도 다시 본다).
     public func decideFromTrustedDevice(requestId: String, approve: Bool, approver: DeviceEntry) async -> DelegatedPairingOutcome {
-        guard let current = activeDevices.first(where: { $0.id == approver.id && $0.nodeStableId == approver.nodeStableId }),
-              current.canApprovePairing else {
+        guard let current = currentDelegate(approver) else {
             return .conflict(String(localized: "이 기기는 페어링 대리 승인 권한이 없습니다."))
         }
         switch await performDecision(requestId, allow: approve) {
@@ -1259,30 +1254,6 @@ public final class HostModel {
         case .notFound: return .notFound
         case .expired: return .expired
         case .failed(let message): return .failed(message)
-        }
-    }
-
-    /// 기기의 대리 승인 권한을 켜거나 끈다. 파일에 먼저 저장하고 성공했을 때만 목록·활동에 반영하며, 공유 중이면 코어에 적용한다.
-    public func setCanApprovePairing(_ allowed: Bool, for device: DeviceEntry) async {
-        guard let i = devices.firstIndex(where: { $0.id == device.id }), devices[i].canApprovePairing != allowed else { return }
-        var updatedDevices = devices
-        updatedDevices[i].canApprovePairing = allowed
-        guard saveDevices(updatedDevices) else { return }
-        devices = updatedDevices
-        let changed = updatedDevices[i]
-        appendActivity(.pairingPermission(changed), allowed
-            ? String(localized: "\(changed.name) 기기에 페어링 대리 승인을 허락했습니다.")
-            : String(localized: "\(changed.name) 기기의 페어링 대리 승인을 거두었습니다."))
-        do {
-            try await serialDevices { [weak self] in
-                guard let self, self.coreStarted, self.deviceScopeConflict == nil else { return }
-                // 코어가 그 기기를 모르면(또는 지원하지 않으면) 목록 전체를 다시 보내 맞춘다.
-                if try await self.core.setCanApprovePairing(allowed, for: changed.id) == nil {
-                    try await self.core.setDevices(self.activeDevices)
-                }
-            }
-        } catch {
-            lastError = String(localized: "페어링 대리 승인 설정을 적용하지 못했습니다: \(Self.message(for: error))")
         }
     }
 

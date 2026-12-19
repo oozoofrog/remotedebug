@@ -26,8 +26,7 @@ extension HostLogic {
             let existing = devices[peer.stableID]
             let entry = DeviceEntry(id: existing?.id ?? HostIDs.newID("d_"), name: name,
                                     nodeStableId: peer.stableID, nodeName: peer.nodeName, loginName: peer.loginName,
-                                    pairedAt: options.now(),
-                                    canApprovePairing: existing?.canApprovePairing ?? false)
+                                    pairedAt: options.now())
             devices[entry.nodeStableId] = entry
             deviceWireDates.removeValue(forKey: entry.nodeStableId)
             unblockAccountNode(entry.nodeStableId)

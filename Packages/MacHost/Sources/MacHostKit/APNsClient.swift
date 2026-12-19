@@ -10,7 +10,7 @@ public struct APNsNotification: Sendable, Hashable {
         case test
         /// 검토 요청(addenda U.7).
         case review
-        /// 대리 승인할 페어링 요청(issue #1). 대리 승인 권한이 있는 기기에만 보낸다.
+        /// 대리 승인할 페어링 요청(issue #1). 허용 목록의 기기에 보낸다.
         case pairing
     }
 

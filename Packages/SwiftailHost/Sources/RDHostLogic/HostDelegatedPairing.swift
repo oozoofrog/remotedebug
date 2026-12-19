@@ -48,20 +48,6 @@ extension HostLogic {
         locked { delegatedPairingHandler = handler }
     }
 
-    /// 기기의 페어링 대리 승인 권한을 바꾼다. 값이 바뀌었을 때만 `.deviceUpdated`를 내보낸다(저장은 그 사건을 받는 쪽이 한다).
-    @discardableResult
-    public func setCanApprovePairing(_ allowed: Bool, for deviceID: String) -> DeviceEntry? {
-        locked {
-            guard var device = devices.values.first(where: { $0.id == deviceID }) else { return nil }
-            if device.canApprovePairing != allowed {
-                device.canApprovePairing = allowed
-                devices[device.nodeStableId] = device
-                emit(.deviceUpdated(device))
-            }
-            return device
-        }
-    }
-
     static func checkedID(_ id: String) -> Bool {
         !id.isEmpty && id.utf8.count <= 128 && id.utf8.allSatisfy {
             (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 95 || $0 == 45
@@ -78,8 +64,8 @@ extension HostLogic {
         let (device, handler) = locked { (devices[peer.stableID], delegatedPairingHandler) }
         guard let device else { return locked { deny("not_paired", peer: peer, path: route.name == "pairOffers" ? "/v1/pair-offers" : "/v1/pair-requests") } }
         if route.name == "pairOffers" { return await pairOfferResponse(device: device, handler: handler, request: request, callerStableID: callerStableID) }
+        // 허용 목록의 기기는 모두 대리 승인을 할 수 있다(addenda V.2). 기기별 권한은 없다.
         if route.name == "pairRequests" {
-            guard device.canApprovePairing else { return json(PairRequestsResponse(requests: [], canApprove: false)) }
             let now = options.now()
             let requests: [PendingPairingRequest]
             if let handler {
@@ -91,9 +77,6 @@ extension HostLogic {
                 requests = locked { standalonePendingRequests() }
             }
             return json(PairRequestsResponse(requests: requests, canApprove: true))
-        }
-        guard device.canApprovePairing else {
-            return failure(HostErrors.make("forbidden", "이 기기는 페어링 대리 승인 권한이 없습니다."))
         }
         let id = route.parameter
         guard Self.checkedID(id), let body = try? JSONDecoder().decode(PairDecisionBody.self, from: rawBody),
@@ -117,11 +100,10 @@ extension HostLogic {
     private func pairOfferResponse(device: DeviceEntry, handler: (any DelegatedPairingHandler)?,
                                    request: HostRequest, callerStableID: String) async -> HostResponse {
         let forbidden = HostErrors.make("forbidden", "이 기기는 새 기기 페어링 초대 권한이 없습니다.")
-        guard device.canApprovePairing else { return failure(forbidden) }
         guard let handler else { return failure(HostErrors.make("internal", "호스트가 페어링 초대를 열 수 없습니다.")) }
         switch await handler.openPairingOffer(for: device) {
         case .opened(let link, let expiresAt, let issuedBy):
-            // 핸들러를 기다리는 동안 노드 묶음이 풀리거나 토큰이 바뀌거나 권한이 회수됐을 수 있다.
+            // 핸들러를 기다리는 동안 노드 묶음이 풀리거나 토큰이 바뀌거나 기기가 제거됐을 수 있다.
             guard callerStillAuthorized(request, callerStableID: callerStableID, deviceID: device.id) else { return failure(forbidden) }
             guard Self.isKeylessLink(link) else {
                 return failure(HostErrors.make("internal", "호스트가 안전한 페어링 초대를 만들지 못했습니다."))
@@ -133,7 +115,7 @@ extension HostLogic {
         }
     }
 
-    /// 처음 호출한 신원(tailnet 노드 또는 직접 토큰)이 지금도 같은 기기이고 대리 승인 권한이 있는지 다시 본다.
+    /// 처음 호출한 신원(tailnet 노드 또는 직접 토큰)이 지금도 허용 목록의 같은 기기인지 다시 본다.
     private func callerStillAuthorized(_ request: HostRequest, callerStableID: String, deviceID: String) -> Bool {
         locked {
             let current: DeviceEntry?
@@ -141,7 +123,7 @@ extension HostLogic {
             case .direct: current = deviceForToken(request)
             case .tailnet: current = devices[callerStableID] ?? linkedDevice(callerStableID)
             }
-            return current?.id == deviceID && current?.canApprovePairing == true
+            return current?.id == deviceID
         }
     }
 

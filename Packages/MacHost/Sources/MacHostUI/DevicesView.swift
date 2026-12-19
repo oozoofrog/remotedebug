@@ -83,7 +83,6 @@ struct DevicesView: View {
                         ForEach(model.devices) { device in
                             DeviceRow(device: device, path: model.status?.peerPaths?[device.nodeStableId],
                                       lastContact: model.lastContact(with: device),
-                                      setCanApprovePairing: { allowed in Task { await model.setCanApprovePairing(allowed, for: device) } },
                                       remove: { deviceToRemove = device })
                         }
                     }
@@ -134,8 +133,6 @@ struct DeviceRow: View {
     var path: PeerPath?
     /// 이 Mac이 마지막으로 이 기기의 연락을 받은 시각. 이름이 같은 기기를 구분하는 데 쓴다. 모르면 `nil`.
     var lastContact: Date?
-    /// 페어링 대리 승인 권한을 바꾼다. nil이면 스위치를 보이지 않는다.
-    var setCanApprovePairing: ((Bool) -> Void)?
     let remove: () -> Void
 
     /// `최근 연락 3분 전`.
@@ -193,17 +190,6 @@ struct DeviceRow: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .accessibilityLabel("연결 경로 \(path.label)")
-                }
-                if let setCanApprovePairing {
-                    Toggle("페어링 대리 승인", isOn: Binding(get: { device.canApprovePairing }, set: { setCanApprovePairing($0) }))
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .font(.callout)
-                        .help("켜면 이 기기에서 다른 기기의 페어링 요청을 보고 6자리 확인 숫자를 맞춰 본 뒤 허용·거부할 수 있습니다. 끄면 바로 막힙니다.")
-                        .accessibilityLabel("\(device.name) 페어링 대리 승인")
-                    Text("새 기기 초대 QR 발급과 페어링 요청 승인을 허용합니다.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
             Spacer()

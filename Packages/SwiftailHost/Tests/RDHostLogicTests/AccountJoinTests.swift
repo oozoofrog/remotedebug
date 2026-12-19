@@ -45,7 +45,6 @@ struct AccountJoinTests {
         #expect(device.id == joined.deviceId && device.accountJoined)
         #expect(device.name == "내 iPhone" && device.nodeStableId == Self.phone.stableID)
         #expect(device.nodeName == Self.phone.nodeName && device.loginName == Self.login)
-        #expect(!device.canApprovePairing)
 
         #expect(await fixture.request("GET", "/v1/builds", origin: .tailnet(Self.phone)).status == 200)
         // 다시 불러도 같은 항목이고 사건을 다시 내지 않는다.
@@ -108,12 +107,11 @@ struct AccountJoinTests {
     func 이미페어링() async throws {
         let fixture = try fixture(enabled: false, selfLogin: "")
         try fixture.host.setDevices([DeviceEntry(id: "d_9", name: "페어링한 iPhone", nodeStableId: Self.phone.stableID,
-                                                 nodeName: Self.phone.nodeName, loginName: "tagged-devices", pairedAt: fixture.clock.now(),
-                                                 canApprovePairing: true)])
+                                                 nodeName: Self.phone.nodeName, loginName: "tagged-devices", pairedAt: fixture.clock.now())])
         let joined: AccountJoinResponse = try decode(await join(fixture))
         #expect(joined.deviceId == "d_9")
         let device = try #require(fixture.host.locked { fixture.host.devices[Self.phone.stableID] })
-        #expect(device.name == "페어링한 iPhone" && !device.accountJoined && device.canApprovePairing)
+        #expect(device.name == "페어링한 iPhone" && !device.accountJoined)
         #expect(added(fixture.drain()).isEmpty)
     }
 

@@ -234,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.push = push
             model.onLibraryChanged = { [weak push] builds, files in push?.libraryChanged(builds: builds, resources: files) }
             model.reviewDesk.onNotify = { [weak push] item in push?.sendReview(item) }
-            // 새 페어링 요청은 대리 승인 권한이 있고 알림을 켠 기기에만 알린다(확인 숫자는 알림에 싣지 않는다).
+            // 새 페어링 요청은 허용 목록에 있고 알림을 켠 기기에 알린다(확인 숫자는 알림에 싣지 않는다).
             model.onPairRequest = { [weak push, weak model] request in
                 push?.sendPairingRequest(request, devices: model?.devices ?? [])
             }

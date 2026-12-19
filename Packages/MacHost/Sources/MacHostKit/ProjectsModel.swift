@@ -86,7 +86,7 @@ public final class ProjectsModel {
 
     /// 에이전트가 연 키 없는 앱 페어링 링크(`pair-app` 응답의 `offer`).
     public struct AppPairingInfo: Codable, Sendable, Hashable {
-        public static let usage = "RemoteDebug 앱이 이미 설치된 iPhone·iPad용 키 없는 페어링 링크입니다(5분 유효, Tailscale 키 미포함). 대상 기기가 이미 같은 tailnet에 연결돼 있어야 하며, 앱에서 링크를 열거나 붙여넣은 뒤 Mac 앱 또는 대리 승인이 허용된 기존 기기에서 6자리 확인 숫자를 대조해 직접 허용해야 페어링이 완료됩니다."
+        public static let usage = "RemoteDebug 앱이 이미 설치된 iPhone·iPad용 키 없는 페어링 링크입니다(5분 유효, Tailscale 키 미포함). 대상 기기가 이미 같은 tailnet에 연결돼 있어야 하며, 앱에서 링크를 열거나 붙여넣은 뒤 Mac 앱 또는 이미 페어링한 기기에서 6자리 확인 숫자를 대조해 직접 허용해야 페어링이 완료됩니다."
         public var link: String
         public var expiresAt: Date
         /// 항상 true(Tailscale 키 없음).
@@ -123,7 +123,7 @@ public final class ProjectsModel {
         }
     }
 
-    /// 에이전트가 페어링 요청을 보는 통로. 목록과 거부만 있다: 허용은 Mac 앱이나 대리 승인이 허용된 기존 기기에서만 한다.
+    /// 에이전트가 페어링 요청을 보는 통로. 목록과 거부만 있다: 허용은 Mac 앱이나 이미 페어링한 기기에서만 한다.
     public struct PairingRequests: Sendable {
         public var list: @MainActor () -> [PairRequestInfo]
         /// 거부한 뒤 실패 안내. 성공하면 nil.
@@ -139,7 +139,7 @@ public final class ProjectsModel {
     }
 
     /// 에이전트가 허용하려 할 때의 오류.
-    static let approveInMacApp = "에이전트는 페어링을 허용할 수 없습니다. 사용자에게 RemoteDebug Mac 앱의 페어링 요청이나 대리 승인이 허용된 기존 기기에서 직접 허용해 달라고 하세요."
+    static let approveInMacApp = "에이전트는 페어링을 허용할 수 없습니다. 사용자에게 RemoteDebug Mac 앱의 페어링 요청이나 이미 페어링한 기기에서 직접 허용해 달라고 하세요."
 
     /// 에이전트가 iPhone에 파일을 보내는 통로.
     public struct FileSharing: Sendable {
@@ -1129,7 +1129,7 @@ public final class ProjectsModel {
                 return AgentResponse(ok: false, error: failure.message)
             }
         case "pair-app":
-            // 키 없는 링크만 돌려준다. 허용은 사람이 Mac 앱이나 대리 승인 기기에서 확인 숫자를 맞춰 본 뒤에 한다.
+            // 키 없는 링크만 돌려준다. 허용은 사람이 Mac 앱이나 이미 페어링한 기기에서 확인 숫자를 맞춰 본 뒤에 한다.
             guard let openAppPairing else { return AgentResponse(ok: false, error: "앱 페어링 링크를 열 수 없습니다.") }
             do {
                 let offer = try await openAppPairing()
@@ -1145,7 +1145,7 @@ public final class ProjectsModel {
         case "requests":
             return AgentResponse(ok: true, requests: pairingRequests.list())
         case "approve":
-            // 허용은 Mac 앱이나 대리 승인이 허용된 기존 기기에서만 한다. 통로에 허용이 없으므로 요청 id와 상관없이 같은 오류다.
+            // 허용은 Mac 앱이나 이미 페어링한 기기에서만 한다. 통로에 허용이 없으므로 요청 id와 상관없이 같은 오류다.
             return AgentResponse(ok: false, error: Self.approveInMacApp, requests: pairingRequests.list())
         case "deny":
             // 요청 id는 둘째 줄로 받는다.

@@ -96,9 +96,9 @@ struct InviteDeviceSheet: View {
                 .frame(maxWidth: .infinity, minHeight: 160)
         } else if !model.canApprovePairing {
             VStack(spacing: 12) {
-                Label("페어링 대리 승인이 꺼져 있습니다", systemImage: "person.badge.shield.checkmark")
+                Label("이 Mac에서는 대리 승인을 쓸 수 없습니다", systemImage: "person.badge.shield.checkmark")
                     .font(.headline)
-                Text("Mac 앱의 기기 화면에서 이 기기의 페어링 대리 승인을 켜야 초대 QR을 만들 수 있습니다.")
+                Text("Mac의 RemoteDebug 앱을 최신 버전으로 업데이트하면 페어링한 모든 기기에서 초대 QR을 만들 수 있습니다.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -191,7 +191,7 @@ struct InviteDeviceSheet: View {
         do {
             let response = try await model.openDelegatedPairOffer()
             if !model.canApprovePairing {
-                // Mac에서 권한을 다시 켰을 수 있다. 권한을 확인하기 전에는 QR을 보이지 않는다.
+                // 앞서 거절했던 Mac이 이제 받아 줬다(Mac 앱을 업데이트했을 수 있다). 목록으로 다시 확인하기 전에는 QR을 보이지 않는다.
                 await model.refreshPairRequests()
                 guard model.canApprovePairing else {
                     discardOffer()
@@ -214,7 +214,7 @@ struct InviteDeviceSheet: View {
         }
     }
 
-    /// 대리 승인 권한이 꺼졌다. 이전 QR을 보이지 않고 목록 조회도 멈춘다(`offer`가 바뀌어 폴링 작업이 취소된다).
+    /// Mac이 대리 승인을 거절했다. 이전 QR을 보이지 않고 목록 조회도 멈춘다(`offer`가 바뀌어 폴링 작업이 취소된다).
     private func discardOffer() {
         offer = nil
         qrImage = nil

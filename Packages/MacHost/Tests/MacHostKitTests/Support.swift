@@ -75,10 +75,9 @@ func sampleDescriptor(bundleId: String, name: String = "Sample", now: Date = Dat
     )
 }
 
-func sampleDevice(_ n: Int, canApprovePairing: Bool = false) -> DeviceEntry {
+func sampleDevice(_ n: Int) -> DeviceEntry {
     DeviceEntry(id: "d_\(n)", name: "iPhone \(n)", nodeStableId: "nStable\(n)", nodeName: "rd-phone-\(n)",
-                loginName: "user@example.com", pairedAt: Date(timeIntervalSince1970: 1_800_000_000),
-                canApprovePairing: canApprovePairing)
+                loginName: "user@example.com", pairedAt: Date(timeIntervalSince1970: 1_800_000_000))
 }
 
 /// 조건이 참이 될 때까지 짧게 양보한다(최대 약 2초).
@@ -145,7 +144,6 @@ final class FakeHostCore: HostCore {
         case decide(String, Bool)
         case logOut
         /// 대리 승인 권한을 바꿨다(기기 id, 값).
-        case setCanApprove(String, Bool)
     }
 
     struct State {
@@ -192,10 +190,6 @@ final class FakeHostCore: HostCore {
         var offerLinkOverride: URL?
         /// 모델이 붙인 대리 승인 통로.
         var delegatedBridge: DelegatedPairingBridge?
-        /// `setCanApprovePairing`이 돌려줄 기기가 없는 것처럼 군다(목록 전체로 맞추는지 본다).
-        var canApproveUnknown = false
-        /// `setCanApprovePairing` 호출마다 하나씩 꺼내 그 문이 열릴 때까지 멈춘다.
-        var canApproveGates: [Gate] = []
         /// `openPairingOffer` 호출마다 하나씩 꺼내 그 문이 열릴 때까지 멈춘다(키를 만드는 시간).
         var offerGates: [Gate] = []
         var continuation: AsyncStream<CoreEvent>.Continuation?
@@ -444,17 +438,6 @@ final class FakeHostCore: HostCore {
     }
 
     var delegatedBridge: DelegatedPairingBridge? { state.withLock { $0.delegatedBridge } }
-
-    func setCanApprovePairing(_ allowed: Bool, for deviceID: String) async throws -> DeviceEntry? {
-        record(.setCanApprove(deviceID, allowed))
-        let gate = state.withLock { $0.canApproveGates.isEmpty ? nil : $0.canApproveGates.removeFirst() }
-        if let gate { await gate.wait() }
-        if state.withLock({ $0.canApproveUnknown }) { return nil }
-        var device = sampleDevice(0)
-        device.id = deviceID
-        device.canApprovePairing = allowed
-        return device
-    }
 
     func events() -> AsyncStream<CoreEvent> {
         let (stream, continuation) = AsyncStream.makeStream(of: CoreEvent.self)

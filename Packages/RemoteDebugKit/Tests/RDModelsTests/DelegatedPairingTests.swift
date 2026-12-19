@@ -10,19 +10,16 @@ import Testing
         try RDJSON.decoder().decode(T.self, from: RDJSON.encoder().encode(value))
     }
 
-    @Test func missingCanApprovePairingReadsAsFalse() throws {
-        let d = try RDJSON.decoder().decode(DeviceEntry.self, from: Data(oldDevice.utf8))
-        #expect(!d.canApprovePairing)
-        let json = try String(decoding: RDJSON.encoder().encode(d), as: UTF8.self)
-        #expect(!json.contains("canApprovePairing"))
-    }
-
-    @Test func explicitTrueRoundTripsAndMalformedReadsFalse() throws {
-        let d = DeviceEntry(id: "d_1", name: "n", nodeStableId: "s", nodeName: "x", loginName: "", pairedAt: Date(timeIntervalSince1970: 0), canApprovePairing: true)
-        let back = try RDJSON.decoder().decode(DeviceEntry.self, from: RDJSON.encoder().encode(d))
-        #expect(back.canApprovePairing)
-        let bad = String(oldDevice.dropLast()) + #","canApprovePairing":"yes"}"#
-        #expect(!(try RDJSON.decoder().decode(DeviceEntry.self, from: Data(bad.utf8)).canApprovePairing))
+    /// 빌드 87까지 쓰던 기기별 권한 키(addenda V.2)는 값이나 모양과 상관없이 읽지 않고, 다시 저장할 때 쓰지 않는다.
+    @Test func legacyCanApprovePairingKeyIsIgnoredAndNotWrittenBack() throws {
+        let plain = try RDJSON.decoder().decode(DeviceEntry.self, from: Data(oldDevice.utf8))
+        for value in ["true", "false", #""yes""#] {
+            let legacy = String(oldDevice.dropLast()) + #","canApprovePairing":"# + value + "}"
+            let d = try RDJSON.decoder().decode(DeviceEntry.self, from: Data(legacy.utf8))
+            #expect(d == plain)
+            let json = try String(decoding: RDJSON.encoder().encode(d), as: UTF8.self)
+            #expect(!json.contains("canApprovePairing"))
+        }
     }
 
     @Test func pairingCategory() {

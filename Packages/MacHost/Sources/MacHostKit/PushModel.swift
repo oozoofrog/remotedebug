@@ -169,8 +169,8 @@ public final class PushModel {
         }
     }
 
-    /// 새 페어링 요청을 대리 승인 권한이 있고 알림을 등록한 기기에만 바로 보낸다(issue #1).
-    /// `devices`는 모델의 허용 목록이다. 보낼 기기는 지금 알림 대상(`recipients`) 중 그 목록에서 권한이 켜진 것이다.
+    /// 새 페어링 요청을 허용 목록에 있고 알림을 등록한 기기에 바로 보낸다(issue #1, addenda V.4).
+    /// `devices`는 모델의 허용 목록이다. 보낼 기기는 지금 알림 대상(`recipients`) 중 그 목록에도 있는 것이다.
     public func sendPairingRequest(_ request: PairRequestEvent, devices: [DeviceEntry]) {
         guard isConfigured, host.isRunning else { return }
         let targets = Self.pairingTargets(recipients: recipients, devices: devices)
@@ -178,24 +178,24 @@ public final class PushModel {
         let ids = Set(targets.map(\.id))
         enqueue { [weak self] in
             guard let self, self.isConfigured, self.host.isRunning else { return }
-            // 차례를 기다리는 사이 권한을 거뒀거나 기기를 뺐으면 그 기기에는 보내지 않는다.
+            // 차례를 기다리는 사이 기기를 뺐으면 그 기기에는 보내지 않는다.
             let fresh = Self.pairingTargets(recipients: self.recipients, devices: self.host.devices).filter { ids.contains($0.id) }
             guard !fresh.isEmpty else { return }
             await self.deliver(
                 makeNotifications: { [PushPlanner.pairingNotification(request: request, hideNames: self.hideNames)] },
                 to: fresh,
                 resolveDevice: { device in
-                    // 각 기기에 보내기 직전에 최신 대리 승인 권한과 알림 등록 상태를 다시 확인한다.
+                    // 각 기기에 보내기 직전에 허용 목록과 알림 등록 상태를 다시 확인한다.
                     Self.pairingTargets(recipients: self.recipients, devices: self.host.devices).first { $0.id == device.id }
                 }
             )
         }
     }
 
-    /// 대리 승인 알림을 받을 기기: 알림 대상 중 `devices`에서도 권한이 켜져 있고 알림을 등록한 기기.
+    /// 대리 승인 알림을 받을 기기: 알림 대상 중 `devices`에도 있고 알림을 등록한 기기.
     nonisolated static func pairingTargets(recipients: [DeviceEntry], devices: [DeviceEntry]) -> [DeviceEntry] {
-        let allowed = Set(devices.filter { $0.canApprovePairing && $0.isPushRegistered }.map(\.id))
-        return recipients.filter { $0.canApprovePairing && $0.isPushRegistered && allowed.contains($0.id) }
+        let allowed = Set(devices.filter(\.isPushRegistered).map(\.id))
+        return recipients.filter { $0.isPushRegistered && allowed.contains($0.id) }
     }
 
     /// 시험 알림을 보낸다. 결과는 `lastDelivery`에 남는다.

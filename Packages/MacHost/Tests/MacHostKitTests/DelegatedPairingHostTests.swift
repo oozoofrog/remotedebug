@@ -157,7 +157,7 @@ struct DelegatedPairingHostTests {
         // 에이전트는 여전히 허용할 수 없다.
         let approve = await model.handleAgentRequest("approve\npr_1\n\n")
         #expect(!approve.ok && approve.error == ProjectsModel.approveInMacApp)
-        #expect(ProjectsModel.approveInMacApp.contains("Mac 앱") && ProjectsModel.approveInMacApp.contains("대리 승인"))
+        #expect(ProjectsModel.approveInMacApp.contains("Mac 앱") && ProjectsModel.approveInMacApp.contains("이미 페어링한 기기"))
 
         // 키가 실린 링크는 생성자에서 막히고, 응답은 깨끗한 한국어 오류만 돌려준다.
         let keyed = ProjectsModel(root: tmp.path("state-keyed"), scanner: DerivedDataScanner(root: tmp.path("derived")),
@@ -219,32 +219,50 @@ struct DelegatedPairingHostTests {
 
     // MARK: issue #1: 대리 승인
 
-    @Test func defaultDeviceCannotReadRequestsOrApproveUntilExplicitlyEnabled() async throws {
-        let defaultDevice = sampleDevice(2)
-        #expect(defaultDevice.canApprovePairing == false)
-        let h = try makeHarness("delegate-default-closed", devices: [defaultDevice])
+    /// 기기별 권한은 없다(addenda V.2): 페어링한 기기와 같은 계정으로 들어온 기기 모두 설정 없이 읽고 승인한다.
+    @Test func everyDeviceOnTheAllowListReadsRequestsAndApprovesWithoutAnySetting() async throws {
+        let paired = sampleDevice(2)
+        var joined = sampleDevice(3)
+        joined.accountJoined = true
+        let h = try makeHarness("delegate-always-on", devices: [paired, joined])
         await h.model.start()
         let bridge = try #require(h.core.delegatedBridge)
         receive(h, appRequest("pr_app"))
+        receive(h, browserRequest("pr_web"))
 
-        // 기본값(false) 기기는 대기 요청을 읽거나 승인할 수 없다.
-        #expect(await bridge.pendingRequests(defaultDevice) == nil)
-        let denied = await bridge.decide("pr_app", true, defaultDevice)
-        guard case .conflict = denied else { Issue.record("기본 권한 기기의 결정을 받았습니다: \(denied)"); return }
-        #expect(h.core.decideCalls.isEmpty)
+        for device in [paired, joined] {
+            let pending = try #require(await bridge.pendingRequests(device))
+            #expect(pending.map(\.requestId).sorted() == ["pr_app", "pr_web"])
+        }
+        #expect(await bridge.decide("pr_app", true, paired) == .decided(approvedByDeviceId: paired.id))
+        #expect(await bridge.decide("pr_web", false, joined) == .decided(approvedByDeviceId: joined.id))
+        // 권한을 저장하지 않는다: 파일에 예전 키를 쓰지 않는다.
+        #expect(!String(decoding: try Data(contentsOf: h.paths.devicesFile), as: UTF8.self).contains("canApprovePairing"))
+        await h.model.shutdown()
+    }
 
-        // 명시적으로 켠 뒤에는 읽고 승인할 수 있다.
-        await h.model.setCanApprovePairing(true, for: defaultDevice)
-        let enabled = try #require(h.model.devices.first)
-        #expect(enabled.canApprovePairing)
-        let pending = try #require(await bridge.pendingRequests(enabled))
-        #expect(pending.map(\.requestId) == ["pr_app"])
-        #expect(await bridge.decide("pr_app", true, enabled) == .decided(approvedByDeviceId: enabled.id))
+    /// 빌드 87까지의 `devices.json`에 권한이 꺼진 채(키 없음, `false`) 저장된 기기도 올린 뒤에는 승인할 수 있다.
+    @Test func devicesSavedByAnOlderBuildWithThePermissionOffCanApprove() async throws {
+        let h = try makeHarness("delegate-legacy-file", devices: [sampleDevice(2), sampleDevice(3)])
+        let url = h.paths.devicesFile
+        var root = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var list = try #require(root["devices"] as? [[String: Any]])
+        list[1]["canApprovePairing"] = false
+        root["devices"] = list
+        try JSONSerialization.data(withJSONObject: root).write(to: url)
+
+        await h.model.start()
+        let bridge = try #require(h.core.delegatedBridge)
+        receive(h, appRequest("pr_app"))
+        #expect(h.model.devices.count == 2)
+        for device in h.model.devices {
+            #expect(try #require(await bridge.pendingRequests(device)).map(\.requestId) == ["pr_app"])
+        }
         await h.model.shutdown()
     }
 
     @Test func bridgeIsAttachedBeforeTheCoreStartsAndListsBothRoutes() async throws {
-        let approver = sampleDevice(2, canApprovePairing: true)
+        let approver = sampleDevice(2)
         let h = try makeHarness("delegate-list", devices: [approver])
         await h.model.start()
         let bridge = try #require(h.core.delegatedBridge)
@@ -262,7 +280,7 @@ struct DelegatedPairingHostTests {
     }
 
     @Test func trustedDeviceApprovesAppAndDeniesBrowserRequestsWithAudit() async throws {
-        let approver = sampleDevice(2, canApprovePairing: true)
+        let approver = sampleDevice(2)
         let h = try makeHarness("delegate-decide", devices: [approver])
         await h.model.start()
         receive(h, appRequest("pr_app"))
@@ -285,7 +303,7 @@ struct DelegatedPairingHostTests {
     }
 
     @Test func secondDecisionIsRejectedWithoutReachingTheCore() async throws {
-        let approver = sampleDevice(2, canApprovePairing: true)
+        let approver = sampleDevice(2)
         let h = try makeHarness("delegate-twice", devices: [approver])
         await h.model.start()
         receive(h, appRequest("pr_app"))
@@ -308,68 +326,38 @@ struct DelegatedPairingHostTests {
         await h.model.shutdown()
     }
 
-    @Test func revokedOrUnknownApproverIsRejectedImmediatelyOnListAndDecide() async throws {
-        let approver = sampleDevice(2, canApprovePairing: true)
-        let h = try makeHarness("delegate-revoked", devices: [approver])
+    @Test func removedOrUnknownApproverIsRejectedImmediatelyOnListAndDecide() async throws {
+        let approver = sampleDevice(2)
+        let h = try makeHarness("delegate-removed", devices: [approver])
         await h.model.start()
         let bridge = try #require(h.core.delegatedBridge)
         receive(h, appRequest("pr_app"))
+        #expect(try #require(await bridge.pendingRequests(approver)).map(\.requestId) == ["pr_app"])
 
-        // 코어 동기화가 끝나기 전이라도 모델 목록에서 거두면 즉시 목록 조회가 nil을 돌려준다.
-        let gate = Gate()
-        h.core.state.withLock { $0.canApproveGates = [gate] }
-        let revoking = Task { await h.model.setCanApprovePairing(false, for: approver) }
-        #expect(await eventually { await gate.arrivals == 1 })
+        await h.model.removeDevice(approver.id)
+        #expect(h.model.devices.isEmpty)
+        #expect(try savedDevices(h.paths).isEmpty)
+
+        // 코어가 들고 있던 값(허용 목록의 기기)을 넘겨도 모델의 지금 목록으로 다시 본다.
         #expect(await bridge.pendingRequests(approver) == nil)
-        await gate.open()
-        await revoking.value
-
-        #expect(h.core.calls.contains(.setCanApprove(approver.id, false)))
-        #expect(h.model.devices.first?.canApprovePairing == false)
-        #expect(try savedDevices(h.paths).first?.canApprovePairing == false)
-        #expect(h.model.activity.first?.text == "\(approver.name) 기기의 페어링 대리 승인을 거두었습니다.")
-
-        // 코어가 들고 있던 값(승인 가능)을 넘겨도 모델의 지금 목록으로 다시 본다.
-        #expect(await bridge.pendingRequests(approver) == nil)
-        #expect(await bridge.pendingRequests(sampleDevice(7, canApprovePairing: true)) == nil)
-        let revoked = await h.model.decideFromTrustedDevice(requestId: "pr_app", approve: true, approver: approver)
-        guard case .conflict = revoked else { Issue.record("권한을 거둔 기기의 결정을 받았습니다: \(revoked)"); return }
-        let stranger = await h.model.decideFromTrustedDevice(requestId: "pr_app", approve: true, approver: sampleDevice(7, canApprovePairing: true))
+        #expect(await bridge.pendingRequests(sampleDevice(7)) == nil)
+        let removed = await h.model.decideFromTrustedDevice(requestId: "pr_app", approve: true, approver: approver)
+        guard case .conflict = removed else { Issue.record("제거한 기기의 결정을 받았습니다: \(removed)"); return }
+        let stranger = await h.model.decideFromTrustedDevice(requestId: "pr_app", approve: true, approver: sampleDevice(7))
         guard case .conflict = stranger else { Issue.record("목록에 없는 기기의 결정을 받았습니다: \(stranger)"); return }
+        // 같은 id라도 노드가 다르면 같은 기기가 아니다.
+        var impostor = approver
+        impostor.nodeStableId = "nStableOther"
+        #expect(await bridge.pendingRequests(impostor) == nil)
         #expect(h.core.decideCalls.isEmpty)
         #expect(h.model.pendingPairRequests.map(\.requestId) == ["pr_app"])
-
-        // 다시 켜면 읽고 결정할 수 있다.
-        await h.model.setCanApprovePairing(true, for: approver)
-        #expect(try savedDevices(h.paths).first?.canApprovePairing == true)
-        #expect(try #require(await bridge.pendingRequests(approver)).map(\.requestId) == ["pr_app"])
-        #expect(await h.model.decideFromTrustedDevice(requestId: "pr_app", approve: true, approver: approver) == .decided(approvedByDeviceId: approver.id))
-        await h.model.shutdown()
-    }
-
-    @Test func failedDeviceSaveDoesNotCommitPermissionChangeOrLogSuccessActivity() async throws {
-        let approver = sampleDevice(2, canApprovePairing: false)
-        let h = try makeHarness("delegate-save-fail", devices: [approver])
-        await h.model.start()
-        let activityBefore = h.model.activity
-        let coreCallsBefore = h.core.calls.count
-
-        // devices.json 경로를 폴더로 바꿔 저장이 반드시 실패하게 만든다.
-        try FileManager.default.removeItem(at: h.paths.devicesFile)
-        try FileManager.default.createDirectory(at: h.paths.devicesFile, withIntermediateDirectories: true)
-
-        await h.model.setCanApprovePairing(true, for: approver)
-        #expect(h.model.devices.first?.canApprovePairing == false)
-        #expect(h.model.lastError != nil)
-        #expect(h.model.activity == activityBefore)
-        #expect(h.core.calls.count == coreCallsBefore)
         await h.model.shutdown()
     }
 
     @Test func notFoundExpiredAndScopeConflictMapToOutcomes() async throws {
         var now = Date()
         let clock = Mutex(now)
-        let approver = sampleDevice(2, canApprovePairing: true)
+        let approver = sampleDevice(2)
         let h = try makeHarness("delegate-outcomes", devices: [approver], clock: { clock.withLock { $0 } })
         await h.model.start()
         #expect(await h.model.decideFromTrustedDevice(requestId: "pr_none", approve: true, approver: approver) == .notFound)
@@ -379,21 +367,6 @@ struct DelegatedPairingHostTests {
         clock.withLock { $0 = now }
         #expect(await h.model.decideFromTrustedDevice(requestId: "pr_late", approve: true, approver: approver) == .expired)
         #expect(h.core.decideCalls.isEmpty)
-        await h.model.shutdown()
-    }
-
-    @Test func permissionChangeFallsBackToTheWholeListWhenTheCoreDoesNotKnowTheDevice() async throws {
-        let approver = sampleDevice(2, canApprovePairing: true)
-        let h = try makeHarness("delegate-fallback", devices: [approver])
-        h.core.state.withLock { $0.canApproveUnknown = true }
-        await h.model.start()
-        let before = h.core.setDevicesCalls.count
-        await h.model.setCanApprovePairing(false, for: approver)
-        #expect(h.core.setDevicesCalls.count == before + 1)
-        #expect(h.core.setDevicesCalls.last?.first?.canApprovePairing == false)
-        // 같은 값으로 다시 부르면 아무것도 하지 않는다.
-        await h.model.setCanApprovePairing(false, for: approver)
-        #expect(h.core.setDevicesCalls.count == before + 1)
         await h.model.shutdown()
     }
 
@@ -420,7 +393,7 @@ struct DelegatedPairingHostTests {
     }
 
     @Test func trustedDeviceOpensKeylessOfferWithAuditThatOmitsTheLink() async throws {
-        let issuer = sampleDevice(2, canApprovePairing: true)
+        let issuer = sampleDevice(2)
         let h = try makeHarness("delegate-offer", devices: [issuer], tokens: MemoryTailscaleClientStore(Self.client))
         await h.model.start()
         let bridge = try #require(h.core.delegatedBridge)
@@ -442,22 +415,20 @@ struct DelegatedPairingHostTests {
         await h.model.shutdown()
     }
 
-    @Test func defaultRevokedOrUnknownDeviceIsForbiddenWithoutOpeningAnOffer() async throws {
-        let defaultDevice = sampleDevice(2)
-        let issuer = sampleDevice(3, canApprovePairing: true)
-        let h = try makeHarness("delegate-offer-forbidden", devices: [defaultDevice, issuer])
+    @Test func removedOrUnknownDeviceIsForbiddenWithoutOpeningAnOffer() async throws {
+        let issuer = sampleDevice(3)
+        let h = try makeHarness("delegate-offer-forbidden", devices: [sampleDevice(2), issuer])
         await h.model.start()
         let bridge = try #require(h.core.delegatedBridge)
 
-        #expect(await bridge.openOffer(defaultDevice) == .forbidden)
-        // 코어가 권한이 켜진 값을 넘겨도 모델의 지금 목록으로 다시 본다.
-        var claimed = defaultDevice
-        claimed.canApprovePairing = true
-        #expect(await bridge.openOffer(claimed) == .forbidden)
-        #expect(await h.model.openPairingOfferFromTrustedDevice(requester: sampleDevice(7, canApprovePairing: true)) == .forbidden)
+        // 목록에 없는 기기, 그리고 id는 같지만 노드가 다른 기기.
+        #expect(await h.model.openPairingOfferFromTrustedDevice(requester: sampleDevice(7)) == .forbidden)
+        var impostor = issuer
+        impostor.nodeStableId = "nStableOther"
+        #expect(await bridge.openOffer(impostor) == .forbidden)
 
-        // 권한을 거두면 바로 막힌다.
-        await h.model.setCanApprovePairing(false, for: issuer)
+        // 제거하면 바로 막힌다.
+        await h.model.removeDevice(issuer.id)
         #expect(await bridge.openOffer(issuer) == .forbidden)
 
         #expect(openOfferCalls(h) == 0)
@@ -477,17 +448,18 @@ struct DelegatedPairingHostTests {
         }
     }
 
-    @Test func permissionRevokedWhileTheOfferOpensClosesThatOfferAndIsForbidden() async throws {
-        let issuer = sampleDevice(2, canApprovePairing: true)
+    @Test func deviceRemovedWhileTheOfferOpensClosesThatOfferAndIsForbidden() async throws {
+        let issuer = sampleDevice(2)
         let h = try makeHarness("delegate-offer-midflight", devices: [issuer])
         await h.model.start()
         let gate = Gate()
         h.core.state.withLock { $0.offerGates = [gate] }
 
-        // 코어가 제안을 여는 동안 권한을 거둔다.
+        // 코어가 제안을 여는 동안 기기를 제거한다.
         let opening = Task { await h.model.openPairingOfferFromTrustedDevice(requester: issuer) }
         #expect(await eventually { await gate.arrivals == 1 })
-        await h.model.setCanApprovePairing(false, for: issuer)
+        await h.model.removeDevice(issuer.id)
+        #expect(h.model.devices.isEmpty)
         #expect(!h.core.calls.contains(.closeOffer))
         await gate.open()
 
@@ -499,7 +471,7 @@ struct DelegatedPairingHostTests {
     }
 
     @Test func offerIsRefusedWhileTheHostIsNotSharing() async throws {
-        let issuer = sampleDevice(2, canApprovePairing: true)
+        let issuer = sampleDevice(2)
         let h = try makeHarness("delegate-offer-stopped", devices: [issuer])
         await h.model.start()
         let bridge = try #require(h.core.delegatedBridge)
@@ -512,7 +484,7 @@ struct DelegatedPairingHostTests {
     }
 
     @Test func offerCarryingAnAuthKeyIsClosedAndFailsWithoutLeakingTheLink() async throws {
-        let issuer = sampleDevice(2, canApprovePairing: true)
+        let issuer = sampleDevice(2)
         let h = try makeHarness("delegate-offer-key", devices: [issuer])
         h.core.state.withLock { $0.offerKeyWithoutClient = .included(expires: Date().addingTimeInterval(300)) }
         await h.model.start()
@@ -558,16 +530,14 @@ struct PairingPushTests {
         #expect(!text.contains("새 iPad") && !text.contains("rd-phone-9") && !text.contains("482913"))
     }
 
-    @Test func sendPairingRequestSkipsDevicesWithoutPermission() async throws {
+    @Test func sendPairingRequestGoesToEveryDeviceThatRegisteredForPush() async throws {
         let tmp = try TempDir("push-pairing")
         let paths = HostPaths(root: tmp.path("host"))
         try paths.prepare()
-        let defaultDisabled = pushDevice(2, token: otherTestToken)
-        #expect(defaultDisabled.canApprovePairing == false)
         let devices = [
-            pushDevice(1, token: testToken, canApprovePairing: true),
-            defaultDisabled,
-            pushDevice(3, token: nil, canApprovePairing: true)
+            pushDevice(1, token: testToken),
+            pushDevice(2, token: otherTestToken),
+            pushDevice(3, token: nil)
         ]
         try JSONFile<DeviceList>(url: paths.devicesFile).save(DeviceList(devices: devices))
         let model = HostModel(core: FakeHostCore(), paths: paths, inspector: FakeInspector(), packager: FakePackager(), bookmarks: FakeBookmarks(),
@@ -584,26 +554,27 @@ struct PairingPushTests {
 
         push.sendPairingRequest(request, devices: model.devices)
         await push.waitForDelivery()
-        #expect(transport.requests.compactMap { $0.url?.lastPathComponent } == [testToken])
+        #expect(Set(transport.requests.compactMap { $0.url?.lastPathComponent }) == [testToken, otherTestToken])
+        #expect(transport.requests.count == 2)
         let body = String(decoding: transport.requests.first?.httpBody ?? Data(), as: UTF8.self)
         #expect(body.contains("pr_7") && !body.contains("482913"))
 
-        #expect(PushModel.pairingTargets(recipients: model.pushRecipients, devices: model.devices).map(\.id) == ["d_1"])
-        // 넘긴 목록에서 권한이 꺼진 기기도 뺀다.
-        var stale = model.devices
-        stale[0].canApprovePairing = false
-        #expect(PushModel.pairingTargets(recipients: model.pushRecipients, devices: stale).isEmpty)
+        #expect(PushModel.pairingTargets(recipients: model.pushRecipients, devices: model.devices).map(\.id).sorted() == ["d_1", "d_2"])
+        // 넘긴 목록에 없는 기기는 뺀다.
+        let withoutFirst = Array(model.devices.dropFirst())
+        #expect(PushModel.pairingTargets(recipients: model.pushRecipients, devices: withoutFirst).map(\.id) == ["d_2"])
+        #expect(PushModel.pairingTargets(recipients: model.pushRecipients, devices: []).isEmpty)
         await model.shutdown()
     }
 
-    @Test func sendPairingRequestRespectsLiveRevocationAndHideNamesMidFanout() async throws {
+    @Test func sendPairingRequestRespectsLiveRemovalAndHideNamesMidFanout() async throws {
         let thirdToken = String(repeating: "ef456789", count: 8)
         let tmp = try TempDir("push-pairing-live")
         let paths = HostPaths(root: tmp.path("host"))
         try paths.prepare()
-        let d1 = pushDevice(1, token: testToken, canApprovePairing: true)
-        let d2 = pushDevice(2, token: otherTestToken, canApprovePairing: true)
-        let d3 = pushDevice(3, token: thirdToken, canApprovePairing: true)
+        let d1 = pushDevice(1, token: testToken)
+        let d2 = pushDevice(2, token: otherTestToken)
+        let d3 = pushDevice(3, token: thirdToken)
         try JSONFile<DeviceList>(url: paths.devicesFile).save(DeviceList(devices: [d1, d2, d3]))
         let model = HostModel(core: FakeHostCore(), paths: paths, inspector: FakeInspector(), packager: FakePackager(), bookmarks: FakeBookmarks(),
                               watcherOptions: .init(useFileEvents: false), id8: "ab12cd34", hostDisplayName: "작업용 Mac", appVersion: "0.1.0",
@@ -621,8 +592,8 @@ struct PairingPushTests {
 
         push.sendPairingRequest(request, devices: model.devices)
         #expect(await eventually { await gate.arrivals == 1 })
-        // 첫 기기로 전송 중인 사이에 둘째 기기의 권한을 거두고 이름 가리기를 켠다.
-        await model.setCanApprovePairing(false, for: d2)
+        // 첫 기기로 전송 중인 사이에 둘째 기기를 제거하고 이름 가리기를 켠다.
+        await model.removeDevice(d2.id)
         push.hideNames = true
         await gate.open()
         await push.waitForDelivery()

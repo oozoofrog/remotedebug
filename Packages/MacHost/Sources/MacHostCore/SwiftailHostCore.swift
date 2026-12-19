@@ -452,12 +452,6 @@ public final class SwiftailHostCore: HostCore, Sendable {
         await setDelegatedPairingHandler(bridge.map(DelegatedPairingAdapter.init))
     }
 
-    /// 로직의 허용 목록에서 기기의 대리 승인 권한을 바꾼다. 로직이 그 기기를 모르면 nil.
-    /// 저장(`devices.json`)은 모델이 한다. 로직은 값이 바뀌면 `.deviceUpdated`를 낸다.
-    public func setCanApprovePairing(_ allowed: Bool, for deviceID: String) async throws -> DeviceEntry? {
-        try current().logic.setCanApprovePairing(allowed, for: deviceID)
-    }
-
     public func openPairing(ttlSeconds: Int) async throws -> PairingCode {
         let session = try current()
         let code = try session.logic.openPairing(ttlSeconds: ttlSeconds)

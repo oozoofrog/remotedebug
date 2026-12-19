@@ -45,11 +45,10 @@ private final class StubHandler: DelegatedPairingHandler, @unchecked Sendable {
     }
 }
 
+/// 허용 목록에 기기 하나(`d_1`)가 있는 호스트. 허용 목록의 기기는 모두 대리 승인을 할 수 있다(addenda V.2).
 private func approverFixture(direct: Bool = false) throws -> HostFixture {
     let fixture = try HostFixture(paired: false, direct: direct)
-    var device = fixture.device()
-    device.canApprovePairing = true
-    try fixture.host.setDevices([device])
+    try fixture.host.setDevices([fixture.device()])
     return fixture
 }
 
@@ -133,39 +132,38 @@ private func decideBody(_ decision: String) -> String { #"{"decision":"\#(decisi
         }
     }
 
-    @Test func nonApproverGetsNothingAndIsForbidden() async throws {
+    /// 기기별 권한은 없다: 같은 계정으로 들어온 기기(W절)도 페어링한 기기와 똑같이 목록을 보고 결정한다.
+    @Test func accountJoinedDeviceCanListAndDecide() async throws {
         let fixture = try HostFixture(paired: false)
         var device = fixture.device()
-        device.canApprovePairing = false
+        device.accountJoined = true
         try fixture.host.setDevices([device])
         let handler = StubHandler(requests: [pending(fixture)])
         fixture.host.setDelegatedPairingHandler(handler)
-        let list = await fixture.request("/v1/pair-requests")
-        #expect(list.status == 200)
-        #expect(header(list, "Cache-Control") == "no-store")
-        let body: PairRequestsResponse = try decode(list)
-        #expect(body == PairRequestsResponse(requests: [], canApprove: false))
-        #expect(!String(decoding: try responseData(list), as: UTF8.self).contains("123456"))
-        #expect(handler.listCalls.isEmpty)
+        let list: PairRequestsResponse = try decode(await fixture.request("/v1/pair-requests"))
+        #expect(list.canApprove && list.requests.first?.confirmationCode == "123456")
         let decide = await fixture.request("POST", "/v1/pair-requests/pr_1/decide", body: decideBody("approve"))
-        #expect(decide.status == 403)
-        #expect(try errorCode(decide) == "forbidden")
-        #expect(header(decide, "Cache-Control") == "no-store")
-        #expect(handler.calls.isEmpty)
+        #expect(decide.status == 200)
+        #expect(handler.calls.map(\.2) == ["d_1"])
     }
 
-    @Test func revokingTakesEffectImmediatelyAndEmits() async throws {
+    @Test func removingTheDeviceTakesEffectImmediately() async throws {
         let fixture = try approverFixture()
-        fixture.host.setDelegatedPairingHandler(StubHandler(requests: [pending(fixture)]))
+        let handler = StubHandler(requests: [pending(fixture)])
+        fixture.host.setDelegatedPairingHandler(handler)
         #expect(try decode(await fixture.request("/v1/pair-requests"), as: PairRequestsResponse.self).canApprove)
-        _ = fixture.drain()
-        let updated = fixture.host.setCanApprovePairing(false, for: "d_1")
-        #expect(updated?.canApprovePairing == false)
-        #expect(fixture.drain().contains { if case .deviceUpdated(let d) = $0 { d.id == "d_1" && !d.canApprovePairing } else { false } })
-        #expect(try decode(await fixture.request("/v1/pair-requests"), as: PairRequestsResponse.self) == .init(requests: [], canApprove: false))
-        #expect(await fixture.request("POST", "/v1/pair-requests/pr_1/decide", body: decideBody("approve")).status == 403)
-        #expect(fixture.host.setCanApprovePairing(true, for: "d_1")?.canApprovePairing == true)
-        #expect(fixture.host.setCanApprovePairing(true, for: "missing") == nil)
+        try fixture.host.setDevices([])
+        let list = await fixture.request("/v1/pair-requests")
+        #expect(list.status == 403)
+        #expect(try errorCode(list) == "not_paired")
+        #expect(!String(decoding: try responseData(list), as: UTF8.self).contains("123456"))
+        let decide = await fixture.request("POST", "/v1/pair-requests/pr_1/decide", body: decideBody("approve"))
+        #expect(decide.status == 403)
+        #expect(try errorCode(decide) == "not_paired")
+        let offer = await fixture.request("POST", "/v1/pair-offers")
+        #expect(offer.status == 403)
+        #expect(try errorCode(offer) == "not_paired")
+        #expect(handler.listCalls == ["d_1"] && handler.calls.isEmpty && handler.offerCalls.isEmpty)
     }
 
     @Test func directTokenAuthWorks() async throws {
@@ -204,13 +202,14 @@ private func decideBody(_ decision: String) -> String { #"{"decision":"\#(decisi
         #expect(await fixture.request("POST", "/v1/pair-requests/pr_missing/decide", body: decideBody("approve")).status == 404)
     }
 
-    @Test func setDevicesJSONDefaultsCanApproveToFalse() async throws {
+    /// 빌드 87까지의 기기별 권한 키는 값이나 모양과 상관없이 읽지 않는다. 목록의 기기는 모두 승인할 수 있다.
+    @Test func setDevicesJSONIgnoresLegacyCanApproveKey() async throws {
         let fixture = try HostFixture(paired: false)
         let payload = """
         {"devices":[
           {"id":"d_absent","name":"A","nodeStableId":"n_absent","nodeName":"rd-a"},
           {"id":"d_str","name":"B","nodeStableId":"n_str","nodeName":"rd-b","canApprovePairing":"true"},
-          {"id":"d_num","name":"C","nodeStableId":"n_num","nodeName":"rd-c","canApprovePairing":1},
+          {"id":"d_no","name":"C","nodeStableId":"n_no","nodeName":"rd-c","canApprovePairing":false},
           {"id":"d_yes","name":"D","nodeStableId":"n_yes","nodeName":"rd-d","canApprovePairing":true}
         ]}
         """
@@ -218,19 +217,15 @@ private func decideBody(_ decision: String) -> String { #"{"decision":"\#(decisi
         let handler = StubHandler(requests: [pending(fixture)])
         fixture.host.setDelegatedPairingHandler(handler)
 
-        for stableID in ["n_absent", "n_str", "n_num"] {
+        for stableID in ["n_absent", "n_str", "n_no", "n_yes"] {
             let origin = HostOrigin.tailnet(HostPeer(stableID: stableID, nodeName: "rd", loginName: ""))
             let list: PairRequestsResponse = try decode(await fixture.request("GET", "/v1/pair-requests", origin: origin))
-            #expect(list == PairRequestsResponse(requests: [], canApprove: false))
+            #expect(list.canApprove && list.requests.count == 1)
             let decide = await fixture.request("POST", "/v1/pair-requests/pr_1/decide", body: decideBody("approve"), origin: origin)
-            #expect(decide.status == 403)
-            #expect(try errorCode(decide) == "forbidden")
+            #expect(decide.status == 200)
         }
-        #expect(handler.listCalls.isEmpty)
-
-        let allowedOrigin = HostOrigin.tailnet(HostPeer(stableID: "n_yes", nodeName: "rd-d", loginName: ""))
-        let allowedList: PairRequestsResponse = try decode(await fixture.request("GET", "/v1/pair-requests", origin: allowedOrigin))
-        #expect(allowedList.canApprove && allowedList.requests.count == 1)
+        #expect(handler.listCalls == ["d_absent", "d_str", "d_no", "d_yes"])
+        #expect(handler.calls.map(\.2) == ["d_absent", "d_str", "d_no", "d_yes"])
     }
 
     @Test func crossOriginGetAndHeadPairRequestsRejectedBeforeHandler() async throws {
@@ -274,38 +269,35 @@ private func decideBody(_ decision: String) -> String { #"{"decision":"\#(decisi
         #expect(handler.listCalls == ["d_1"])
     }
 
-    @Test func rePairingPreservesCanApprovePairing() async throws {
+    /// 다시 페어링한 기기(같은 항목 id)와 처음 들어온 기기 모두 곧바로 대리 승인을 할 수 있다.
+    @Test func rePairedAndNewDevicesCanApprove() async throws {
         let fixture = try HostFixture(paired: false)
-        let approver = DeviceEntry(id: "d_yes", name: "Approver", nodeStableId: "n_yes", nodeName: "rd-yes",
-                                   loginName: "", pairedAt: fixture.clock.now(), canApprovePairing: true)
-        let nonApprover = DeviceEntry(id: "d_no", name: "Viewer", nodeStableId: "n_no", nodeName: "rd-no",
-                                      loginName: "", pairedAt: fixture.clock.now(), canApprovePairing: false)
-        try fixture.host.setDevices([approver, nonApprover])
+        let existing = DeviceEntry(id: "d_old", name: "Old", nodeStableId: "n_old", nodeName: "rd-old",
+                                   loginName: "", pairedAt: fixture.clock.now())
+        try fixture.host.setDevices([existing])
+        fixture.host.setDelegatedPairingHandler(StubHandler(requests: [pending(fixture)]))
 
-        // App QR re-pairing preserves both true and false, while new node defaults to false.
-        let qrYes = fixture.host.admitOfferPairedDevice(requestID: "qr_1",
-            peer: HostPeer(stableID: "n_yes", nodeName: "rd-yes", loginName: ""), name: "Approver Renamed")
-        #expect(qrYes.id == "d_yes" && qrYes.canApprovePairing)
-        let qrNo = fixture.host.admitOfferPairedDevice(requestID: "qr_2",
-            peer: HostPeer(stableID: "n_no", nodeName: "rd-no", loginName: ""), name: "Viewer Renamed")
-        #expect(qrNo.id == "d_no" && !qrNo.canApprovePairing)
-        let qrNew = fixture.host.admitOfferPairedDevice(requestID: "qr_3",
+        let again = fixture.host.admitOfferPairedDevice(requestID: "qr_1",
+            peer: HostPeer(stableID: "n_old", nodeName: "rd-old", loginName: ""), name: "Old Renamed")
+        #expect(again.id == "d_old")
+        let fresh = fixture.host.admitOfferPairedDevice(requestID: "qr_2",
             peer: HostPeer(stableID: "n_brand_new", nodeName: "rd-new", loginName: ""), name: "Brand New")
-        #expect(!qrNew.canApprovePairing)
 
-        // Browser code re-pairing preserves both true and false.
-        for (stableID, expectedID, expectedCanApprove) in [("n_yes", "d_yes", true), ("n_no", "d_no", false)] {
-            let code = try fixture.host.openPairing(ttlSeconds: 60).code
-            let peer = HostPeer(stableID: stableID, nodeName: "rd-" + stableID, loginName: "")
-            let created = await fixture.request("POST", "/v1/pair/request",
-                body: try jsonText(["code": code, "deviceName": "Re-paired", "platform": "iOS", "clientVersion": "1"]),
-                origin: .tailnet(peer))
-            #expect(created.status == 202)
-            let createdObj = try JSONSerialization.jsonObject(with: responseData(created)) as? [String: Any]
-            let requestID = try #require(createdObj?["requestId"] as? String)
-            let admitted = try #require(try fixture.host.decidePairing(requestID: requestID, allow: true))
-            #expect(admitted.id == expectedID)
-            #expect(admitted.canApprovePairing == expectedCanApprove)
+        // 설치 페이지 코드로 들어온 기기도 같다.
+        let code = try fixture.host.openPairing(ttlSeconds: 60).code
+        let browserPeer = HostPeer(stableID: "n_browser", nodeName: "rd-browser", loginName: "")
+        let created = await fixture.request("POST", "/v1/pair/request",
+            body: try jsonText(["code": code, "deviceName": "Browser", "platform": "iOS", "clientVersion": "1"]),
+            origin: .tailnet(browserPeer))
+        #expect(created.status == 202)
+        let createdObj = try JSONSerialization.jsonObject(with: responseData(created)) as? [String: Any]
+        let requestID = try #require(createdObj?["requestId"] as? String)
+        let admitted = try #require(try fixture.host.decidePairing(requestID: requestID, allow: true))
+
+        for device in [again, fresh, admitted] {
+            let origin = HostOrigin.tailnet(HostPeer(stableID: device.nodeStableId, nodeName: device.nodeName, loginName: ""))
+            let list: PairRequestsResponse = try decode(await fixture.request("GET", "/v1/pair-requests", origin: origin))
+            #expect(list.canApprove && list.requests.map(\.requestId) == ["pr_1"], Comment(rawValue: device.id))
         }
     }
 
@@ -325,20 +317,19 @@ private func decideBody(_ decision: String) -> String { #"{"decision":"\#(decisi
         #expect(handler.offerCalls.isEmpty)
     }
 
-    @Test func offerNonApproverIsForbiddenBeforeHandler() async throws {
+    @Test func offerFromAccountJoinedDeviceReachesHandler() async throws {
         let fixture = try HostFixture(paired: false)
         var device = fixture.device()
-        device.canApprovePairing = false
+        device.accountJoined = true
         try fixture.host.setDevices([device])
         let handler = StubHandler(requests: [])
         handler.offer = .opened(link: Self.goodLink, expiresAt: fixture.clock.now(), issuedByDeviceId: "d_1")
         fixture.host.setDelegatedPairingHandler(handler)
         let response = await fixture.request("POST", "/v1/pair-offers")
-        #expect(response.status == 403)
-        #expect(try errorCode(response) == "forbidden")
+        #expect(response.status == 200)
         #expect(header(response, "Cache-Control") == "no-store")
-        #expect(!String(decoding: try responseData(response), as: UTF8.self).contains("offer=abc123"))
-        #expect(handler.offerCalls.isEmpty)
+        #expect(try decode(response, as: DelegatedPairingOfferResponse.self).link == Self.goodLink)
+        #expect(handler.offerCalls == ["d_1"])
     }
 
     @Test func offerCrossOriginRejectedBeforeHandler() async throws {
@@ -450,12 +441,12 @@ private func decideBody(_ decision: String) -> String { #"{"decision":"\#(decisi
         #expect(!String(decoding: try responseData(response), as: UTF8.self).contains("SECRETLINK"))
     }
 
-    @Test func offerRevokedMidFlightIsForbiddenAndLeaksNoLink() async throws {
-        // 권한 회수
+    @Test func offerFromDeviceRemovedMidFlightIsForbiddenAndLeaksNoLink() async throws {
+        // 기기 제거
         let revoked = try approverFixture()
         let handler = StubHandler(requests: [])
         handler.offer = .opened(link: Self.goodLink, expiresAt: revoked.clock.now(), issuedByDeviceId: "d_1")
-        handler.onOffer = { [host = revoked.host] in _ = host.setCanApprovePairing(false, for: "d_1") }
+        handler.onOffer = { [host = revoked.host] in try? host.setDevices([]) }
         revoked.host.setDelegatedPairingHandler(handler)
         let first = await revoked.request("POST", "/v1/pair-offers")
         #expect(first.status == 403)
@@ -467,7 +458,6 @@ private func decideBody(_ decision: String) -> String { #"{"decision":"\#(decisi
         let linkedPeer = HostPeer(stableID: "n_linked", nodeName: "rd-linked", loginName: "")
         let fixture = try HostFixture(paired: false)
         var device = fixture.device()
-        device.canApprovePairing = true
         device.linkedNodes = [LinkedNode(nodeStableId: linkedPeer.stableID, nodeName: linkedPeer.nodeName, loginName: "", linkedAt: fixture.clock.now())]
         try fixture.host.setDevices([device])
         let unlinked: DeviceEntry = { var copy = device; copy.linkedNodes = []; return copy }()

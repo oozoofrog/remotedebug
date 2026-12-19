@@ -170,6 +170,24 @@ import Testing
         #expect(h.tailnet.count("POST", offerPath) == 0)
     }
 
+    /// 페어링한 기기는 모두 대리 승인을 할 수 있다(addenda V.2). Mac에 묻기 전에도 켜져 있고, 페어링한 Mac이 없으면 꺼져 있다.
+    /// 빌드 87 이하의 Mac이 기기별 스위치가 꺼졌다고 답하면(`canApprove: false`) 그 Mac에서만 끈다.
+    @Test func approvalIsOnForAPairedHostUntilAnOlderMacRefuses() async throws {
+        let unpaired = Harness()
+        #expect(!unpaired.model.canApprovePairing)
+
+        let h = Harness(storedHost: Harness.pairedHost)
+        #expect(h.model.loadSavedHost())
+        #expect(h.model.canApprovePairing)
+        let item = pairingRequest("req_active")
+        h.transport.on("GET", listPath, try listReply([], canApprove: false), try listReply([item]))
+        await h.model.refreshPairRequests()
+        #expect(!h.model.canApprovePairing && h.model.pendingPairRequests.isEmpty)
+        // Mac 앱을 올린 뒤에는 다시 켜진다.
+        await h.model.refreshPairRequests()
+        #expect(h.model.canApprovePairing && h.model.pendingPairRequests == [item])
+    }
+
     @Test func refreshShowsOnlyActiveRequests() async throws {
         let h = Harness(storedHost: Harness.pairedHost)
         #expect(h.model.loadSavedHost())
@@ -280,7 +298,7 @@ import Testing
     }
 
     @Test(arguments: [
-        (403, "pair_approval_disabled", "이 기기는 Mac에서 페어링 대리 승인 권한이 꺼져 있습니다."),
+        (403, "pair_approval_disabled", "이 Mac이 이 기기의 페어링 대리 승인을 받아들이지 않았습니다. Mac의 RemoteDebug 앱이 최신 버전인지 확인하세요."),
         (404, "not_found", "이미 처리되었거나 만료된 요청입니다."),
         (410, "pair_request_expired", "이미 처리되었거나 만료된 요청입니다."),
         (500, "internal", "Mac 앱에서 오류가 났습니다. 잠시 뒤 다시 시도하세요."),
@@ -465,7 +483,7 @@ import Testing
             _ = try await model.openDelegatedPairOffer()
             Issue.record("Expected the model to report disabled pairing approval")
         } catch {
-            #expect(error.localizedDescription == "이 기기는 Mac에서 페어링 대리 승인 권한이 꺼져 있습니다.")
+            #expect(error.localizedDescription == "이 Mac이 이 기기의 페어링 대리 승인을 받아들이지 않았습니다. Mac의 RemoteDebug 앱이 최신 버전인지 확인하세요.")
         }
     }
 

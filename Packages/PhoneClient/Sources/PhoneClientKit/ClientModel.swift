@@ -254,7 +254,12 @@ public final class ClientModel {
     /// 계정으로 연결하는 중인 Mac의 주소. 아니면 `nil`.
     public private(set) var accountJoiningHost: String?
     public private(set) var pendingPairRequests: [PendingPairingRequest] = []
-    public private(set) var canApprovePairing: Bool = false
+    /// 이 기기가 페어링한 Mac에서 다른 기기의 페어링을 대리 승인·초대할 수 있는가(docs/protocol-addenda.md V.2).
+    /// 페어링한 기기는 모두 할 수 있으므로 Mac이 거절하기 전에는 `true`다. 페어링한 Mac이 없으면 `false`.
+    public var canApprovePairing: Bool { host != nil && !pairingApprovalRefused }
+    /// 지금 Mac이 대리 승인을 거절했다: 빌드 87 이하 Mac의 기기별 스위치가 꺼져 있거나(`canApprove: false`, 403),
+    /// 대리 승인을 모르는 Mac이다(404). Mac이 바뀌면 다시 `false`로 돌아간다.
+    private var pairingApprovalRefused = false
     public private(set) var decidingPairRequestID: String?
     public private(set) var isLoadingPairRequests: Bool = false
     public private(set) var pairRequestsError: String?
@@ -901,7 +906,7 @@ public final class ClientModel {
         var errorDescription: String? {
             switch self {
             case .noHost: String(localized: "페어링한 Mac이 없습니다.")
-            case .approvalDisabled: String(localized: "이 기기는 Mac에서 페어링 대리 승인 권한이 꺼져 있습니다.")
+            case .approvalDisabled: String(localized: "이 Mac이 이 기기의 페어링 대리 승인을 받아들이지 않았습니다. Mac의 RemoteDebug 앱이 최신 버전인지 확인하세요.")
             case .invalidLink: String(localized: "Mac에서 안전한 페어링 초대 링크를 받지 못했습니다.")
             }
         }
@@ -910,7 +915,7 @@ public final class ClientModel {
     private func clearPairingApproval() {
         // 앞서 시작한 목록 조회가 이전 권한과 요청을 되살리지 않게 한다.
         pairRequestRefreshGeneration &+= 1
-        canApprovePairing = false
+        pairingApprovalRefused = true
         pendingPairRequests = []
         pairRequestsError = nil
     }
@@ -935,13 +940,13 @@ public final class ClientModel {
             guard generation == hostGeneration, refreshGeneration == pairRequestRefreshGeneration else { return }
             let now = Date()
             pendingPairRequests = response.requests.filter { $0.expiresAt > now }
-            canApprovePairing = response.canApprove
+            pairingApprovalRefused = !response.canApprove
             pairRequestsError = nil
         } catch let error as HostAPIError where error.status == 404 || error.status == 403 {
-            // 404: 대리 승인을 모르는 이전 Mac 앱. 403: 페어링 해제·권한 철회(민감 정보 즉시 비움).
+            // 404: 대리 승인을 모르는 이전 Mac 앱. 403: 페어링 해제(민감 정보 즉시 비움).
             guard generation == hostGeneration, refreshGeneration == pairRequestRefreshGeneration else { return }
             pendingPairRequests = []
-            canApprovePairing = false
+            pairingApprovalRefused = true
             pairRequestsError = nil
         } catch is VPNNotConnected {
             guard generation == hostGeneration, refreshGeneration == pairRequestRefreshGeneration else { return }
@@ -1722,7 +1727,7 @@ public final class ClientModel {
     private func resetHostScopedState() {
         hostGeneration &+= 1
         pendingPairRequests = []
-        canApprovePairing = false
+        pairingApprovalRefused = false
         decidingPairRequestID = nil
         isLoadingPairRequests = false
         pairRequestsError = nil

@@ -55897,6 +55897,118 @@
           }
         }
       }
+    },
+    "이 Mac에서는 대리 승인을 쓸 수 없습니다": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delegated Approval Isn’t Available on This Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacでは代理承認を使えません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac 无法使用代理批准"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這部 Mac 無法使用代理核准"
+          }
+        }
+      }
+    },
+    "Mac의 RemoteDebug 앱을 최신 버전으로 업데이트하면 페어링한 모든 기기에서 초대 QR을 만들 수 있습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the RemoteDebug app on your Mac to the latest version, and every paired device can create an invite QR."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacのRemoteDebugアプリを最新バージョンにアップデートすると、ペアリングしたすべてのデバイスで招待QRを作成できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将 Mac 上的 RemoteDebug App 更新到最新版本后，所有已配对的设备都可以生成邀请二维码。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將 Mac 上的 RemoteDebug App 更新到最新版本後，所有已配對的裝置都可以產生邀請 QR 碼。"
+          }
+        }
+      }
+    },
+    "Mac의 RemoteDebug 앱을 최신 버전으로 업데이트하면 페어링한 모든 기기에서 요청을 확인할 수 있습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update the RemoteDebug app on your Mac to the latest version, and every paired device can view requests."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacのRemoteDebugアプリを最新バージョンにアップデートすると、ペアリングしたすべてのデバイスでリクエストを確認できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将 Mac 上的 RemoteDebug App 更新到最新版本后，所有已配对的设备都可以查看请求。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將 Mac 上的 RemoteDebug App 更新到最新版本後，所有已配對的裝置都可以查看請求。"
+          }
+        }
+      }
+    },
+    "이 Mac이 이 기기의 페어링 대리 승인을 받아들이지 않았습니다. Mac의 RemoteDebug 앱이 최신 버전인지 확인하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac didn’t accept delegated pairing approval from this device. Check that the RemoteDebug app on your Mac is up to date."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacはこのデバイスからのペアリング代理承認を受け付けませんでした。MacのRemoteDebugアプリが最新バージョンか確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac 未接受此设备的配对代理批准。请确认 Mac 上的 RemoteDebug App 是最新版本。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這部 Mac 未接受此裝置的配對代理核准。請確認 Mac 上的 RemoteDebug App 是最新版本。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

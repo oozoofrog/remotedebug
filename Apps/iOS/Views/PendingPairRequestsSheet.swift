@@ -51,9 +51,9 @@ struct PendingPairRequestsSheet: View {
                     }
                 } else if !model.canApprovePairing && model.pendingPairRequests.isEmpty {
                     ContentUnavailableView {
-                        Label("페어링 대리 승인이 꺼져 있습니다", systemImage: "person.badge.shield.checkmark")
+                        Label("이 Mac에서는 대리 승인을 쓸 수 없습니다", systemImage: "person.badge.shield.checkmark")
                     } description: {
-                        Text("Mac 앱의 기기 화면에서 이 기기의 페어링 대리 승인을 켜야 요청을 확인할 수 있습니다.")
+                        Text("Mac의 RemoteDebug 앱을 최신 버전으로 업데이트하면 페어링한 모든 기기에서 요청을 확인할 수 있습니다.")
                     } actions: {
                         Button {
                             Task { await refresh() }

@@ -136,8 +136,6 @@ public struct ActivityItem: Sendable, Hashable, Identifiable {
         case pairingDelegated(DeviceEntry)
         /// 이미 페어링한 기기가 새 기기용 페어링 QR을 열었다(값은 연 기기).
         case pairingOfferDelegated(DeviceEntry)
-        /// Mac 주인이 기기의 페어링 대리 승인 권한을 바꿨다.
-        case pairingPermission(DeviceEntry)
     }
 
     public var id: UUID

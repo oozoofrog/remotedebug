@@ -202,8 +202,7 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
                 let existing = devices[request.peer.stableID]
                 let entry = DeviceEntry(id: existing?.id ?? HostIDs.newID("d_"), name: request.name,
                                         nodeStableId: request.peer.stableID, nodeName: request.peer.nodeName,
-                                        loginName: request.peer.loginName, pairedAt: options.now(),
-                                        canApprovePairing: existing?.canApprovePairing ?? false)
+                                        loginName: request.peer.loginName, pairedAt: options.now())
                 devices[entry.nodeStableId] = entry
                 deviceWireDates.removeValue(forKey: entry.nodeStableId)
                 unblockAccountNode(entry.nodeStableId)
