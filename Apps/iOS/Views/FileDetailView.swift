@@ -1,6 +1,7 @@
 import AVFoundation
 import PDFKit
 import PhoneClientKit
+import Photos
 import QuickLook
 import QuickLookThumbnailing
 import RDModels
@@ -28,6 +29,11 @@ struct FileDetailView: View {
     @State private var playbackKey: String?
     /// 진행 중인 다시 시도(Mac 목록 새로 받기 → 다시 연결). 화면을 떠나거나 파일이 바뀌면 취소한다.
     @State private var retryTask: Task<Void, Never>?
+    /// 사용자가 "Mac에서 바로 재생"을 누른 `mediaKey`. 스트리밍은 누르기 전에는 시작하지 않는다.
+    @State private var streamRequestedKey: String?
+    /// 사진 앱에 저장한 결과 안내.
+    @State private var photoNotice: String?
+    @State private var isSavingToPhotos = false
     @Namespace private var mediaZoom
 
     /// 받지 않은 오디오·동영상이면 스트리밍할 대상.
@@ -62,15 +68,36 @@ struct FileDetailView: View {
             }
             statusSection
             if let resource = streamResource {
-                Section("미리보기") {
-                    StreamingMediaPreview(
-                        resource: resource,
-                        playback: playback,
-                        isFullScreen: $isFullScreen,
-                        retry: retryPlayback,
-                        zoomNamespace: mediaZoom,
-                        zoomSourceID: "file-media"
-                    )
+                Section {
+                    if streamRequestedKey == mediaKey {
+                        StreamingMediaPreview(
+                            resource: resource,
+                            playback: playback,
+                            isFullScreen: $isFullScreen,
+                            retry: retryPlayback,
+                            zoomNamespace: mediaZoom,
+                            zoomSourceID: "file-media"
+                        )
+                    } else {
+                        Button {
+                            streamRequestedKey = mediaKey
+                            startPlayback(force: true)
+                        } label: {
+                            Label("Mac에서 바로 재생", systemImage: "play.circle.fill")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                    }
+                } header: {
+                    Text("Mac에서 스트리밍")
+                } footer: {
+                    if streamRequestedKey != mediaKey {
+                        Text(tunnelConnected
+                             ? "받지 않고 Mac에서 바로 재생합니다. 재생하는 동안 Mac과 연결돼 있어야 합니다."
+                             : "지금은 Mac에 연결돼 있지 않습니다. 재생을 누르면 연결을 시도합니다.")
+                    }
                 }
             }
             if let file = item.received?.url, item.download != .downloading {
@@ -95,11 +122,9 @@ struct FileDetailView: View {
         .navigationTitle(item.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // 공유는 위쪽 단추 하나, 빠른 보기는 아래 "상태" 칸의 단추 하나로만 둔다.
             if let file = item.received?.url, item.download != .downloading {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { quickLook = file } label: {
-                        Label("빠른 보기", systemImage: "eye")
-                    }
+                ToolbarItem(placement: .topBarTrailing) {
                     ShareLink(item: file) {
                         Label("공유", systemImage: "square.and.arrow.up")
                     }
@@ -108,12 +133,19 @@ struct FileDetailView: View {
         }
         .quickLookPreview($quickLook)
         .confirmationDialog("이 기기에서 지울까요?", isPresented: $confirmsDelete, titleVisibility: .visible) {
-            Button("지우기", role: .destructive) {
-                actions.deleteReceivedFile(item.name)
+            Button(item.resource == nil ? "지우기" : "기기 사본 지우기", role: .destructive) {
+                // 사본은 다른 파일과 이름이 겹치면 `이름-2.확장자`로 저장되므로 실제 파일 이름으로 지운다.
+                actions.deleteReceivedFile(item.received?.name ?? item.name)
                 if item.resource == nil { dismiss() }
             }
+            Button("취소", role: .cancel) {}
         } message: {
-            Text(item.resource == nil ? "이 파일은 Mac 목록에 없어 다시 받을 수 없습니다." : "Mac 목록에 남아 있어 다시 받을 수 있습니다.")
+            Text(item.resource == nil ? "Mac 목록에 이어진 파일이 아닙니다. 지우면 다시 받지 못할 수 있습니다." : "Mac 목록에 남아 있어 언제든 다시 받을 수 있습니다.")
+        }
+        .alert("사진에 저장", isPresented: Binding(get: { photoNotice != nil }, set: { if !$0 { photoNotice = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(photoNotice ?? "")
         }
         .task(id: mediaKey) {
             // 전체 화면에서 돌아올 때는 재생을 그대로 이어 간다. 받기를 마쳤거나 파일이 바뀌면 멈추거나 새로 연결한다.
@@ -128,6 +160,8 @@ struct FileDetailView: View {
             retryTask = nil
             playback.stop()
             playbackKey = nil
+            // 화면을 떠났다 돌아오면 스트리밍을 다시 눌러야 시작한다.
+            streamRequestedKey = nil
         }
         .onChange(of: item.id) {
             retryTask?.cancel()
@@ -154,6 +188,12 @@ struct FileDetailView: View {
         playbackKey = mediaKey
         let isSameTarget = previousKey == mediaKey
         if let resource = streamResource, let streamModel, let targetKey = mediaKey {
+            // 스트리밍은 사용자가 "Mac에서 바로 재생"을 눌러야 시작한다(연결되지 않은 채 저절로 실패하지 않게).
+            guard streamRequestedKey == targetKey else {
+                isFullScreen = false
+                playback.stop()
+                return
+            }
             if !isSameTarget { isFullScreen = false }
             playback.ensureStream(targetKey: targetKey, force: force) {
                 MediaStreamLoader.make(model: streamModel, target: .resource(resource))
@@ -242,9 +282,9 @@ struct FileDetailView: View {
             Text("상태")
         } footer: {
             if item.download == .downloading {
-                Text("앱을 닫아도 iOS가 계속 받습니다. 진행은 잠금 화면과 Dynamic Island에도 보입니다.")
+                Text("앱을 닫아도 iOS가 계속 받습니다. 다만 앱이 멈춰 있는 동안에는 잠금 화면과 Dynamic Island의 퍼센트가 멈춘 것처럼 보일 수 있고, 다 받거나 앱을 다시 열면 실제 진행으로 바뀝니다.")
             } else if item.resource != nil, item.received == nil || !item.isCurrent, !tunnelConnected {
-                Text("받으려면 RemoteDebug VPN을 켜야 합니다.")
+                Text("받으려면 Mac에 연결돼 있어야 합니다. 파일 탭 위쪽의 ‘VPN 켜기’를 누르세요.")
             }
         }
     }
@@ -272,10 +312,15 @@ struct FileDetailView: View {
             Button {
                 quickLook = file
             } label: {
-                Label("열기", systemImage: "eye")
+                Label("빠른 보기", systemImage: "eye")
             }
-            ShareLink(item: file) {
-                Label("다른 앱으로 보내기", systemImage: "square.and.arrow.up")
+            if let kind = photoKind {
+                Button {
+                    saveToPhotos(file, kind: kind)
+                } label: {
+                    Label(isSavingToPhotos ? "사진에 저장하는 중…" : "사진에 저장", systemImage: "photo.badge.plus")
+                }
+                .disabled(isSavingToPhotos)
             }
             if let link = FilesAppLink.url(for: file.deletingLastPathComponent()) {
                 Button {
@@ -292,45 +337,85 @@ struct FileDetailView: View {
         }
     }
 
+    /// 사진 앱에 저장할 수 있는 종류(이미지·동영상).
+    private var photoKind: PHAssetResourceType? {
+        guard let type = item.type else { return nil }
+        if type.conforms(to: .image) { return .photo }
+        if type.conforms(to: .movie) || type.conforms(to: .video) { return .video }
+        return nil
+    }
+
+    /// 받은 이미지·동영상의 사본을 사진 앱에 넣는다(추가 권한만 묻는다). 결과는 알림으로 보인다.
+    private func saveToPhotos(_ file: URL, kind: PHAssetResourceType) {
+        guard !isSavingToPhotos else { return }
+        isSavingToPhotos = true
+        Task {
+            defer { isSavingToPhotos = false }
+            let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard status == .authorized || status == .limited else {
+                photoNotice = String(localized: "사진에 추가할 권한이 없습니다. 설정 앱의 RemoteDebug › 사진에서 ‘사진 추가’를 허용한 뒤 다시 시도하세요.")
+                return
+            }
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetCreationRequest.forAsset().addResource(with: kind, fileURL: file, options: nil)
+                }
+                photoNotice = String(localized: "사진 앱에 저장했습니다.")
+            } catch {
+                photoNotice = String(localized: "사진에 저장하지 못했습니다. 사진 앱이 받지 않는 형식일 수 있습니다. ‘공유’로 다른 앱에 보내 보세요.")
+            }
+        }
+    }
+
     // MARK: 정보
 
+    /// 누구나 읽는 정보만 바로 보이고, 개발자용 값(SHA-256, 형식 식별자, 파일 id, 바이트 수, 경로)은 "자세한 정보"에 접어 둔다.
     private var infoSection: some View {
         Section("정보") {
             LabeledContent("종류", value: item.type?.localizedDescription ?? String(localized: "알 수 없음"))
-            if let identifier = item.type?.identifier {
-                LabeledContent("형식 식별자") { Text(identifier).font(.caption.monospaced()).textSelection(.enabled) }
-            }
             LabeledContent("크기") {
-                Text("\(item.size.formatted(.byteCount(style: .file))) (\(item.size.formatted())바이트)")
+                Text(item.size.formatted(.byteCount(style: .file)))
                     .monospacedDigit()
             }
             if let resource = item.resource {
                 LabeledContent("Mac에서 보낸 시각", value: resource.publishedAt.formatted(date: .abbreviated, time: .shortened))
-                if let project = resource.project { LabeledContent("구역", value: project.name) }
+                if let project = resource.project { LabeledContent("프로젝트", value: project.name) }
             }
             if let received = item.received {
                 LabeledContent("이 기기에 저장", value: received.modifiedAt?.formatted(date: .abbreviated, time: .shortened) ?? String(localized: "알 수 없음"))
                 LabeledContent("저장 위치", value: DeviceCopy.filesLocation(name: received.name))
             }
-            if let sha = item.resource?.sha256 ?? item.received?.sha256 {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("SHA-256")
-                        Spacer()
-                        if item.received != nil, item.resource != nil {
-                            Label(item.isCurrent ? "Mac과 같음" : "Mac과 다름", systemImage: item.isCurrent ? "checkmark.seal.fill" : "xmark.seal")
-                                .font(.caption)
-                                .foregroundStyle(item.isCurrent ? .green : .orange)
-                        }
-                    }
-                    Text(sha)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
+            DisclosureGroup("자세한 정보") {
+                LabeledContent("정확한 크기") {
+                    Text("\(item.size.formatted())바이트").monospacedDigit()
                 }
-            }
-            if let id = item.resource?.id {
-                LabeledContent("파일 id") { Text(id).font(.caption.monospaced()).textSelection(.enabled) }
+                if let identifier = item.type?.identifier {
+                    LabeledContent("형식 식별자") { Text(identifier).font(.caption.monospaced()).textSelection(.enabled) }
+                }
+                if let sha = item.resource?.sha256 ?? item.received?.sha256 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("SHA-256")
+                            Spacer()
+                            if item.received != nil, item.resource != nil {
+                                Label(item.isCurrent ? "Mac과 같음" : "Mac과 다름", systemImage: item.isCurrent ? "checkmark.seal.fill" : "xmark.seal")
+                                    .font(.caption)
+                                    .foregroundStyle(item.isCurrent ? .green : .orange)
+                            }
+                        }
+                        Text(sha)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    copyButton(String(localized: "SHA-256 복사"), sha)
+                }
+                if let id = item.resource?.id {
+                    LabeledContent("파일 id") { Text(id).font(.caption.monospaced()).textSelection(.enabled) }
+                }
+                if let path = item.received?.url.path {
+                    copyButton(String(localized: "이 기기 안 경로 복사"), path)
+                }
             }
         }
     }
@@ -338,12 +423,6 @@ struct FileDetailView: View {
     private var linksSection: some View {
         Section("복사") {
             copyButton(String(localized: "이름 복사"), item.name)
-            if let sha = item.resource?.sha256 ?? item.received?.sha256 {
-                copyButton(String(localized: "SHA-256 복사"), sha)
-            }
-            if let path = item.received?.url.path {
-                copyButton(String(localized: "이 기기 안 경로 복사"), path)
-            }
         }
     }
 
@@ -454,7 +533,7 @@ struct FilePreview: View {
         } else if let type, type.conforms(to: .text) || type.conforms(to: .json) || type.conforms(to: .propertyList) || type.conforms(to: .sourceCode) {
             TextPreview(url: url, isJSON: type.conforms(to: .json), preferredHeight: preferredMediaHeight)
         } else {
-            Text("이 형식은 여기서 미리 볼 수 없습니다. 위의 ‘열기’로 iOS 미리보기를 쓰거나 다른 앱으로 보내세요.")
+            Text("이 형식은 여기서 미리 볼 수 없습니다. 위의 ‘빠른 보기’를 누르거나 ‘공유’로 다른 앱에 보내세요.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
