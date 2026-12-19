@@ -40,6 +40,12 @@ struct PhoneViewState {
     var lockWait: LockWait?
     /// Mac이 보낸 파일.
     var resources: [ResourceDescriptor] = []
+    /// `resources`를 Mac에서 받은 시각. 받은 적이 없으면 `nil`.
+    var resourcesLoadedAt: Date?
+    /// `resources`가 이번 실행에서 받은 것이 아니라 저장해 둔 목록이다.
+    var resourcesFromCache = false
+    /// 파일 탭의 실패 안내(목록 받기, 지우기, 알림으로 연 항목).
+    var filesError: String?
     /// 이 iPhone에 받아 둔 파일.
     var receivedFiles: [ReceivedFile] = []
     var fileDownloads: [String: FileDownloadState] = [:]
@@ -105,6 +111,9 @@ extension PhoneViewState {
             fileProgress: model.fileProgress
         )
         self.nodeFQDN = nodeFQDN
+        self.resourcesLoadedAt = model.resourcesLoadedAt
+        self.resourcesFromCache = model.resourcesFromCache
+        self.filesError = model.filesError
         self.vpnAutoStarting = model.isAutoStartingVPN
         self.vpnAutoStarted = model.vpnAutoStarted
         self.directLink = model.directLink
@@ -125,10 +134,30 @@ extension PhoneViewState {
         return (phoneNet, macNet)
     }
 
-    /// Mac 목록의 이 파일과 같은 내용으로 받아 둔 파일.
+    /// Mac 목록의 이 파일과 같은 내용으로 받아 둔 파일. 받을 때 기록한 항목 id로 찾고, 예전 기록은 이름으로 찾는다.
+    /// 사용자가 파일 앱에서 넣은 같은 이름의 파일은 이 항목의 사본으로 보지 않는다.
     func receivedFile(for resource: ResourceDescriptor) -> ReceivedFile? {
-        receivedFiles.first { $0.name == resource.name && $0.size == resource.size && $0.sha256 == resource.sha256.lowercased() }
+        guard let copy = ReceivedFileMatches(resources: resources.contains(resource) ? resources : resources + [resource],
+                                             files: receivedFiles).copies[resource.id],
+              copy.hasContent(of: resource)
+        else { return nil }
+        return copy
     }
+
+    /// Mac과 지금 주고받을 수 있다(VPN 연결 또는 같은 Wi-Fi·USB 직접 연결).
+    var isHostReachable: Bool { tunnel == .connected || directConnected }
+
+    /// 파일 탭에서 "VPN 켜기"를 권할 수 있다.
+    var canOfferVPN: Bool { tunnelAvailable && !isHostReachable }
+
+    /// VPN이 켜지는 중이다.
+    var isVPNStarting: Bool { tunnel == .connecting || vpnAutoStarting }
+
+    /// 파일 탭 위쪽에 보일 실패 안내 하나.
+    var filesProblem: String? { filesError ?? refreshError ?? lastError }
+
+    /// 페어링했지만 Mac의 파일 목록을 한 번도 받지 못했다. 이때는 받아 둔 파일이 Mac 목록에 있는지 알 수 없다.
+    var awaitsFirstFileList: Bool { host != nil && resourcesLoadedAt == nil }
 
     var isPairingInFlight: Bool {
         switch phase {
@@ -168,6 +197,10 @@ struct PhoneActions {
     /// 업데이트 앱을 연다. 열지 못하면(설치돼 있지 않음) `false`.
     var openUpdaterApp: @MainActor @Sendable () async -> Bool = { true }
     var clearError: () -> Void
+    /// 파일 탭의 실패 안내를 닫는다.
+    var clearFilesError: () -> Void = {}
+    /// 빌드 탭으로 간다(페어링은 빌드 탭에서 한다).
+    var openBuilds: () -> Void = {}
     /// Mac이 보낸 파일을 받아 Documents에 저장한다.
     var downloadFile: (ResourceDescriptor) -> Void = { _ in }
     var cancelDownload: (_ resourceID: String) -> Void = { _ in }

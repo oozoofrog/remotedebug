@@ -66,6 +66,8 @@ final class AppNavigationState {
     /// 크기 클래스(iPad ↔ Slide Over/iPhone) 전환 시 선택 상태를 이어 가기 위한 활성 항목.
     var selectedReviewID: String?
     var selectedFileRoute: FileItem.Route?
+    /// 파일 탭의 검색·필터·정렬·보기 방식. iPhone 화면과 iPad 화면이 함께 써서 크기 클래스가 바뀌어도 남는다.
+    let filesBrowser = FilesBrowserState()
     var selectedAgentJobID: String?
     var selectedBuildBundleID: String?
 }
@@ -133,7 +135,9 @@ final class AppServices {
             // 알림 스위치와 등록 기록은 이 앱 전용 설정에 둔다(업데이트 앱은 알림을 쓰지 않는다).
             push: bundleID.isEmpty ? nil : PushSetup(store: UserDefaultsPushSettingsStore(), bundleId: bundleID),
             reviewOutbox: FileReviewOutboxStore.standard(),
-            reviewDrafts: FileReviewDraftStore.standard()
+            reviewDrafts: FileReviewDraftStore.standard(),
+            // 마지막으로 받은 파일 목록. Mac에 닿지 못해도 받아 둔 파일이 어느 항목의 사본인지 보인다.
+            resourceSnapshots: FileResourceSnapshotStore.standard()
         )
         directConnection.onNetworkChange = { [weak model] in model?.noteNetworkChange() }
         tunnel.onMemoryLog = { [weak model] line in model?.log(.info, "vpn", line) }
@@ -348,9 +352,9 @@ struct RootView: View {
             if FilesFeature.isEnabled {
                 Tab("파일", systemImage: "doc.on.doc", value: PhoneTab.files) {
                     if sizeClass == .regular {
-                        PadFilesWorkspace(state: state, actions: actions, selectedRoute: $nav.selectedFileRoute)
+                        PadFilesWorkspace(state: state, actions: actions, browser: nav.filesBrowser, selectedRoute: $nav.selectedFileRoute)
                     } else {
-                        FilesScreen(state: state, actions: actions, selectedRoute: $nav.selectedFileRoute)
+                        FilesScreen(state: state, actions: actions, browser: nav.filesBrowser, selectedRoute: $nav.selectedFileRoute)
                     }
                 }
                 .badge(state.fileDownloads.values.filter { $0 == .downloading }.count)
@@ -403,7 +407,14 @@ struct RootView: View {
             case .unchanged: break
             }
             Task {
-                switch await model.openNotification(open) {
+                let followUp = await model.openNotification(open)
+                // 파일·링크 알림은 알린 항목을 바로 연다. 목록에 없으면 모델이 파일 탭에 안내를 남긴다.
+                if open.target == .files, FilesFeature.isEnabled, let id = open.id,
+                   let resource = model.resources.first(where: { $0.id == id }) {
+                    nav.filesBrowser.endSelecting()
+                    nav.selectedFileRoute = resource.isLink ? .link(id) : .file(id)
+                }
+                switch followUp {
                 case .install(let build): services.installer.install(build, with: model)
                 case .openLink(let url): _ = await services.opener.open(url)
                 case .download(let resource): model.download(resource)
@@ -883,6 +894,8 @@ struct RootView: View {
             },
             openUpdaterApp: { await openUpdater(.open, returning: false) },
             clearError: { model.clearError() },
+            clearFilesError: { model.clearFilesError() },
+            openBuilds: { navigation.tab = .builds },
             downloadFile: { model.download($0) },
             cancelDownload: { model.cancelDownload($0) },
             deleteReceivedFile: { model.deleteReceivedFile($0) },

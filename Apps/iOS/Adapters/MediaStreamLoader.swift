@@ -437,7 +437,7 @@ enum MediaStreamLoaderError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidRange: String(localized: "재생할 범위를 정하지 못했습니다.")
-        case .unexpectedChunk: String(localized: "Mac이 요청과 다른 범위를 보냈습니다.")
+        case .unexpectedChunk: String(localized: "재생 데이터를 불러오지 못했습니다. 다시 시도하세요.")
         }
     }
 }

@@ -436,6 +436,17 @@ func pairingLink(host: String = hostFQDN, secret: String = "s1", key: String? = 
     return link
 }
 
+/// 멈추라고 받은 전송 키를 적어 둔다.
+final class FakeTransferCanceller: FileTransferCancelling {
+    private let keys = Mutex<[String]>([])
+
+    func cancel(key: String) {
+        keys.withLock { $0.append(key) }
+    }
+
+    var cancelled: [String] { keys.withLock { $0 } }
+}
+
 @MainActor
 struct Harness {
     let transport = FakeTransport()
@@ -456,7 +467,10 @@ struct Harness {
         deviceName: String = "내 iPhone",
         linkBase: PairingLinkBase? = nil,
         reviewOutbox: (any ReviewOutboxStoring)? = nil,
-        reviewDrafts: (any ReviewDraftStoring)? = nil
+        reviewDrafts: (any ReviewDraftStoring)? = nil,
+        receivedFiles: ReceivedFileStore? = nil,
+        resourceSnapshots: (any ResourceSnapshotStoring)? = nil,
+        downloader: any FileTransferCancelling = FakeTransferCanceller()
     ) {
         self.tunnel = FakeTunnel(tunnel)
         self.store = InMemoryPairedHostStore(host: storedHost)
@@ -475,10 +489,13 @@ struct Harness {
             pairingService: pairing,
             pairingLinkBase: linkBase,
             timing: timing,
+            receivedFiles: receivedFiles,
             push: push,
             reviewOutbox: reviewOutbox,
             reviewDrafts: reviewDrafts,
-            reviewCacheDirectory: cacheBase.appendingPathComponent("rd-review-cache-\(UUID().uuidString)")
+            reviewCacheDirectory: cacheBase.appendingPathComponent("rd-review-cache-\(UUID().uuidString)"),
+            resourceSnapshots: resourceSnapshots,
+            downloader: downloader
         )
     }
 
