@@ -80,7 +80,7 @@ public enum OTAManifest { public static func make(bundleId: String, version: Str
 
 ## 보안 모델
 
-- 신원은 tailnet(WireGuard 노드 키)이 보증하고, 호스트의 Swiftail 노드가 연결의 원격 노드 신원을 알려 준다. 페어링 코드 + 호스트 사용자 승인으로 허용 목록에 들어간다. 승인은 Mac 앱 화면에서만 한다.
+- 신원은 tailnet(WireGuard 노드 키)이 보증하고, 호스트의 Swiftail 노드가 연결의 원격 노드 신원을 알려 준다. 페어링 코드 + 호스트 사용자 승인으로 허용 목록에 들어간다. 승인은 Mac 앱 화면에서만 한다. 예외는 하나다: Mac 설정의 "같은 계정 기기 연결"을 켜면(기본은 꺼짐) 이 Mac과 같은 Tailscale 사람 계정으로 로그인한 RemoteDebug 앱이 승인 없이 들어간다. Mac 화면에서 뺀 기기는 다시 페어링해야 한다([protocol-addenda.md](protocol-addenda.md) W).
 - 상태를 바꾸는 요청(`/v1/*`의 `POST`·`PUT`·`DELETE`)은 JSON 본문과 같은 출처만 받는다([protocol.md](protocol.md) §3).
 - 설치 토큰은 1회용·노드 결속·만료형이다. 세션 없이는 IPA에 접근할 수 없다.
 - 디버그 한정은 Mac 앱(정책)과 호스트 로직(재검증)이 이중으로 막고, iOS 자체도 배포 서명 IPA의 OTA 설치를 받지 않는다.

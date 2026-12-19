@@ -65,6 +65,10 @@ struct PhoneViewState {
     var vpnPair = VPNPairState()
     /// 이 기기가 허용·거부할 수 있는 다른 기기의 페어링 요청 수(issue #1).
     var pendingPairRequestCount = 0
+    /// 이 기기와 같은 Tailscale 계정으로 로그인한 Mac(addenda W). 페어링 없이 연결할 수 있다.
+    var accountHosts: [AccountHost] = []
+    /// 계정으로 연결하는 중인 Mac의 주소.
+    var accountJoiningHost: String?
 }
 
 /// 사용자에게 시작 여부를 묻는 페어링. `fromLink`는 앱 밖에서 배달된 링크(아니면 다른 Mac으로 바꾸는 경우).
@@ -122,6 +126,8 @@ extension PhoneViewState {
         self.agentBoard = model.agentBoard
         self.agentError = model.agentError
         self.pendingPairRequestCount = model.pendingPairRequests.count
+        self.accountHosts = model.accountHosts
+        self.accountJoiningHost = model.accountJoiningHost
         self.vpnPair.hasNewerStoreBuild = SelfUpdate.candidate(in: model.builds, bundleID: Bundle.main.bundleIdentifier, installedAt: installedAt) != nil
     }
 
@@ -159,6 +165,11 @@ extension PhoneViewState {
     /// 페어링했지만 Mac의 파일 목록을 한 번도 받지 못했다. 이때는 받아 둔 파일이 Mac 목록에 있는지 알 수 없다.
     var awaitsFirstFileList: Bool { host != nil && resourcesLoadedAt == nil }
 
+    /// 페어링 전 화면에 같은 계정의 Mac을 보일 수 있다: 아직 Mac이 없고, 다른 페어링이 진행 중이 아니다.
+    var offersAccountHosts: Bool {
+        host == nil && !isPairingInFlight && queuedPairingHost == nil && !accountHosts.isEmpty
+    }
+
     var isPairingInFlight: Bool {
         switch phase {
         case .requestingPairing, .waitingApproval: true
@@ -173,6 +184,8 @@ struct PhoneActions {
     /// QR로 읽은 글자. 페어링 QR이 아니면 안내 문구를 돌려준다.
     var handleScanned: (_ text: String) -> String?
     var cancelPairing: () -> Void
+    /// 같은 Tailscale 계정의 Mac에 페어링 없이 연결한다(addenda W).
+    var connectAccountHost: @MainActor @Sendable (AccountHost) async -> Void = { _ in }
     var confirmPending: () -> Void
     var dismissPending: () -> Void
     var refresh: @MainActor @Sendable () async -> Void

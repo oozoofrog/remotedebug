@@ -19,7 +19,7 @@ JSON 키는 camelCase, 시각은 UTC ISO-8601(`Z`), 문자열은 UTF-8이다.
 
 ## 2. 페어링 동선
 
-페어링은 두 동선이 있고 사용자가 iPhone의 상황으로 고른다. 어느 쪽이든 승인은 호스트 화면에서만 하고, 승인되면 그 노드가 허용 목록(§5)에 들어간다. 권한 판정은 허용 목록 하나로 한다.
+페어링은 두 동선이 있고 사용자가 iPhone의 상황으로 고른다. 어느 쪽이든 승인은 호스트 화면에서만 하고, 승인되면 그 노드가 허용 목록(§5)에 들어간다. 권한 판정은 허용 목록 하나로 한다. 호스트 설정에서 켰을 때만, 호스트와 같은 Tailscale 계정의 RemoteDebug 앱은 페어링 없이 허용 목록에 들어간다(아래 "페어링 없는 연결").
 
 | 동선 | iPhone | 절차 | 상세 |
 | --- | --- | --- | --- |
@@ -32,6 +32,8 @@ JSON 키는 camelCase, 시각은 UTC ISO-8601(`Z`), 문자열은 UTF-8이다.
 
 설치 페이지로 승인되는 것은 공식 Tailscale 앱의 노드다. RemoteDebug 앱은 자기 터널 확장의 Swiftail 노드(`rd-phone-<id8>`, 다른 `StableID`)로 호스트에 닿으므로, 앱을 설치한 뒤 앱 QR 동선으로 따로 페어링한다. iOS는 VPN 하나만 켜 두므로 앱의 VPN을 켜면 공식 앱의 VPN은 꺼진다.
 
+페어링 없는 연결([protocol-addenda.md](protocol-addenda.md) W): 호스트의 "같은 계정 기기 연결" 설정이 켜져 있으면(기본은 꺼짐), 호스트와 같은 Tailscale 사람 계정으로 로그인한 RemoteDebug 앱 노드는 `POST /v1/pair/account` 한 번으로 허용 목록에 들어간다. QR, 코드, 확인 숫자, 호스트 화면의 승인이 없다. 호스트 화면에서 뺀 기기, 다른 계정의 노드, 태그 노드는 위의 두 동선으로 페어링한다.
+
 ## 3. 인증 규칙
 
 모든 `/v1/*` 요청은 연결의 원격 노드 신원으로 노드를 확인한다.
@@ -41,6 +43,7 @@ JSON 키는 camelCase, 시각은 UTC ISO-8601(`Z`), 문자열은 UTF-8이다.
 | 허용 목록 인증 | 노드 신원을 알 수 있고 노드 `StableID`가 허용 목록에 있어야 한다. 아니면 403 `not_paired`와 `denied` 이벤트. |
 | 페어링 코드 인증 | 열려 있는 코드와 일치해야 한다. 아니면 403 `pair_code_invalid`. |
 | 세션 인증 | 경로의 토큰이 열려 있는 세션과 같고, 요청 노드가 세션을 만든 노드와 같아야 한다. 아니면 403 `token_invalid`. |
+| 계정 인증 | `POST /v1/pair/account`만 쓴다. 호스트 설정이 켜져 있고, 요청 노드가 막은 노드가 아니고, 호스트 노드와 요청 노드가 같은 사람 계정이어야 한다. 아니면 403 `account_join_off`, `account_join_blocked`, `account_mismatch`와 `denied` 이벤트(addenda W.2). |
 
 출하 코드에는 인증을 건너뛰는 경로가 없다. 테스트는 가짜 tailnet(§11)을 쓴다.
 
@@ -54,6 +57,7 @@ JSON 키는 camelCase, 시각은 UTC ISO-8601(`Z`), 문자열은 UTF-8이다.
 | `GET /v1/builds` | 허용 목록 | 게시된 빌드 목록 |
 | `POST /v1/pair/request` | 페어링 코드 | 페어링 요청 생성(호스트 사용자가 승인해야 확정) |
 | `GET /v1/pair/request/{requestId}` | 요청한 노드 | 페어링 요청 상태 |
+| `POST /v1/pair/account` | 계정 | 같은 Tailscale 계정의 노드를 페어링 없이 허용 목록에 넣는다(addenda W) |
 | `POST /v1/builds/{id}/sessions` | 허용 목록 | 설치 세션 생성 |
 | `GET /v1/sessions/{sessionId}` | 세션을 만든 노드 | 세션 진행 상태 |
 | `GET /i/{token}/manifest.plist` | 세션 | OTA 매니페스트(`text/xml`) |
@@ -242,6 +246,8 @@ Swift 앱이 허용 목록을 저장한다. 시작할 때 `HostCore.setDevices`�
 
 선택 필드 `linkedNodes`(같은 iPhone의 다른 앱 VPN 노드를 이 기기에 묶은 목록)와 묶기 경로 `POST /v1/devices/self/nodes`는 [protocol-addenda.md](protocol-addenda.md)의 S절에 있다. 묶은 노드에서 온 요청은 이 항목의 노드에서 온 요청으로 처리한다. 묶은 노드가 없으면 키가 없다.
 
+선택 필드 `accountJoined`(`true`: 페어링 없이 같은 Tailscale 계정으로 들어온 기기)는 [protocol-addenda.md](protocol-addenda.md)의 W절에 있다. 페어링한 기기에는 키가 없다.
+
 ## 6. 클라이언트 동작 (iPhone)
 
 터널 확장은 IP 패킷을 tailnet으로 중계하는 패킷 터널이다. 앱의 `URLSession`은 호스트의 REST API를 호출하고, 설치는 `installUrl`을 `UIApplication.open`으로 열어 iOS 설치기에 맡긴다. 터널·DNS·MTU 규칙은 [tunnel.md](tunnel.md)가 정한다. 터널 확장에는 호스트별 허용 목록이나 프록시가 없다.
@@ -281,6 +287,9 @@ Swift 앱이 허용 목록을 저장한다. 시작할 때 `HostCore.setDevices`�
 | 403 | `pair_code_invalid` | 코드 없음·불일치·만료 |
 | 403 | `token_invalid` | 토큰 불일치 또는 다른 노드 |
 | 403 | `origin_not_allowed` | 상태를 바꾸는 요청의 출처가 호스트 자신과 다름(§3) |
+| 403 | `account_join_off` | 호스트가 같은 계정 기기 연결을 켜지 않았음(addenda W) |
+| 403 | `account_join_blocked` | 호스트 화면에서 뺀 노드라 페어링해야 함(addenda W) |
+| 403 | `account_mismatch` | 호스트와 다른 계정이거나, 어느 한쪽이 태그 노드이거나, 계정을 알 수 없음(addenda W) |
 | 404 | `build_not_found` | 없는 빌드 |
 | 405 | `method_not_allowed` | 경로는 있지만 메서드가 다름 |
 | 409 | `build_changed` | 서빙 직전 크기·SHA-256 불일치 |
@@ -306,6 +315,7 @@ Mac 앱의 모델(`HostModel`, `MacHostKit`)은 호스트 노드를 `HostCore` �
 | `setAgentBoard(_:)` | `GET /v1/agent`가 낼 JSON(addenda K) | |
 | `setDevices(_:)` | `[DeviceEntry]`(허용 목록 전체) | 모델은 이 호출을 한 번에 하나씩 순서대로 보낸다 |
 | `setDirect(_:)` | 켜기·끄기 | 같은 네트워크 직접 연결 리스너(addenda O). 결과는 다음 `status()`의 `direct` |
+| `setAccountJoin(_:)` | `AccountJoinPolicy`(`enabled`, `blockedNodes`) | 같은 계정 기기 연결 설정(addenda W.3). 시작하면 꺼져 있다. 모델이 `setDevices` 뒤에 넣는다 |
 | `openPairing(ttlSeconds:)` | | `PairingCode`: `{"code":"K7M29QXD","expiresAt":"…"}`. 열린 앱 QR은 닫는다 |
 | `openPairingOffer(_:)` | `PairingInviteRequest`(수명 초, OAuth 클라이언트) | `PairingInvite`(링크, QR 그림, 만료, 키 결과, tailnet lock 여부). 열린 코드는 닫는다(addenda B.5) |
 | `closePairingOffer()` | | 열린 앱 QR을 닫는다 |
@@ -361,6 +371,8 @@ Mac 앱의 모델(`HostModel`, `MacHostKit`)은 호스트 노드를 `HostCore` �
 
 선택 필드 `peerPaths`(페어링한 기기까지의 경로, 직접·중계)와 터널의 `peerPath`는 [protocol-addenda.md](protocol-addenda.md)의 N.3에 있다. 값이 없으면 키도 없다.
 
+선택 필드 `loginName`(이 노드를 만든 계정의 로그인 이름. 태그 노드는 `tagged-devices`)과 터널의 `accountHosts`는 [protocol-addenda.md](protocol-addenda.md)의 W.4에 있다. 모르면 키가 없다.
+
 선택 필드 `direct`(같은 네트워크 직접 연결 리스너의 `listening`, `port`, `id`)는 [protocol-addenda.md](protocol-addenda.md)의 O.1에 있다. 리스너를 켠 적이 없으면 키가 없다. 리스너를 켜고 끄는 `setDirect`와 이벤트 `device-updated`도 O절에 있다.
 
 ## 10. 이벤트
@@ -397,6 +409,7 @@ Mac 앱의 모델(`HostModel`, `MacHostKit`)은 호스트 노드를 `HostCore` �
 ## 12. 보안 속성과 비목표
 
 - 허용 목록 밖의 노드는 목록·세션·IPA에 접근할 수 없다. 설치기의 요청도 세션을 만든 노드에서 온 것이어야 한다.
+- 허용 목록에는 호스트 화면의 승인으로만 들어간다. 예외는 호스트 사용자가 설정에서 켠 같은 계정 기기 연결 하나다(addenda W.5).
 - 호스트는 디버그 조건을 만족하지 않는 IPA를 게시하지 않고, 서빙 직전에도 크기·해시를 확인한다.
 - 상태를 바꾸는 요청은 JSON 본문과 같은 출처만 받는다(§3).
 - tailnet ACL 태그(`tag:rd-mac`, `tag:rd-phone`)로 `tcp:443`만 허용하면 네트워크 층에서도 한 번 더 막을 수 있다(선택, docs/setup.md).

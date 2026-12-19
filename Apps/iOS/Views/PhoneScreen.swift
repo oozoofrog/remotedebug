@@ -50,6 +50,16 @@ struct PhoneScreen: View {
                     UpdateNoticeSection(pair: state.vpnPair, actions: actions)
                 }
 
+                if state.offersAccountHosts {
+                    Section {
+                        AccountHostRows(hosts: state.accountHosts, connect: actions.connectAccountHost)
+                    } header: {
+                        Text("같은 Tailscale 계정의 Mac")
+                    } footer: {
+                        Text(AccountHostRows.footer)
+                    }
+                }
+
                 if state.host == nil, !state.isPairingInFlight, state.queuedPairingHost == nil {
                     Section {
                         PairingForm(handleScanned: actions.handleScanned, onSubmit: {}, isPrimary: true)

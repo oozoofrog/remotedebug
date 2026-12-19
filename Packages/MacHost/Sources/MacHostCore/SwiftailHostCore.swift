@@ -215,7 +215,8 @@ public final class SwiftailHostCore: HostCore, Sendable {
                 // 확인 목록은 Mac 앱이 게시 폴더 옆에 번들 ID마다 파일 하나로 둔다(FeedbackChecklistStore).
                 feedbackChecklist: { bundleId in
                     try? Data(contentsOf: FeedbackChecklist.file(bundleId: bundleId, publishDirectory: config.publishDir))
-                }
+                },
+                selfLoginName: { [infoBox] in infoBox.loginName }
             ))
         } catch let error as APIErrorBody {
             throw error
@@ -429,6 +430,11 @@ public final class SwiftailHostCore: HostCore, Sendable {
         try session.logic.setDevices(devices)
         session.lock.withLock { $0.devicesApplied = true }
         await reconcilePairing(session)
+    }
+
+    /// 같은 계정 기기의 페어링 없는 연결 설정(addenda W)을 지금 실행의 로직에 넣는다. 모델이 시작할 때와 바뀔 때 부른다.
+    public func setAccountJoin(_ policy: AccountJoinPolicy) async throws {
+        try current().logic.setAccountJoin(policy)
     }
 
     // MARK: HostCore — 대리 승인(issue #1)
@@ -759,8 +765,12 @@ public final class SwiftailHostCore: HostCore, Sendable {
     /// 로직이 동기로 읽는 값(`/v1/info`, 직접 연결 정보).
     private final class InfoBox: Sendable {
         let info = Mutex<(fqdn: String, selfID: String, direct: DirectIdentity?, directOn: Bool)>(("", "", nil, false))
+        /// 이 노드를 만든 계정의 로그인 이름(addenda W). 모르면 빈 문자열.
+        let login = Mutex("")
 
         var fqdn: String { info.withLock { $0.fqdn } }
+        var loginName: String { login.withLock { $0 } }
+        func setLoginName(_ name: String?) { login.withLock { $0 = name ?? "" } }
 
         func info(config: CoreConfig) -> HostLogic.Info {
             let (fqdn, selfID, direct) = info.withLock { ($0.fqdn, $0.selfID, $0.direct) }
@@ -873,6 +883,8 @@ public final class SwiftailHostCore: HostCore, Sendable {
             value.peerPaths = peerPaths
         }
         infoBox()?.update(fqdn: snapshot.fqdn, selfID: snapshot.stableID)
+        // 지금 netmap이 알려 준 값만 쓴다. 로그아웃했거나 아직 모르면 비워 계정 연결을 받지 않는다.
+        infoBox()?.setLoginName(snapshot.state == .running ? snapshot.loginName : nil)
     }
 
     private func makeStatus(_ session: Session) -> CoreStatus {

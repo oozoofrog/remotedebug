@@ -66,6 +66,19 @@ struct AdvancedSettings: View {
         return direct.listening ? String(localized: "켜짐 · 포트 \(String(direct.port))") : String(localized: "포트를 열지 못했습니다")
     }
 
+    static let accountJoinFooter = String(localized: "켜면 이 Mac과 같은 Tailscale 계정으로 로그인한 iPhone·iPad의 RemoteDebug 앱이 QR·코드·승인 없이 연결됩니다. 연결된 기기는 기기 목록에 나오고, 목록에서 제거한 기기는 다시 페어링해야 연결됩니다. 다른 계정의 기기와 태그가 붙은 노드는 지금처럼 페어링합니다.")
+
+    /// "같은 계정 기기 연결" 줄의 상태 문구.
+    static func accountJoinStatusText(_ model: HostModel) -> String {
+        guard model.accountJoinEnabled else { return String(localized: "꺼짐") }
+        guard model.isRunning else { return String(localized: "공유를 시작하면 켜집니다") }
+        guard let status = model.status, status.backendState == .running else { return String(localized: "tailnet에 연결하는 중") }
+        if let login = model.accountJoinLoginName { return String(localized: "켜짐 · \(login)") }
+        return status.loginName == nil
+            ? String(localized: "이 Mac의 계정을 확인하는 중")
+            : String(localized: "쓸 수 없음 · 이 Mac이 태그가 붙은 노드입니다")
+    }
+
     private var isStopped: Bool { !model.isRunning && !model.isStarting }
 
     var body: some View {
@@ -88,6 +101,22 @@ struct AdvancedSettings: View {
                     Text(Self.cableFooter)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+            }
+
+            Section {
+                Toggle("같은 Tailscale 계정의 기기는 페어링 없이 연결", isOn: Binding(
+                    get: { model.accountJoinEnabled },
+                    set: { on in
+                        UserDefaults.standard.set(on, forKey: LaunchOptions(defaults: .standard).savedAccountJoinKey)
+                        Task { await model.setAccountJoinEnabled(on) }
+                    }
+                ))
+                LabeledContent("상태") { Text(Self.accountJoinStatusText(model)) }
+            } header: {
+                Text("같은 계정 기기 연결")
+            } footer: {
+                Text(Self.accountJoinFooter)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             TailscaleTokenSection()

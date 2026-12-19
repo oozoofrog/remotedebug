@@ -20,6 +20,7 @@ final class SwiftailTunnelEngine: @unchecked Sendable {
     private let lock = NSLock()
     private var pathPeer: String?
     private var fatalMessage: String?
+    private var accountCache: AccountCache?
     private var runTask: Task<Void, Never>?
     private var pumps: [Task<Void, Never>] = []
     private let stream: AsyncStream<CoreEvent>
@@ -87,6 +88,7 @@ final class SwiftailTunnelEngine: @unchecked Sendable {
         var authURL = ""
         if case .needsLogin(let url) = status.state { authURL = url.absoluteString }
         let settings = status.networkSettings
+        let account = await accountView(status)
         return CoreStatus(
             backendState: Self.backendState(status.state),
             authURL: authURL,
@@ -102,8 +104,60 @@ final class SwiftailTunnelEngine: @unchecked Sendable {
                 mtu: settings?.mtu ?? 0,
                 peerCount: status.peerCount),
             peerPath: path,
-            lockWait: status.tailnetLock.signingRequest.map { LockWait(nodeKey: $0.nodeKey, lockKey: $0.lockKey) })
+            lockWait: status.tailnetLock.signingRequest.map { LockWait(nodeKey: $0.nodeKey, lockKey: $0.lockKey) },
+            loginName: account.loginName,
+            accountHosts: account.hosts.isEmpty ? nil : account.hosts)
     }
+
+    /// 이 노드를 만든 계정과, 같은 계정으로 로그인한 RemoteDebug Mac(docs/protocol-addenda.md W).
+    ///
+    /// Swiftail은 피어 목록을 내주지 않는다. 터널 설정의 피어 경로(IPv4 `/32`)마다 그 주소의 주인을 되짚는다(`whoIs`).
+    /// 피어가 아주 많아 경로가 `100.64.0.0/10` 하나로 합쳐지면 찾지 못하고, 그때는 페어링으로 연결한다.
+    private func accountView(_ status: NodeStatus) async -> (loginName: String?, hosts: [AccountHost]) {
+        guard status.state == .running, let own = status.addresses.first else {
+            lock.withLock { accountCache = nil }
+            return (nil, [])
+        }
+        let routes = (status.networkSettings?.routes ?? []).filter { $0.address.bytes.count == 4 && $0.length == 32 }
+        let now = Date()
+        // 상태는 자주 읽힌다. 경로가 같으면 잠깐은 앞의 결과를 쓴다.
+        if let cached = lock.withLock({ accountCache }), cached.own == own, cached.routes == routes,
+           now.timeIntervalSince(cached.at) < Self.accountCacheSeconds {
+            return (cached.loginName, cached.hosts)
+        }
+        var loginName: String?
+        var hosts: [AccountHost] = []
+        if let me = await node.whoIs(own), !me.loginName.isEmpty {
+            loginName = me.loginName
+            if AccountIdentity.isUserLogin(me.loginName) {
+                var peers: [(fqdn: String, loginName: String)] = []
+                for route in routes.prefix(Self.accountPeerScanLimit) {
+                    guard let peer = await node.whoIs(route.address), peer.stableID != me.stableID else { continue }
+                    peers.append((peer.name, peer.loginName))
+                }
+                hosts = AccountHost.candidates(selfLogin: me.loginName, peers: peers)
+            }
+        }
+        // 계정을 아직 모르면(netmap이 덜 왔다) 남기지 않고 다음 상태 요청에서 다시 본다.
+        lock.withLock {
+            accountCache = loginName == nil ? nil : AccountCache(own: own, routes: routes, at: now, loginName: loginName, hosts: hosts)
+        }
+        return (loginName, hosts)
+    }
+
+    private struct AccountCache {
+        var own: SwiftailBase.IPAddress
+        var routes: [SwiftailBase.IPPrefix]
+        var at: Date
+        var loginName: String?
+        var hosts: [AccountHost]
+    }
+
+    /// 한 번에 되짚는 피어 경로의 한도.
+    private static let accountPeerScanLimit = 512
+    /// 같은 경로에서 앞의 결과를 다시 쓰는 시간(초). 피어가 늘거나 줄면 경로가 바뀌어 바로 다시 본다.
+    /// 주소는 그대로인데 피어의 이름만 바뀐 경우는 이 시간 안에 따라간다.
+    private static let accountCacheSeconds: TimeInterval = 60
 
     /// 만족된 경로를 받을 때마다 그대로 넘긴다(Swiftail은 같은 인터페이스를 다시 알려도 거른다).
     func setDefaultInterface(_ interface: NWInterface) {

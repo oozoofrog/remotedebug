@@ -90,6 +90,7 @@ extension HostLogic {
             return response
         case "linkNode": return try linkNode(request, peer: peer, path: path)
         case "pair": return try requestPair(input, peer: peer, path: path)
+        case "pairAccount": return try joinByAccount(input, peer: peer, path: path)
         case "pairStatus":
             guard let pairing = pairRequests[route.parameter], pairing.peer.stableID == peer.stableID else {
                 return deny("not_paired", peer: peer, path: path)

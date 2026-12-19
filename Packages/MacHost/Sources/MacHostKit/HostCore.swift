@@ -69,6 +69,8 @@ public protocol HostCore: Sendable {
     func setDevices(_ devices: [DeviceEntry]) async throws
     /// 같은 네트워크 직접 연결 리스너를 켜거나 끈다(addenda O). 결과는 다음 `status()`의 `direct`에 나온다.
     func setDirect(_ on: Bool) async throws
+    /// 같은 Tailscale 계정 기기의 페어링 없는 연결 설정을 넣는다(addenda W). 코어는 기본으로 받지 않는다.
+    func setAccountJoin(_ policy: AccountJoinPolicy) async throws
     func openPairing(ttlSeconds: Int) async throws -> PairingCode
     /// 승인하면 허용 목록에 들어간 기기, 거절하면 nil. 코드 페어링과 QR·링크 페어링(`openPairingOffer`)의 요청을 함께 받는다.
     func decidePairing(requestID: String, allow: Bool) async throws -> DeviceEntry?
@@ -172,6 +174,7 @@ extension HostCore {
     }
     public func updateReviewDelivery(id: String, delivery: ReviewDelivery) async throws {}
     public func setDirect(_ on: Bool) async throws {}
+    public func setAccountJoin(_ policy: AccountJoinPolicy) async throws {}
     public func logOut(_ config: CoreConfig) async {}
     public func setDelegatedPairingBridge(_ bridge: DelegatedPairingBridge?) async {}
     /// 기본은 nil: 모델이 허용 목록 전체(`setDevices`)를 다시 보내 맞춘다.

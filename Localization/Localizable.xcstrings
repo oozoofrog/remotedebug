@@ -2321,6 +2321,34 @@
         }
       }
     },
+    "%@(%@) 기기를 페어링 없이 허용 목록에 추가했습니다. 이 Mac과 같은 Tailscale 계정(%@)의 기기입니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added the %1$@ (%2$@) device to the allowed list without pairing. It is on the same Tailscale account as this Mac (%3$@)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デバイス%1$@(%2$@)をペアリングなしで許可リストに追加しました。このMacと同じTailscaleアカウント(%3$@)のデバイスです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已将 %1$@（%2$@）设备免配对添加到允许列表。该设备与这台 Mac 使用同一 Tailscale 账户（%3$@）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已將 %1$@（%2$@）裝置免配對加入允許列表。該裝置與這台 Mac 使用同一 Tailscale 帳號（%3$@）。"
+          }
+        }
+      }
+    },
     "%@(%@) 기기를 허용 목록에서 뺐습니다. 같은 iPhone을 다시 페어링했습니다.": {
       "localizations": {
         "en": {
@@ -3374,6 +3402,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@失敗。請查看記錄。"
+          }
+        }
+      }
+    },
+    "%@에 연결": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@に接続"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接到 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連線到 %@"
           }
         }
       }
@@ -6335,6 +6391,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "已達到 Let's Encrypt 簽發上限（%@ 之後重試）"
+          }
+        }
+      }
+    },
+    "Mac의 기기 목록에서 이 기기를 제거했습니다. 다시 쓰려면 Mac의 QR 코드로 페어링하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device was removed from the Mac's device list. To use it again, pair with the Mac's QR code."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスはMacのデバイス一覧から削除されました。もう一度使うには、MacのQRコードでペアリングしてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此设备已从 Mac 的设备列表中移除。要再次使用，请用 Mac 的二维码配对。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此裝置已從 Mac 的裝置列表中移除。若要再次使用，請用 Mac 的 QR 碼配對。"
           }
         }
       }
@@ -10519,6 +10603,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法從 GitHub 下載 Swift 套件 (Swiftail)。請檢查網路連線後重新安裝。"
+          }
+        }
+      }
+    },
+    "tailnet에 연결하는 중": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting to the tailnet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tailnetに接続中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在连接 tailnet"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在連線到 tailnet"
           }
         }
       }
@@ -16580,6 +16692,90 @@
         }
       }
     },
+    "같은 Tailscale 계정으로 페어링 없이 연결됨": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected without pairing (same Tailscale account)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じTailscaleアカウントでペアリングなしに接続済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已通过同一 Tailscale 账户免配对连接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已透過同一 Tailscale 帳號免配對連線"
+          }
+        }
+      }
+    },
+    "같은 Tailscale 계정의 Mac": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macs on the Same Tailscale Account"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じTailscaleアカウントのMac"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一 Tailscale 账户的 Mac"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一 Tailscale 帳號的 Mac"
+          }
+        }
+      }
+    },
+    "같은 Tailscale 계정의 기기는 페어링 없이 연결": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect devices on the same Tailscale account without pairing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じTailscaleアカウントのデバイスはペアリングなしで接続"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一 Tailscale 账户的设备无需配对即可连接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一 Tailscale 帳號的裝置無需配對即可連線"
+          }
+        }
+      }
+    },
     "같은 Wi-Fi의 Mac과 직접 주고받습니다. 앱을 설치할 때만 VPN을 자동으로 켭니다.": {
       "localizations": {
         "en": {
@@ -16632,6 +16828,62 @@
           "stringUnit": {
             "state": "translated",
             "value": "同一個 Wi-Fi 上已配對的 iPhone 不需 VPN 就能收發建置列表、檔案與記錄。同一個網路上的其他裝置也能連到這個連接埠，但沒有已配對 iPhone 的權杖就什麼都收不到。App 安裝仍然透過 VPN 進行。"
+          }
+        }
+      }
+    },
+    "같은 계정 기기 연결": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Same-Account Devices"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じアカウントのデバイス接続"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同账户设备连接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同帳號裝置連線"
+          }
+        }
+      }
+    },
+    "같은 계정 기기 연결 설정을 적용하지 못했습니다: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't apply the same-account device setting: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じアカウントのデバイス接続の設定を適用できませんでした: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法应用同账户设备连接设置：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法套用同帳號裝置連線設定：%@"
           }
         }
       }
@@ -33006,6 +33258,34 @@
         }
       }
     },
+    "쓸 수 없음 · 이 Mac이 태그가 붙은 노드입니다": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unavailable · This Mac is a tagged node"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用不可 · このMacはタグ付きノードです"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不可用 · 这台 Mac 是带标签的节点"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法使用 · 這台 Mac 是帶標籤的節點"
+          }
+        }
+      }
+    },
     "아래 입력창에서 프로젝트와 에이전트를 고르고 작업 내용을 적어 바로 실행하세요.": {
       "localizations": {
         "en": {
@@ -35871,6 +36151,34 @@
         }
       }
     },
+    "연결하기": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連線"
+          }
+        }
+      }
+    },
     "연결하는 중": {
       "localizations": {
         "en": {
@@ -37892,6 +38200,34 @@
         }
       }
     },
+    "응답한 Mac의 주소가 연결하려던 Mac과 다릅니다. Mac의 QR 코드로 페어링하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac that answered has a different address from the Mac you tried to connect to. Pair with the Mac's QR code."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "応答したMacのアドレスが、接続しようとしたMacと異なります。MacのQRコードでペアリングしてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应答的 Mac 地址与要连接的 Mac 不同。请用 Mac 的二维码配对。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回應的 Mac 位址與要連線的 Mac 不同。請用 Mac 的 QR 碼配對。"
+          }
+        }
+      }
+    },
     "이 Mac": {
       "localizations": {
         "en": {
@@ -37944,6 +38280,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "移除此 Mac"
+          }
+        }
+      }
+    },
+    "이 Mac과 같은 Tailscale 계정의 기기라서 승인 없이 허용 목록에 들어왔습니다. 제거하면 다시 페어링해야 연결됩니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device is on the same Tailscale account as this Mac, so it was added to the allowed list without approval. If you remove it, it must pair again to connect."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacと同じTailscaleアカウントのデバイスのため、承認なしで許可リストに追加されました。削除すると、接続するには再度ペアリングが必要です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此设备与这台 Mac 使用同一 Tailscale 账户，因此未经批准即已加入允许列表。移除后需要重新配对才能连接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此裝置與這台 Mac 使用同一 Tailscale 帳號，因此未經核准即已加入允許列表。移除後需要重新配對才能連線。"
           }
         }
       }
@@ -38144,6 +38508,34 @@
         }
       }
     },
+    "이 Mac은 같은 Tailscale 계정의 기기를 페어링 없이 받지 않습니다. Mac 앱 설정 > 고급에서 ‘같은 Tailscale 계정의 기기는 페어링 없이 연결’을 켜거나, Mac의 QR 코드로 페어링하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac doesn't accept devices on the same Tailscale account without pairing. Turn on “Connect devices on the same Tailscale account without pairing” in the Mac app's Settings > Advanced, or pair with the Mac's QR code."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacは同じTailscaleアカウントのデバイスをペアリングなしでは受け付けません。Macアプリの設定 > 詳細で「同じTailscaleアカウントのデバイスはペアリングなしで接続」をオンにするか、MacのQRコードでペアリングしてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac 不接受同一 Tailscale 账户的设备免配对连接。请在 Mac App 的设置 > 高级中打开“同一 Tailscale 账户的设备无需配对即可连接”，或用 Mac 的二维码配对。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台 Mac 不接受同一 Tailscale 帳號的裝置免配對連線。請在 Mac App 的設定 > 進階中開啟「同一 Tailscale 帳號的裝置無需配對即可連線」，或用 Mac 的 QR 碼配對。"
+          }
+        }
+      }
+    },
     "이 Mac은 알림을 지원하지 않음": {
       "localizations": {
         "en": {
@@ -38308,6 +38700,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "這台 Mac 的 tailnet 位址"
+          }
+        }
+      }
+    },
+    "이 Mac의 계정을 확인하는 중": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking this Mac's account"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacのアカウントを確認中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在确认这台 Mac 的账户"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在確認這台 Mac 的帳號"
           }
         }
       }
@@ -39529,6 +39949,62 @@
           "stringUnit": {
             "state": "translated",
             "value": "此裝置無法使用相機。請在此裝置上開啟 Mac 傳來的配對連結。"
+          }
+        }
+      }
+    },
+    "이 기기와 Mac의 Tailscale 계정이 다르거나, 둘 중 하나가 태그가 붙은 노드입니다. Mac의 QR 코드로 페어링하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device and the Mac are on different Tailscale accounts, or one of them is a tagged node. Pair with the Mac's QR code."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスとMacのTailscaleアカウントが異なるか、どちらかがタグ付きノードです。MacのQRコードでペアリングしてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此设备与 Mac 的 Tailscale 账户不同，或其中之一是带标签的节点。请用 Mac 的二维码配对。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此裝置與 Mac 的 Tailscale 帳號不同，或其中之一是帶標籤的節點。請用 Mac 的 QR 碼配對。"
+          }
+        }
+      }
+    },
+    "이 기기와 같은 Tailscale 계정으로 로그인한 Mac입니다. QR 코드와 승인 없이 연결합니다. Mac 앱 설정 > 고급에서 ‘같은 Tailscale 계정의 기기는 페어링 없이 연결’이 켜져 있어야 합니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These Macs are logged in to the same Tailscale account as this device. They connect without a QR code or approval. “Connect devices on the same Tailscale account without pairing” must be on in the Mac app's Settings > Advanced."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスと同じTailscaleアカウントでログインしているMacです。QRコードと承認なしで接続します。Macアプリの設定 > 詳細で「同じTailscaleアカウントのデバイスはペアリングなしで接続」がオンになっている必要があります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些 Mac 与此设备登录了同一 Tailscale 账户。无需二维码和批准即可连接。需要在 Mac App 的设置 > 高级中打开“同一 Tailscale 账户的设备无需配对即可连接”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這些 Mac 與此裝置登入了同一 Tailscale 帳號。無需 QR 碼和核准即可連線。需要在 Mac App 的設定 > 進階中開啟「同一 Tailscale 帳號的裝置無需配對即可連線」。"
           }
         }
       }
@@ -48193,6 +48669,34 @@
         }
       }
     },
+    "켜면 이 Mac과 같은 Tailscale 계정으로 로그인한 iPhone·iPad의 RemoteDebug 앱이 QR·코드·승인 없이 연결됩니다. 연결된 기기는 기기 목록에 나오고, 목록에서 제거한 기기는 다시 페어링해야 연결됩니다. 다른 계정의 기기와 태그가 붙은 노드는 지금처럼 페어링합니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When on, the RemoteDebug app on an iPhone or iPad logged in to the same Tailscale account as this Mac connects without a QR code, a code, or approval. Connected devices appear in the device list, and a device you remove from the list must pair again to connect. Devices on other accounts and tagged nodes pair as before."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンにすると、このMacと同じTailscaleアカウントでログインしたiPhone・iPadのRemoteDebugアプリが、QRコード・コード・承認なしで接続します。接続したデバイスはデバイス一覧に表示され、一覧から削除したデバイスは再度ペアリングしないと接続できません。別のアカウントのデバイスとタグ付きノードは、これまでどおりペアリングします。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开后，与这台 Mac 登录同一 Tailscale 账户的 iPhone 和 iPad 上的 RemoteDebug App 无需二维码、代码或批准即可连接。已连接的设备会显示在设备列表中，从列表中移除的设备需要重新配对才能连接。其他账户的设备和带标签的节点仍按原方式配对。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟後，與這台 Mac 登入同一 Tailscale 帳號的 iPhone 和 iPad 上的 RemoteDebug App 無需 QR 碼、代碼或核准即可連線。已連線的裝置會顯示在裝置列表中，從列表中移除的裝置需要重新配對才能連線。其他帳號的裝置和帶標籤的節點仍照原方式配對。"
+          }
+        }
+      }
+    },
     "켜면 이 기기에서 다른 기기의 페어링 요청을 보고 6자리 확인 숫자를 맞춰 본 뒤 허용·거부할 수 있습니다. 끄면 바로 막힙니다.": {
       "localizations": {
         "en": {
@@ -48245,6 +48749,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "開啟後，已配對的 iPhone 從 Debug 組建直接傳來的回饋會在收到後立即登記（每個專案每小時最多 %lld 筆）。關閉時，需在「當機與回饋」畫面的「登記為議題…」中確認內容後再登記。從郵件附帶的診斷檔案匯入的記錄即使開啟也不會自動登記。"
+          }
+        }
+      }
+    },
+    "켜짐 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On · %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オン · %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已打开 · %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已開啟 · %@"
           }
         }
       }

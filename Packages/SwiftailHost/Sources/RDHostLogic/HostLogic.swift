@@ -61,6 +61,8 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
         public var cableInstaller: (any HostCableInstalling)?
         /// 번들 ID의 확인 목록 JSON(docs/protocol-addenda.md L.4). 없으면 `nil`.
         public var feedbackChecklist: @Sendable (String) -> Data? = { _ in nil }
+        /// 이 호스트 노드를 만든 계정의 로그인 이름(docs/protocol-addenda.md W). 모르면 빈 문자열이고, 그때는 계정 연결을 받지 않는다.
+        public var selfLoginName: @Sendable () -> String = { "" }
         public init(publishDirectory: String, info: @escaping @Sendable () -> Info,
                     baseURL: @escaping @Sendable () -> String, now: @escaping @Sendable () -> Date = { Date() },
                     limits: Limits = Limits(), direct: @escaping @Sendable () -> DirectInfo? = { nil },
@@ -68,8 +70,10 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
                     updatePageURL: @escaping @Sendable () -> String = { "" },
                     eventDetails: (@Sendable (EmittedEvent) -> Void)? = nil,
                     cableInstaller: (any HostCableInstalling)? = nil,
-                    feedbackChecklist: @escaping @Sendable (String) -> Data? = { _ in nil }) {
+                    feedbackChecklist: @escaping @Sendable (String) -> Data? = { _ in nil },
+                    selfLoginName: @escaping @Sendable () -> String = { "" }) {
             self.feedbackChecklist = feedbackChecklist
+            self.selfLoginName = selfLoginName
             self.publishDirectory = publishDirectory
             self.info = info
             self.baseURL = baseURL
@@ -118,6 +122,10 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
     var agentBoard = Data(#"{"enabled":false,"projects":[],"agents":[],"requests":[]}"#.utf8)
     var agentEnabled = false
     var delegatedPairingHandler: (any DelegatedPairingHandler)?
+    /// docs/protocol-addenda.md W: 같은 계정의 노드를 페어링 없이 받는가. 기본은 꺼짐이다.
+    var accountJoinEnabled = false
+    /// 계정이 같아도 받지 않는 노드(Mac에서 허용 목록에서 뺀 노드의 StableID).
+    var blockedAccountNodes: Set<String> = []
 
     public init(options: Options) throws {
         self.options = options
@@ -198,6 +206,7 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
                                         canApprovePairing: existing?.canApprovePairing ?? false)
                 devices[entry.nodeStableId] = entry
                 deviceWireDates.removeValue(forKey: entry.nodeStableId)
+                unblockAccountNode(entry.nodeStableId)
                 device = entry
                 emit(.deviceAdded(entry))
                 // 따로 페어링한 노드는 다른 기기에 묶어 두지 않는다(S절). 다시 페어링한 항목에는 묶인 노드가 없다.

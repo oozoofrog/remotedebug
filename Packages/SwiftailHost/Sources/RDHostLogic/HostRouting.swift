@@ -10,12 +10,12 @@ extension HostLogic {
         var extra = ""
         /// 셋째 경로 값(이전 수정본 미디어의 미디어 id).
         var third = ""
-        var isPairing: Bool { name == "pair" || name == "pairStatus" }
-        /// 허용 목록에 없는 노드도 부를 수 있는 경로: 페어링과 노드 묶기(addenda S. 처리기가 토큰을 본다).
+        var isPairing: Bool { name == "pair" || name == "pairStatus" || name == "pairAccount" }
+        /// 허용 목록에 없는 노드도 부를 수 있는 경로: 페어링, 계정 연결(addenda W. 처리기가 계정을 본다), 노드 묶기(addenda S. 처리기가 토큰을 본다).
         var acceptsUnknownNode: Bool { isPairing || name == "linkNode" }
         var bodyLimit: Int {
             switch name {
-            case "pair": 16 << 10
+            case "pair", "pairAccount": 16 << 10
             case "logs": 128 << 10
             case "crashes": 4 << 20
             case "agentRequest": 32 << 10
@@ -49,6 +49,7 @@ extension HostLogic {
         case ["v1", "pair-offers"]: name = "pairOffers"; methods = ["POST"]
         case ["v1", "devices", "self", "push-token"]: name = "push"; methods = ["PUT", "DELETE"]
         case ["v1", "pair", "request"] where !direct: name = "pair"; methods = ["POST"]
+        case ["v1", "pair", "account"] where !direct: name = "pairAccount"; methods = ["POST"]
         case ["v1", "direct", "enroll"] where !direct: name = "enroll"; methods = ["POST"]
         case ["v1", "devices", "self", "nodes"] where !direct: name = "linkNode"; methods = ["POST"]
         default:

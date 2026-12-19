@@ -21,6 +21,8 @@ struct NodeSnapshot: Sendable, Equatable {
     var signingRequest: LockWait?
     /// tailnet lock이 켜진 tailnet이다(이 노드가 서명됐든 아니든). 페어링 QR의 키로 새로 들어온 노드는 서명 전까지 잠긴다.
     var tailnetLockEnabled = false
+    /// 이 노드를 만든 계정의 로그인 이름(addenda W). netmap이 아직 없거나 모르면 nil. 태그 노드는 `tagged-devices`다.
+    var loginName: String?
 }
 
 /// 인증서 관리자의 모습에서 코어 상태에 쓰는 것만. 인증서를 쓰지 않으면(평문 모드) nil.
@@ -79,6 +81,9 @@ struct SwiftailRuntimeLayer: HostNodeLayer {
 
     func snapshot() async -> NodeSnapshot {
         let status = await runtime.node.status
+        // 자기 주소를 되짚으면 이 노드 자신의 신원(만든 계정의 로그인 이름)이 나온다.
+        var loginName: String?
+        if let address = status.addresses.first { loginName = await runtime.node.whoIs(address)?.loginName }
         return NodeSnapshot(
             state: status.state,
             addresses: status.addresses.map(\.description),
@@ -87,7 +92,8 @@ struct SwiftailRuntimeLayer: HostNodeLayer {
             certDomains: status.certDomains,
             peerCount: status.peerCount,
             signingRequest: status.tailnetLock.signingRequest.map { LockWait(nodeKey: $0.nodeKey, lockKey: $0.lockKey) },
-            tailnetLockEnabled: status.tailnetLock.mode != .disabled
+            tailnetLockEnabled: status.tailnetLock.mode != .disabled,
+            loginName: loginName
         )
     }
 

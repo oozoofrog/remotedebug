@@ -117,6 +117,13 @@ public final class HostModel {
     /// 같은 네트워크의 iPhone이 VPN 없이 직접 연결하게 한다(docs/protocol-addenda.md O).
     /// 앱이 저장된 설정을 넣는다. 화면에서는 `setDirectEnabled`를 쓴다.
     public var directEnabled = false
+    /// 같은 Tailscale 계정으로 로그인한 기기를 페어링 없이 허용 목록에 넣는다(docs/protocol-addenda.md W). 기본은 꺼짐이다.
+    /// 앱이 저장된 설정을 넣는다. 화면에서는 `setAccountJoinEnabled`를 쓴다.
+    public var accountJoinEnabled = false
+    /// 사용자가 허용 목록에서 뺀 노드(StableID). 계정이 같아도 페어링 없이는 다시 들어오지 못한다. `devices.json`에 함께 저장한다.
+    public private(set) var blockedAccountNodes: [String] = []
+    /// 막아 두는 노드 수. 넘으면 가장 오래전에 뺀 것부터 잊는다.
+    nonisolated static let blockedAccountNodeLimit = 256
 
     public let nodeName: String
     public let hostDisplayName: String
@@ -419,6 +426,7 @@ public final class HostModel {
         do {
             let stored = try deviceStore.load()
             devices = stored?.devices ?? []
+            blockedAccountNodes = stored?.blockedAccountNodes ?? []
             // controlURL이 없는 예전 파일은 기본 제어 서버에서 페어링한 것으로 본다.
             deviceControlURL = Self.normalizedControlURL(stored?.controlURL ?? "")
             devicesLoaded = true
@@ -490,6 +498,8 @@ public final class HostModel {
             return false
         }
         devices = []
+        // 막아 둔 노드는 남긴다. iPhone의 노드는 이 Mac이 로그아웃해도 그대로이고, 같은 계정으로 다시 로그인한 뒤에도
+        // 사용자가 뺀 기기는 페어링해야 들어온다(addenda W).
         saveDevices()
         lastError = nil
         return true
@@ -545,6 +555,7 @@ public final class HostModel {
         } catch {
             if isCurrent(generation) { lastError = String(localized: "기기 목록을 적용하지 못했습니다: \(Self.message(for: error))") }
         }
+        await pushAccountJoin()
         if let agentBoard { try? await core.setAgentBoard(agentBoard) }
         guard isCurrent(generation) else { return await rollBackStart() }
         // 코어가 떴다. 저장된 빌드 재게시는 감시 폴더 가져오기 뒤에 줄을 설 수 있으므로 시작 중 표시를 붙잡지 않는다.
@@ -776,8 +787,21 @@ public final class HostModel {
             noteOutcome(of: e)
             appendActivity(.pairDecided(e), ActivityText.pairDecided(e, deviceName: name))
         case .deviceAdded(let d):
-            guard storeApprovedDevice(d, approvedBy: coreControlURL) else { break }
-            appendActivity(.deviceAdded(d), String(localized: "\(d.name) 기기를 허용 목록에 추가했습니다."))
+            guard storeApprovedDevice(d, approvedBy: coreControlURL) else {
+                // 저장하지 않은 기기는 코어의 허용 목록에도 두지 않는다(계정으로 들어온 기기는 승인 화면을 거치지 않았다).
+                if d.accountJoined { Task { try? await pushDevices() } }
+                break
+            }
+            if d.accountJoined {
+                appendActivity(.deviceAdded(d), String(localized: "\(d.name)(\(d.nodeName)) 기기를 페어링 없이 허용 목록에 추가했습니다. 이 Mac과 같은 Tailscale 계정(\(d.loginName))의 기기입니다."))
+            } else {
+                // 사람이 페어링으로 다시 허용한 노드는 막아 둔 목록에서 뺀다.
+                if blockedAccountNodes.contains(d.nodeStableId) {
+                    blockedAccountNodes.removeAll { $0 == d.nodeStableId }
+                    saveDevices()
+                }
+                appendActivity(.deviceAdded(d), String(localized: "\(d.name) 기기를 허용 목록에 추가했습니다."))
+            }
         case .deviceUpdated(let d):
             storeDeviceUpdate(d)
         case .denied(let e):
@@ -1287,6 +1311,7 @@ public final class HostModel {
     public func forgetDevicesFromOtherServer() {
         guard deviceScopeConflict != nil else { return }
         devices = []
+        blockedAccountNodes = []
         deviceControlURL = Self.normalizedControlURL(controlURL)
         saveDevices()
     }
@@ -1305,13 +1330,24 @@ public final class HostModel {
 
     /// 허용 목록에서 기기를 뺀다. 공유 중이면 코어에 먼저 적용하고, 성공했을 때만 목록·파일에서 지운다.
     /// 그 기기의 열린 설치 세션은 코어가 실패 처리한다.
-    public func removeDevice(_ id: String) async {
+    /// `blockAccountRejoin`이면 그 노드를 막아 둔다: 같은 Tailscale 계정이어도 페어링 없이는 다시 들어오지 못한다(addenda W).
+    /// 사용자가 뺄 때는 막고, 같은 전화기의 예전 항목을 정리할 때는 막지 않는다.
+    public func removeDevice(_ id: String, blockAccountRejoin: Bool = true) async {
         guard devices.contains(where: { $0.id == id }) else { return }
         do {
             try await serialDevices { [weak self] in
                 guard let self else { return }
+                let removed = self.devices.filter { $0.id == id }.map(\.nodeStableId)
+                let blocked = blockAccountRejoin ? Self.blocking(removed, in: self.blockedAccountNodes) : self.blockedAccountNodes
                 let next = self.activeDevices.filter { $0.id != id }
-                if self.coreStarted { try await self.core.setDevices(next) }
+                if self.coreStarted {
+                    // 막는 것을 먼저 넣는다. 허용 목록에서 빠지는 순간에 다시 들어오지 못하게 한다.
+                    if blocked != self.blockedAccountNodes {
+                        try await self.core.setAccountJoin(AccountJoinPolicy(enabled: self.accountJoinEnabled, blockedNodes: blocked))
+                    }
+                    try await self.core.setDevices(next)
+                }
+                self.blockedAccountNodes = blocked
                 self.devices.removeAll { $0.id == id }
                 self.saveDevices()
             }
@@ -1384,7 +1420,7 @@ public final class HostModel {
     private func removeSuperseded(by device: DeviceEntry) {
         for old in Self.supersededDevices(by: device, in: devices) {
             appendActivity(.deviceReplaced(old), String(localized: "\(old.name)(\(old.nodeName)) 기기를 허용 목록에서 뺐습니다. 같은 iPhone을 다시 페어링했습니다."))
-            Task { await removeDevice(old.id) }
+            Task { await removeDevice(old.id, blockAccountRejoin: false) }
         }
     }
 
@@ -1446,6 +1482,37 @@ public final class HostModel {
         syncAdvertisement()
     }
 
+    // MARK: 같은 Tailscale 계정 기기의 페어링 없는 연결
+
+    /// 계정 연결을 켜거나 끈다. 공유 중이면 바로 적용한다. 꺼도 이미 들어온 기기는 허용 목록에 남는다.
+    public func setAccountJoinEnabled(_ on: Bool) async {
+        accountJoinEnabled = on
+        await pushAccountJoin()
+    }
+
+    /// 지금 설정을 코어에 넣는다. 실패하면 코어는 앞의 설정(처음에는 꺼짐)으로 남는다.
+    private func pushAccountJoin() async {
+        guard coreStarted else { return }
+        do {
+            try await core.setAccountJoin(AccountJoinPolicy(enabled: accountJoinEnabled, blockedNodes: blockedAccountNodes))
+        } catch {
+            lastError = String(localized: "같은 계정 기기 연결 설정을 적용하지 못했습니다: \(Self.message(for: error))")
+        }
+    }
+
+    /// 이 Mac이 계정 연결을 받을 수 있는 계정(사람 계정의 로그인 이름). 태그 노드이거나 아직 모르면 nil.
+    public var accountJoinLoginName: String? {
+        guard let name = status?.loginName, AccountIdentity.isUserLogin(name) else { return nil }
+        return name
+    }
+
+    /// `nodes`를 막아 둔 목록 끝에 넣는다. 한도를 넘으면 앞(오래된 것)부터 버린다.
+    nonisolated static func blocking(_ nodes: [String], in blocked: [String]) -> [String] {
+        var next = blocked.filter { !nodes.contains($0) } + nodes.filter { !$0.isEmpty }
+        if next.count > blockedAccountNodeLimit { next.removeFirst(next.count - blockedAccountNodeLimit) }
+        return next
+    }
+
     private func setStatus(_ new: CoreStatus?) {
         status = new
         syncAdvertisement()
@@ -1473,7 +1540,8 @@ public final class HostModel {
     @discardableResult
     private func saveDevices(_ list: [DeviceEntry]? = nil) -> Bool {
         do {
-            try deviceStore.save(StoredDeviceList(controlURL: deviceControlURL, devices: list ?? devices))
+            try deviceStore.save(StoredDeviceList(controlURL: deviceControlURL, devices: list ?? devices,
+                                                  blockedAccountNodes: blockedAccountNodes.isEmpty ? nil : blockedAccountNodes))
             return true
         } catch {
             lastError = String(localized: "기기 목록을 저장하지 못했습니다: \(Self.message(for: error))")
@@ -1749,6 +1817,8 @@ public final class HostModel {
 struct StoredDeviceList: Codable, Sendable {
     var controlURL: String?
     var devices: [DeviceEntry]
+    /// 허용 목록에서 뺀 노드(addenda W). 없으면 키가 없다.
+    var blockedAccountNodes: [String]?
 }
 
 /// 다른 제어 서버에서 페어링한 기기가 저장돼 있다.

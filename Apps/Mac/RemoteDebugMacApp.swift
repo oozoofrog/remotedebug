@@ -208,6 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
                 model.controlURL = options.controlURL
                 model.directEnabled = options.directListen
+                model.accountJoinEnabled = options.accountJoin
                 launch = .ready(model)
             } catch StateDirLock.Failure.held {
                 launch = .failed(.alreadyRunning)

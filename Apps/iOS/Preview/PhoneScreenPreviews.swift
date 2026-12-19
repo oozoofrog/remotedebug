@@ -112,6 +112,15 @@ private func screen(_ state: PhoneViewState) -> some View {
     return screen(state)
 }
 
+#Preview("①-2 미페어링 · 같은 계정의 Mac") {
+    var state = PhoneViewState(tunnel: .connected)
+    state.accountHosts = [
+        AccountHost(fqdn: "rd-mac-ab12cd34.example-tailnet.ts.net", nodeName: "rd-mac-ab12cd34"),
+        AccountHost(fqdn: "rd-mac-ef56ab78.example-tailnet.ts.net", nodeName: "rd-mac-ef56ab78")
+    ]
+    return screen(state)
+}
+
 #Preview("② 승인 대기") {
     var state = PhoneViewState(
         phase: .waitingApproval(deviceName: "iPhone"),

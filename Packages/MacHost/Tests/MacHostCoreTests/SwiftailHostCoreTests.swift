@@ -349,6 +349,57 @@ struct SwiftailHostCoreTests {
         #expect(!sink.logs.contains { $0.message.contains("secret-token") })
     }
 
+    /// addenda W: 계정 연결은 이 노드의 로그인 이름(netmap)과 모델이 넣은 설정이 모두 있어야 받는다.
+    @Test func accountJoinNeedsTheSettingAndTheNodesOwnLoginName() async throws {
+        let tmp = try CoreTempDir("account")
+        let fake = FakeFactory()
+        let core = fake.core(paths: tmp.paths)
+        try await core.start(try tmp.config())
+        let sink = EventSink(core.events())
+        let handler = try #require(fake.handler.withLock { $0 })
+        func join(_ peer: HostPeer) async -> Int {
+            let body = Array(#"{"deviceName":"내 iPhone","platform":"iOS 26.0","clientVersion":"0.2.0"}"#.utf8)
+            return await handler.handle(HostRequest(
+                method: "POST", target: "/v1/pair/account",
+                headers: [(name: "host", value: "rd-mac-0000test.tail0001.ts.net"), (name: "content-type", value: "application/json")],
+                body: BytesBody(body), contentLength: UInt64(body.count), origin: .tailnet(peer))).status
+        }
+        let phone = HostPeer(stableID: "nPHONE1", nodeName: "rd-phone-1a2b3c4d", loginName: "user@example.com")
+        func running(login: String?) -> NodeSnapshot {
+            NodeSnapshot(state: .running, fqdn: "rd-mac-0000test.tail0001.ts.net", stableID: "nSELF",
+                         certDomains: ["rd-mac-0000test.tail0001.ts.net"], loginName: login)
+        }
+
+        // 설정이 꺼져 있으면(기본) 계정이 같아도 받지 않는다.
+        fake.node.update { $0.snapshot = running(login: "user@example.com") }
+        #expect(await eventually { sink.states.last?.loginName == "user@example.com" })
+        #expect(await join(phone) == 403)
+
+        // 켰지만 이 Mac이 태그 노드다.
+        try await core.setAccountJoin(AccountJoinPolicy(enabled: true))
+        fake.node.update { $0.snapshot = running(login: "tagged-devices") }
+        #expect(await eventually { sink.states.last?.loginName == "tagged-devices" })
+        #expect(await join(HostPeer(stableID: "nTAG", nodeName: "rd-phone-tag", loginName: "tagged-devices")) == 403)
+        #expect(await join(phone) == 403)
+
+        // 켰고 계정이 같다. 다른 계정은 여전히 받지 않는다.
+        fake.node.update { $0.snapshot = running(login: "user@example.com") }
+        #expect(await eventually { sink.states.last?.loginName == "user@example.com" })
+        #expect(await join(HostPeer(stableID: "nOTHER", nodeName: "rd-phone-other", loginName: "other@example.com")) == 403)
+        #expect(await join(phone) == 200)
+        let added = try #require(await { () async -> DeviceEntry? in
+            _ = await eventually { sink.all.contains { if case .deviceAdded = $0 { true } else { false } } }
+            return sink.all.compactMap { if case .deviceAdded(let d) = $0 { d } else { nil } }.first
+        }())
+        #expect(added.accountJoined && added.nodeStableId == "nPHONE1" && added.loginName == "user@example.com")
+
+        // 노드가 로그인 상태를 잃으면 계정을 모르는 것으로 본다.
+        fake.node.update { $0.snapshot = NodeSnapshot(state: .starting, loginName: "user@example.com") }
+        #expect(await eventually { sink.states.last?.backendState == .starting })
+        #expect(await join(HostPeer(stableID: "nPHONE2", nodeName: "rd-phone-2", loginName: "user@example.com")) == 403)
+        await core.stop()
+    }
+
     /// `run()`이 nodeKeyExpired로 끝나면 다시 로그인 상태가 되고, 노드를 다시 켜지 않는다.
     @Test func nodeKeyExpiryEndsInNeedsLoginWithoutRestart() async throws {
         let tmp = try CoreTempDir("expired")

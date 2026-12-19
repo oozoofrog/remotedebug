@@ -158,6 +158,10 @@ final class FakeHostCore: HostCore {
         var failUnpublish = false
         var failSetDevices = false
         var failSetDirect = false
+        var failSetAccountJoin = false
+        /// 코어에 들어온 계정 연결 설정(addenda W)과, 그때까지 받은 `setDevices` 호출 수(순서를 본다).
+        var accountPolicies: [AccountJoinPolicy] = []
+        var setDevicesCountAtAccountPolicy: [Int] = []
         /// `start` 호출마다 하나씩 꺼내 그 문이 열릴 때까지 멈춘다.
         var startGates: [Gate] = []
         /// `decidePairing` 호출마다 하나씩 꺼내 그 문이 열릴 때까지 멈춘다.
@@ -381,6 +385,17 @@ final class FakeHostCore: HostCore {
         if state.withLock({ $0.failSetDevices }) { throw APIErrorBody(code: "not_running", message: "") }
         state.withLock { $0.appliedDevices.append(devices) }
     }
+
+    /// `Call`에는 남기지 않는다(호출 순서를 통째로 비교하는 기존 시험을 그대로 둔다).
+    func setAccountJoin(_ policy: AccountJoinPolicy) async throws {
+        if state.withLock({ $0.failSetAccountJoin }) { throw APIErrorBody(code: "not_running", message: "") }
+        state.withLock { s in
+            s.accountPolicies.append(policy)
+            s.setDevicesCountAtAccountPolicy.append(s.calls.filter { if case .setDevices = $0 { true } else { false } }.count)
+        }
+    }
+
+    var accountPolicies: [AccountJoinPolicy] { state.withLock { $0.accountPolicies } }
 
     /// 실제 코어처럼 상태의 `direct`를 바꾼다.
     func setDirect(_ on: Bool) async throws {

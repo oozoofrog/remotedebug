@@ -54,6 +54,12 @@ public struct HostAPIError: Error, Equatable, Sendable {
             String(localized: "다른 앱의 VPN(공식 Tailscale 앱 등)으로는 이 Mac에 연결하지 못했습니다. 위쪽의 Mac 이름을 누른 뒤 ‘이 앱으로 VPN 가져오기’를 누르세요.")
         case "node_login_mismatch":
             String(localized: "다른 앱의 VPN이 Mac과 다른 Tailscale 계정으로 로그인되어 있습니다. 같은 계정으로 로그인하거나, 위쪽의 Mac 이름을 누른 뒤 ‘이 앱으로 VPN 가져오기’를 누르세요.")
+        case "account_join_off":
+            String(localized: "이 Mac은 같은 Tailscale 계정의 기기를 페어링 없이 받지 않습니다. Mac 앱 설정 > 고급에서 ‘같은 Tailscale 계정의 기기는 페어링 없이 연결’을 켜거나, Mac의 QR 코드로 페어링하세요.")
+        case "account_join_blocked":
+            String(localized: "Mac의 기기 목록에서 이 기기를 제거했습니다. 다시 쓰려면 Mac의 QR 코드로 페어링하세요.")
+        case "account_mismatch":
+            String(localized: "이 기기와 Mac의 Tailscale 계정이 다르거나, 둘 중 하나가 태그가 붙은 노드입니다. Mac의 QR 코드로 페어링하세요.")
         case "pair_code_invalid":
             String(localized: "페어링 코드가 맞지 않거나 만료되었습니다. Mac에 표시된 코드를 확인하고 다시 입력하세요.")
         case "too_many_attempts":

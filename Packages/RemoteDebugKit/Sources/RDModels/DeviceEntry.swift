@@ -71,6 +71,9 @@ public struct DeviceEntry: Codable, Sendable, Hashable, Identifiable {
     public var linkedNodes: [LinkedNode]
     /// 이 기기가 다른 기기의 페어링 요청을 승인할 수 있는가. 기본값은 `false`(명시적 위임 필요)이며 `true`일 때만 키를 쓴다.
     public var canApprovePairing: Bool
+    /// docs/protocol-addenda.md W: 페어링 없이 같은 Tailscale 계정이라는 것으로 들어온 기기다. `true`일 때만 키를 쓴다.
+    /// 페어링(코드·QR)으로 다시 들어오면 `false`가 된다.
+    public var accountJoined: Bool
 
     /// 같은 네트워크 직접 연결에 등록한 기기인가.
     public var isDirectEnrolled: Bool { directTokenHash?.isEmpty == false }
@@ -79,8 +82,10 @@ public struct DeviceEntry: Codable, Sendable, Hashable, Identifiable {
     public var isPushRegistered: Bool { push?.token.isEmpty == false }
 
     public init(id: String, name: String, nodeStableId: String, nodeName: String, loginName: String, pairedAt: Date, directTokenHash: String? = nil,
-                push: PushRegistration? = nil, cableUDID: String? = nil, linkedNodes: [LinkedNode] = [], canApprovePairing: Bool = false) {
+                push: PushRegistration? = nil, cableUDID: String? = nil, linkedNodes: [LinkedNode] = [], canApprovePairing: Bool = false,
+                accountJoined: Bool = false) {
         self.canApprovePairing = canApprovePairing
+        self.accountJoined = accountJoined
         self.cableUDID = cableUDID
         self.linkedNodes = linkedNodes
         self.id = id
@@ -94,7 +99,7 @@ public struct DeviceEntry: Codable, Sendable, Hashable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, nodeStableId, nodeName, loginName, pairedAt, directTokenHash, push, cableUDID, linkedNodes, canApprovePairing
+        case id, name, nodeStableId, nodeName, loginName, pairedAt, directTokenHash, push, cableUDID, linkedNodes, canApprovePairing, accountJoined
     }
 
     public init(from decoder: any Decoder) throws {
@@ -112,6 +117,7 @@ public struct DeviceEntry: Codable, Sendable, Hashable, Identifiable {
         // 모양이 틀린 `linkedNodes`는 없는 것으로 읽는다(묶인 노드만 잃고 기기 항목은 남는다).
         linkedNodes = ((try? c.decodeIfPresent([LinkedNode].self, forKey: .linkedNodes)) ?? nil) ?? []
         canApprovePairing = ((try? c.decodeIfPresent(Bool.self, forKey: .canApprovePairing)) ?? nil) ?? false
+        accountJoined = ((try? c.decodeIfPresent(Bool.self, forKey: .accountJoined)) ?? nil) ?? false
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -127,6 +133,7 @@ public struct DeviceEntry: Codable, Sendable, Hashable, Identifiable {
         if let cableUDID, !cableUDID.isEmpty { try c.encode(cableUDID, forKey: .cableUDID) }
         if !linkedNodes.isEmpty { try c.encode(linkedNodes, forKey: .linkedNodes) }
         if canApprovePairing { try c.encode(true, forKey: .canApprovePairing) }
+        if accountJoined { try c.encode(true, forKey: .accountJoined) }
     }
 }
 

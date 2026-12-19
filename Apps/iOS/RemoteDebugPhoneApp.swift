@@ -274,6 +274,17 @@ struct RootView: View {
     private var hasBlockingSheet: Bool { navigation.showsSettings || navigation.showsPairingSheet }
     private var hasBlockingAlert: Bool { crashNotice != nil || updateNotice != nil || model.pendingConfirmation != nil }
 
+    /// 터널이 찾은 같은 Tailscale 계정의 Mac(addenda W). VPN이 꺼지면 빈 목록이다.
+    /// 형을 적은 속성으로 둔다. 화면 본문의 식에 그대로 쓰면 형 검사가 시간 안에 끝나지 않는다.
+    private var tunnelAccountHosts: [AccountHost] {
+        tunnel.lastReply?.status?.accountHosts ?? []
+    }
+
+    /// 터널이 알려 준 목록을 모델에 넣는다(페어링 없이 연결할 수 있는 Mac).
+    private func syncAccountHosts(_ hosts: [AccountHost]) {
+        model.setAccountHosts(hosts)
+    }
+
     /// Mac과 짝을 맺는 중(연결·승인 대기)인가.
     private var pairingActive: Bool {
         switch model.phase {
@@ -471,6 +482,7 @@ struct RootView: View {
             // 터널이 이 Mac까지의 경로(직접·중계)를 알아보게 한다.
             tunnel.pathPeer = fqdn
         }
+        .onChange(of: tunnelAccountHosts, initial: true) { _, hosts in syncAccountHosts(hosts) }
         .onChange(of: tunnel.disconnectMessage) { _, message in
             if let message { model.log(.warning, "vpn", "터널 종료: \(message)") }
         }
@@ -837,6 +849,7 @@ struct RootView: View {
         PhoneActions(
             handleScanned: { text in model.pair(scanned: text) },
             cancelPairing: { model.cancelPairing() },
+            connectAccountHost: { await model.connect(accountHost: $0) },
             confirmPending: { model.confirmPending() },
             dismissPending: { model.dismissPending() },
             refresh: { await model.refresh() },

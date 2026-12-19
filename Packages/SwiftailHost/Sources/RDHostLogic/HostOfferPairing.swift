@@ -30,6 +30,7 @@ extension HostLogic {
                                     canApprovePairing: existing?.canApprovePairing ?? false)
             devices[entry.nodeStableId] = entry
             deviceWireDates.removeValue(forKey: entry.nodeStableId)
+            unblockAccountNode(entry.nodeStableId)
             emit(.deviceAdded(entry))
             emit(.pairDecided(.init(requestId: requestID, state: .approved)))
             return entry

@@ -78,6 +78,8 @@
 
 앱이 확장에 페어링한 Mac의 이름을 알리면(`TunnelAppRequest`의 `peer`) 그 피어까지의 경로(직접·중계)가 선택 필드 `peerPath`로 붙는다([protocol-addenda.md](protocol-addenda.md) N.3).
 
+노드가 `Running`이면 선택 필드 `loginName`(이 노드를 만든 계정의 로그인 이름)과 `accountHosts`(같은 계정으로 로그인한 RemoteDebug Mac의 `fqdn`·`nodeName`, 8개까지)가 붙는다. 해당하는 Mac이 없으면 `accountHosts` 키가 없다. 찾는 방법과 한계는 [protocol-addenda.md](protocol-addenda.md) W.4에 있다.
+
 ## 이벤트 `network-settings`
 
 노드가 주소·경로·DNS를 산출하거나 바꿀 때 보낸다.

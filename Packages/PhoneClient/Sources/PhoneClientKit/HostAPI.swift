@@ -164,6 +164,18 @@ public struct HostAPI: Sendable {
         return try await call("POST", ["v1", "pair", "request"], body: body, expect: PairRequestState.self)
     }
 
+    /// 같은 Tailscale 계정의 기기로 페어링 없이 연결한다(docs/protocol-addenda.md W). tailnet 경로에서만 부른다.
+    /// Mac이 이 요청이 지나온 tailnet 노드의 계정을 자기 계정과 견준다. 요청에는 비밀이 없다.
+    public func joinByAccount(deviceName: String) async throws -> AccountJoinResponse {
+        guard !isDirect else { throw HostAPIError(status: 0, code: "bad_request", message: "account join over direct link") }
+        let body = AccountJoinBody(
+            deviceName: Self.truncated(deviceName, maxBytes: Self.maxDeviceNameBytes),
+            platform: Self.truncated(client.platform, maxBytes: Self.maxPlatformBytes),
+            clientVersion: Self.truncated(client.appVersion, maxBytes: Self.maxClientVersionBytes)
+        )
+        return try await call("POST", ["v1", "pair", "account"], body: body, expect: AccountJoinResponse.self)
+    }
+
     public func pairingState(requestID: String) async throws -> PairRequestState {
         try await call("GET", ["v1", "pair", "request", Self.checkedID(requestID)], expect: PairRequestState.self)
     }

@@ -248,6 +248,11 @@ public final class ClientModel {
     /// 마지막 실패 안내(한국어).
     public private(set) var lastError: String?
     public private(set) var isRefreshing = false
+    /// 이 iPhone과 같은 Tailscale 계정으로 로그인한 RemoteDebug Mac(docs/protocol-addenda.md W). 이 앱의 VPN이 연결돼 있을 때만 안다.
+    /// 페어링 없이 `connect(accountHost:)`로 연결한다.
+    public private(set) var accountHosts: [AccountHost] = []
+    /// 계정으로 연결하는 중인 Mac의 주소. 아니면 `nil`.
+    public private(set) var accountJoiningHost: String?
     public private(set) var pendingPairRequests: [PendingPairingRequest] = []
     public private(set) var canApprovePairing: Bool = false
     public private(set) var decidingPairRequestID: String?
@@ -371,6 +376,8 @@ public final class ClientModel {
     @ObservationIgnored private var pairing: PairingRun?
     /// 페어링이 기다리는 VPN을 준비하는 작업(인증 키로 켜기, 자동으로 켜기). 페어링을 그만두면 함께 취소한다.
     @ObservationIgnored private var pairingPrep: Task<Void, Never>?
+    /// 진행 중인 계정 연결(addenda W)의 표. `cancelPairing()`이 지우면 그 시도의 결과는 버린다.
+    @ObservationIgnored private var accountJoinToken: UUID?
     /// 확인 숫자를 받을 수 있는 짝 맺기의 토큰. 짝 맺기가 끝나면 비운다(늦게 온 숫자를 버리는 데 쓴다).
     @ObservationIgnored private var approvalToken: UUID?
     /// 마지막으로 승인된 제안의 지문. 같은 QR이 다시 들어오면(1회용이라 다시 보내면 거절된다) 무시한다.
@@ -569,6 +576,7 @@ public final class ClientModel {
         pairing = nil
         pairingPrep?.cancel()
         pairingPrep = nil
+        accountJoinToken = nil
         approvalToken = nil
         pairingExpiresAt = nil
         confirmationCode = nil
@@ -775,6 +783,74 @@ public final class ClientModel {
 
     /// 짝을 맺은 직후 `GET /v1/info`를 묻는 횟수.
     private static let pairingInfoAttempts = 3
+
+    // MARK: 같은 Tailscale 계정의 Mac(페어링 없는 연결)
+
+    /// 터널이 알려 준 같은 계정의 Mac 목록을 넣는다. 앱이 VPN 상태를 읽을 때마다 부른다.
+    /// 주소 정책(`.ts.net` 이름)을 통과한 것만 둔다.
+    public func setAccountHosts(_ hosts: [AccountHost]) {
+        let valid = hosts.filter { policy.validatedHost($0.fqdn) == $0.fqdn }
+        if accountHosts != valid { accountHosts = valid }
+    }
+
+    /// 같은 Tailscale 계정의 Mac에 페어링 없이 연결한다. QR·코드·Mac의 승인이 없다: Mac이 이 iPhone 노드의 계정을 자기 계정과 견준다.
+    /// Mac이 이 연결을 꺼 두었거나 계정이 다르면 그 까닭을 `lastError`에 남긴다.
+    public func connect(accountHost candidate: AccountHost) async {
+        guard accountJoiningHost == nil else { return }
+        cancelPairing()
+        pendingConfirmation = nil
+        lastError = nil
+        guard let fqdn = policy.validatedHost(candidate.fqdn), fqdn == candidate.fqdn, let api = makeAPI(fqdn) else {
+            lastError = PairingOfferIssue.hostNotAllowed.userMessage
+            return
+        }
+        tunnel = tunnelController.currentState()
+        guard tunnel == .connected else {
+            lastError = Self.tunnelMessage(for: tunnel)
+            return
+        }
+        let generation = hostGeneration
+        let token = UUID()
+        accountJoinToken = token
+        accountJoiningHost = fqdn
+        phase = .requestingPairing
+        idle.noteNeed()
+        log(.info, "pairing", "같은 계정의 Mac에 연결 시작: \(fqdn)")
+        defer {
+            accountJoiningHost = nil
+            if accountJoinToken == token { accountJoinToken = nil }
+        }
+        let joined: AccountJoinResponse
+        do {
+            joined = try await api.joinByAccount(deviceName: PairingDeviceName.sanitized(deviceName))
+        } catch {
+            guard accountJoinToken == token, generation == hostGeneration, !(error is CancellationError) else { return }
+            failPairing(Self.message(for: error))
+            return
+        }
+        // 그사이 취소했거나, 다른 페어링이 시작됐거나, Mac을 잊었으면 이 결과를 쓰지 않는다.
+        guard accountJoinToken == token, generation == hostGeneration else { return }
+        // 답한 Mac의 주소는 요청을 보낸 주소와 같아야 한다. 테스트 정책의 루프백만 예외다.
+        let isLoopbackTest = policy.allowsLoopback && HostPolicy.loopbackHost(fqdn) != nil
+        guard joined.state == .approved, isLoopbackTest || HostPolicy.normalizedName(joined.host.fqdn) == fqdn else {
+            failPairing(Self.accountHostMismatchMessage)
+            return
+        }
+        let paired = PairedHost(hostId: joined.host.hostId, hostName: joined.host.hostName, fqdn: fqdn, pairedAt: clock.now)
+        if host?.fqdn != paired.fqdn || host?.hostId != paired.hostId { resetHostScopedState() }
+        host = paired
+        phase = .paired
+        // Mac의 기기 항목이 새로 만들어졌을 수 있다. 알림 등록을 다시 확인한다.
+        pushConfirmed = nil
+        log(.info, "pairing", "같은 계정으로 연결됨: \(paired.hostName) (\(paired.fqdn))")
+        do {
+            try store.save(paired)
+            lastError = nil
+        } catch {
+            lastError = Self.saveFailedMessage
+        }
+        await refresh()
+    }
 
     // MARK: 페어링 대리 승인
 
@@ -2376,6 +2452,7 @@ public final class ClientModel {
     }
 
     public nonisolated static let tunnelConnectFailedMessage = String(localized: "VPN을 켜지 못했습니다. 잠시 뒤 VPN을 다시 켜세요.")
+    public nonisolated static let accountHostMismatchMessage = String(localized: "응답한 Mac의 주소가 연결하려던 Mac과 다릅니다. Mac의 QR 코드로 페어링하세요.")
     public nonisolated static let pairedAddressMismatchMessage = String(localized: "승인한 Mac의 주소가 링크와 다릅니다. Mac에 표시된 QR 코드로 다시 페어링하세요.")
     public nonisolated static let pairingInfoFailedMessage = String(localized: "Mac과 짝을 맺었지만 Mac 정보를 받지 못했습니다. VPN 연결을 확인하고 Mac에서 QR 코드를 새로 열어 다시 페어링하세요.")
     public nonisolated static let pairingInterruptedMessage = String(localized: "앱이 화면에서 벗어나 페어링이 중단되었습니다. Mac에서 QR 코드를 새로 열고 다시 시도하세요.")

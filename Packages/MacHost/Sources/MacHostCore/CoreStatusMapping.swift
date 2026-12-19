@@ -118,6 +118,7 @@ enum CoreStatusMapping {
         status.direct = input.direct
         status.rssMiB = input.rssMiB
         status.peerPaths = input.peerPaths.isEmpty ? nil : input.peerPaths
+        status.loginName = input.node.loginName.flatMap { $0.isEmpty ? nil : $0 }
 
         switch input.phase {
         case .ended(let end):

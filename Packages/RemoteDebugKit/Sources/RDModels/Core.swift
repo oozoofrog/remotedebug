@@ -171,6 +171,10 @@ public struct CoreStatus: Codable, Sendable, Hashable {
     public var direct: DirectStatus?
     /// docs/protocol-addenda.md Q: tailnet lock이 켜져 있고 이 노드가 아직 서명되지 않았을 때만 있다.
     public var lockWait: LockWait?
+    /// docs/protocol-addenda.md W: 이 노드를 만든 계정의 로그인 이름. 모르면 없다. 태그 노드는 `tagged-devices`다.
+    public var loginName: String?
+    /// docs/protocol-addenda.md W: 터널 모드에서, 이 노드와 같은 계정으로 로그인한 RemoteDebug Mac. 없으면 키가 없다.
+    public var accountHosts: [AccountHost]?
 
     public init(
         backendState: BackendState,
@@ -189,7 +193,9 @@ public struct CoreStatus: Codable, Sendable, Hashable {
         peerPath: PeerPath? = nil,
         peerPaths: [String: PeerPath]? = nil,
         direct: DirectStatus? = nil,
-        lockWait: LockWait? = nil
+        lockWait: LockWait? = nil,
+        loginName: String? = nil,
+        accountHosts: [AccountHost]? = nil
     ) {
         self.backendState = backendState
         self.authURL = authURL
@@ -208,12 +214,15 @@ public struct CoreStatus: Codable, Sendable, Hashable {
         self.peerPaths = peerPaths
         self.direct = direct
         self.lockWait = lockWait
+        self.loginName = loginName
+        self.accountHosts = accountHosts
     }
 
     enum CodingKeys: String, CodingKey {
         case backendState, authURL, hostname, fqdn, tailscaleIPs, certDomains
         case tlsReady, listening, publishedBuilds, pairedDevices, rssMiB
         case errorMessage, tunnel, peerPath, peerPaths, direct, lockWait
+        case loginName, accountHosts
     }
 
     public init(from decoder: any Decoder) throws {
@@ -236,6 +245,8 @@ public struct CoreStatus: Codable, Sendable, Hashable {
         peerPaths = (try? c.decodeIfPresent([String: PeerPath].self, forKey: .peerPaths)) ?? nil
         direct = (try? c.decodeIfPresent(DirectStatus.self, forKey: .direct)) ?? nil
         lockWait = (try? c.decodeIfPresent(LockWait.self, forKey: .lockWait)) ?? nil
+        loginName = (try? c.decodeIfPresent(String.self, forKey: .loginName)) ?? nil
+        accountHosts = (try? c.decodeIfPresent([AccountHost].self, forKey: .accountHosts)) ?? nil
     }
 }
 

@@ -281,6 +281,39 @@ struct PairingLinkEntrySheet: View {
     }
 }
 
+/// 같은 Tailscale 계정으로 로그인한 Mac의 줄들. QR·승인 없이 누르면 바로 연결한다(docs/protocol-addenda.md W).
+struct AccountHostRows: View {
+    var hosts: [AccountHost]
+    var connect: @MainActor @Sendable (AccountHost) async -> Void
+
+    static let footer = String(localized: "이 기기와 같은 Tailscale 계정으로 로그인한 Mac입니다. QR 코드와 승인 없이 연결합니다. Mac 앱 설정 > 고급에서 ‘같은 Tailscale 계정의 기기는 페어링 없이 연결’이 켜져 있어야 합니다.")
+
+    var body: some View {
+        ForEach(hosts) { host in
+            HStack(spacing: 12) {
+                Image(systemName: "laptopcomputer")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(host.nodeName)
+                        .font(.body.monospaced())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Text(host.fqdn)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                Button("연결하기") { Task { await connect(host) } }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityLabel("\(host.nodeName)에 연결")
+            }
+        }
+    }
+}
+
 /// VPN 대기·Mac에 연결 중·승인 대기.
 struct PairingProgressSection: View {
     var state: PhoneViewState

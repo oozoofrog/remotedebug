@@ -167,6 +167,12 @@ struct DeviceRow: View {
                     }
                 }
                 .font(.callout)
+                if device.accountJoined {
+                    Label("같은 Tailscale 계정으로 페어링 없이 연결됨", systemImage: "person.crop.circle.badge.checkmark")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .help("이 Mac과 같은 Tailscale 계정의 기기라서 승인 없이 허용 목록에 들어왔습니다. 제거하면 다시 페어링해야 연결됩니다.")
+                }
                 if device.isDirectEnrolled {
                     Label("직접 연결 등록됨(같은 네트워크·USB 케이블)", systemImage: "wifi")
                         .font(.callout)

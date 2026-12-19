@@ -93,6 +93,10 @@ struct PadBuildsWorkspace: View {
                         pairingProgressCard
                     }
 
+                    if state.offersAccountHosts {
+                        accountHostsCard
+                    }
+
                     if state.host == nil, !state.isPairingInFlight, state.queuedPairingHost == nil {
                         unpairedOnboardingCard
                     }
@@ -501,6 +505,26 @@ struct PadBuildsWorkspace: View {
                 }
             }
         }
+    }
+
+    /// 같은 Tailscale 계정으로 로그인한 Mac. 페어링 없이 연결한다(docs/protocol-addenda.md W).
+    private var accountHostsCard: some View {
+        PadSurfaceCard(padding: 24, cornerRadius: 20) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("같은 Tailscale 계정의 Mac")
+                    .font(.title3.bold())
+                VStack(spacing: 12) {
+                    AccountHostRows(hosts: state.accountHosts, connect: actions.connectAccountHost)
+                }
+                Text(AccountHostRows.footer)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: 820)
+        .frame(maxWidth: .infinity)
     }
 
     private var unpairedOnboardingCard: some View {
