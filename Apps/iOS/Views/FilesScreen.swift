@@ -403,20 +403,36 @@ enum FilesStatus: Equatable {
     }
 }
 
-/// "VPN 켜기"와 "다시 시도".
+/// "VPN 켜기"/"다시 연결"과 "다시 시도".
 struct FilesRecoveryButtons: View {
     var state: PhoneViewState
     var actions: PhoneActions
     var browser: FilesBrowserState
+
+    private var isTunnelFailed: Bool {
+        if case .failed = state.tunnel { return true }
+        return false
+    }
 
     var body: some View {
         HStack(spacing: 8) {
             if state.canOfferVPN {
                 Button {
                     browser.dismissedProblem = nil
-                    Task { await actions.connectTunnel() }
+                    Task {
+                        if isTunnelFailed && state.tunnelActive {
+                            await actions.restartTunnel()
+                        } else {
+                            await actions.connectTunnel()
+                        }
+                    }
                 } label: {
-                    Label(state.isVPNStarting ? String(localized: "VPN 켜는 중…") : String(localized: "VPN 켜기"), systemImage: "network")
+                    Label(
+                        state.isVPNStarting
+                            ? String(localized: "VPN 켜는 중…")
+                            : (isTunnelFailed ? String(localized: "다시 연결") : String(localized: "VPN 켜기")),
+                        systemImage: "network"
+                    )
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(state.isVPNStarting)
@@ -464,25 +480,43 @@ struct FilesStatusBanner: View {
 
     private var title: String {
         switch status {
-        case .loading: String(localized: "Mac에서 목록을 받는 중…")
-        case .problem(let message): message
+        case .loading:
+            return String(localized: "Mac에서 목록을 받는 중…")
+        case .problem(let message):
+            if !state.tunnelAvailable && message == ClientModel.tunnelFailedMessage {
+                return String(localized: "이 기기에서는 VPN을 사용할 수 없어 Mac에 연결하지 못했습니다.")
+            }
+            return message
         case .offline(let lastChecked):
-            lastChecked.map { String(localized: "Mac에 연결되지 않음 · 마지막 확인: \(Self.stamp($0))") } ?? String(localized: "Mac에 연결되지 않음")
-        case .stale(let lastChecked): String(localized: "마지막 확인: \(Self.stamp(lastChecked))")
+            return lastChecked.map { String(localized: "Mac에 연결되지 않음 · 마지막 확인: \(Self.stamp($0))") } ?? String(localized: "Mac에 연결되지 않음")
+        case .stale(let lastChecked):
+            return String(localized: "마지막 확인: \(Self.stamp(lastChecked))")
         }
     }
 
+    private var problemLastCheckedLine: String? {
+        guard case .problem = status, let lastChecked = state.resourcesLoadedAt else { return nil }
+        return String(localized: "마지막 확인: \(Self.stamp(lastChecked))")
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 8) {
                 if status == .loading {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: symbol).foregroundStyle(color)
                 }
-                Text(title)
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let line = problemLastCheckedLine {
+                        Text(line)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Spacer(minLength: 0)
                 if case .problem(let message) = status {
                     Button {
@@ -503,7 +537,7 @@ struct FilesStatusBanner: View {
                 FilesRecoveryButtons(state: state, actions: actions, browser: browser)
             }
         }
-        .padding(12)
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
@@ -586,12 +620,57 @@ struct FilesEmptyState: View {
 // MARK: - 필터
 
 /// 범주·프로젝트·받은 파일만 필터와 이 기기에 저장된 크기.
+/// 프로젝트 필터와 받은 파일만 필터는 1행에 고정해 첫 화면에서 바로 보이게 한다.
 struct FilesFilterBar: View {
     var listing: FilesListing
     @Bindable var browser: FilesBrowserState
 
+    private var showsControlRow: Bool {
+        listing.areas.count > 1 || listing.storedBytes > 0 || browser.downloadedOnly
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if showsControlRow {
+                HStack(spacing: 8) {
+                    if listing.areas.count > 1 {
+                        Menu {
+                            Picker("프로젝트", selection: $browser.selectedAreaID) {
+                                Text("전체 프로젝트").tag(String?.none)
+                                ForEach(listing.areas, id: \.id) { area in
+                                    Text(area.title).tag(String?.some(area.id))
+                                }
+                            }
+                        } label: {
+                            let activeTitle = listing.areas.first { $0.id == browser.selectedAreaID }?.title ?? String(localized: "프로젝트")
+                            HStack(spacing: 4) {
+                                Image(systemName: "folder")
+                                Text(activeTitle)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                Image(systemName: "chevron.down")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .modifier(FilterChipStyle(active: browser.selectedAreaID != nil))
+                        }
+                        .accessibilityLabel(Text("프로젝트 필터"))
+                    }
+                    if listing.storedBytes > 0 || browser.downloadedOnly {
+                        chip(String(localized: "받은 파일만"), count: nil, symbol: browser.downloadedOnly ? "checkmark.circle.fill" : "arrow.down.circle",
+                             active: browser.downloadedOnly) {
+                            browser.downloadedOnly.toggle()
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    if listing.storedBytes > 0 {
+                        Text("저장됨 \(listing.storedBytes.formatted(.byteCount(style: .file)))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .monospacedDigit()
+                    }
+                }
+            }
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     chip(String(localized: "전체"), count: listing.base.count, symbol: "tray.full", active: browser.selectedCategory == nil) {
@@ -605,35 +684,9 @@ struct FilesFilterBar: View {
                             }
                         }
                     }
-                    if listing.storedBytes > 0 || browser.downloadedOnly {
-                        chip(String(localized: "받은 파일만"), count: nil, symbol: browser.downloadedOnly ? "checkmark.circle.fill" : "arrow.down.circle",
-                             active: browser.downloadedOnly) {
-                            browser.downloadedOnly.toggle()
-                        }
-                    }
-                    if listing.areas.count > 1 {
-                        Menu {
-                            Picker("프로젝트", selection: $browser.selectedAreaID) {
-                                Text("전체 프로젝트").tag(String?.none)
-                                ForEach(listing.areas, id: \.id) { area in
-                                    Text(area.title).tag(String?.some(area.id))
-                                }
-                            }
-                        } label: {
-                            let activeTitle = listing.areas.first { $0.id == browser.selectedAreaID }?.title ?? String(localized: "전체 프로젝트")
-                            Label(activeTitle, systemImage: "folder")
-                                .modifier(FilterChipStyle(active: browser.selectedAreaID != nil))
-                        }
-                        .accessibilityLabel(Text("프로젝트 필터"))
-                    }
                 }
             }
             .scrollIndicators(.hidden)
-            if listing.storedBytes > 0 {
-                Text("이 기기에 저장됨 · \(listing.storedBytes.formatted(.byteCount(style: .file)))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -709,6 +762,62 @@ struct FilesCappedRows<Row: View>: View {
                     .font(.subheadline)
             }
         }
+    }
+}
+
+/// 격자 보기에서도 목록과 같은 프로젝트 묶음·순서를 유지한다.
+struct FilesGridSection: Identifiable {
+    var id: String
+    var title: String
+    var entries: [FileEntry]
+    var showsAreaCaption: Bool
+}
+
+extension FilesListing {
+    func gridSections(state: PhoneViewState, browser: FilesBrowserState) -> [FilesGridSection] {
+        var result: [FilesGridSection] = []
+        let downloading = filtered.filter(\.isDownloading)
+        if !downloading.isEmpty {
+            result.append(FilesGridSection(id: "downloading", title: String(localized: "받는 중"), entries: downloading, showsAreaCaption: false))
+        }
+        if browser.sortOrder != .newest || browser.selectedCategory != nil {
+            let regular = filtered.filter { !$0.isDownloading }
+            if !regular.isEmpty {
+                result.append(FilesGridSection(
+                    id: "flat",
+                    title: browser.selectedCategory?.title ?? String(localized: "모든 항목"),
+                    entries: regular,
+                    showsAreaCaption: true
+                ))
+            }
+            return result
+        }
+        let mac = filtered.filter { $0.resource != nil && !$0.isDownloading }
+        let areas = ResourceDescriptor.areas(mac.compactMap(\.resource))
+        if areas.contains(where: { $0.project != nil }) {
+            for area in areas {
+                let ids = Set(area.resources.map(\.id))
+                let inArea = mac.filter { entry in entry.resource.map { ids.contains($0.id) } ?? false }
+                let entries = inArea.filter(\.isLink) + inArea.filter { !$0.isLink }
+                if !entries.isEmpty {
+                    result.append(FilesGridSection(id: "area:" + area.id, title: area.title, entries: entries, showsAreaCaption: false))
+                }
+            }
+        } else {
+            let links = mac.filter(\.isLink)
+            if !links.isEmpty {
+                result.append(FilesGridSection(id: "links", title: String(localized: "링크"), entries: links, showsAreaCaption: false))
+            }
+            let files = mac.filter { !$0.isLink }
+            if !files.isEmpty {
+                result.append(FilesGridSection(id: "files", title: String(localized: "Mac에서 보낸 파일"), entries: files, showsAreaCaption: false))
+            }
+        }
+        let local = filtered.filter { $0.resource == nil && !$0.isDownloading }
+        if !local.isEmpty {
+            result.append(FilesGridSection(id: "local", title: state.localFilesTitle, entries: local, showsAreaCaption: false))
+        }
+        return result
     }
 }
 
@@ -995,6 +1104,8 @@ struct FilesSelectionBar: View {
         let selected = self.selected
         let downloadable = selected.compactMap(\.downloadable)
         let deletable = selected.filter { $0.received != nil && !$0.isDownloading }
+        let hasUnlisted = deletable.contains { $0.resource == nil }
+        let deleteTitle = hasUnlisted ? String(localized: "선택 항목 지우기") : String(localized: "기기 사본 지우기")
         let selectable = listing.selectableItems
         let allSelected = !selectable.isEmpty && selectable.allSatisfy { browser.selection.contains($0.id) }
         VStack(spacing: 8) {
@@ -1022,10 +1133,11 @@ struct FilesSelectionBar: View {
                 Button(role: .destructive) {
                     interaction.requestDelete(deletable)
                 } label: {
-                    Label("기기 사본 지우기", systemImage: "trash")
+                    Label(deleteTitle, systemImage: "trash")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
+                .tint(.red)
                 .disabled(deletable.isEmpty)
             }
         }
@@ -1110,13 +1222,14 @@ struct FileGridCardContent: View {
     var item: FileItem
     /// 여러 파일을 고르는 중이면 고른 상태, 아니면 nil.
     var selectionMark: Bool?
+    var areaCaption: String? = nil
     var interaction: FilesInteraction
     var onTap: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button(action: onTap) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     ZStack(alignment: .topTrailing) {
                         FileThumbnail(url: item.received?.url, type: item.type, size: 128, cornerRadius: 10)
                             .frame(maxWidth: .infinity)
@@ -1132,6 +1245,12 @@ struct FileGridCardContent: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    if let areaCaption {
+                        Text(areaCaption)
+                            .font(.caption2)
+                            .foregroundStyle(PhoneTheme.tint)
+                            .lineLimit(1)
+                    }
                 }
                 .contentShape(Rectangle())
             }
@@ -1157,12 +1276,13 @@ struct FileGridCardContent: View {
                     }
                 }
             } else {
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     FileStatusPill(item: item)
                     Text(item.size.formatted(.byteCount(style: .file)))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                     Spacer(minLength: 0)
                     if selectionMark == nil {
                         FileQuickActionButton(item: item, interaction: interaction, style: .card)
@@ -1178,13 +1298,15 @@ struct FileGridCardContent: View {
 struct LinkGridCardContent: View {
     var link: ResourceDescriptor
     var isMarked = false
+    var isSelecting = false
+    var areaCaption: String? = nil
     var interaction: FilesInteraction
     var onTap: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button(action: onTap) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     ZStack(alignment: .topTrailing) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -1205,10 +1327,17 @@ struct LinkGridCardContent: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    if let areaCaption {
+                        Text(areaCaption)
+                            .font(.caption2)
+                            .foregroundStyle(PhoneTheme.tint)
+                            .lineLimit(1)
+                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(isSelecting)
 
             HStack(spacing: 6) {
                 Text(link.link ?? "")
@@ -1217,7 +1346,9 @@ struct LinkGridCardContent: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 0)
-                LinkOpenButton(link: link, interaction: interaction)
+                if !isSelecting {
+                    LinkOpenButton(link: link, interaction: interaction)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -1389,11 +1520,25 @@ struct FilesScreen: View {
         }
     }
 
+    private var isTunnelFailed: Bool {
+        if case .failed = state.tunnel { return true }
+        return false
+    }
+
     @ViewBuilder private func destination(_ route: FileItem.Route, listing: FilesListing) -> some View {
         switch route {
         case .file(let id):
             if let item = listing.item(id: id) {
-                FileDetailView(item: item, actions: actions, tunnelConnected: state.isHostReachable)
+                FileDetailView(
+                    item: item,
+                    actions: actions,
+                    tunnelConnected: state.isHostReachable,
+                    canOfferVPN: state.canOfferVPN,
+                    isVPNStarting: state.isVPNStarting,
+                    tunnelFailed: isTunnelFailed,
+                    tunnelActive: state.tunnelActive,
+                    tunnelAvailable: state.tunnelAvailable
+                )
             } else {
                 ContentUnavailableView("파일이 목록에서 빠졌습니다", systemImage: "doc.questionmark")
             }
@@ -1417,18 +1562,29 @@ struct FilesScreen: View {
 
     private func gridContent(_ listing: FilesListing) -> some View {
         let columns = [GridItem(.adaptive(minimum: sizeClass == .regular ? 188 : 152), spacing: sizeClass == .regular ? 16 : 12)]
+        let sections = listing.gridSections(state: state, browser: browser)
         return VStack(alignment: .leading, spacing: 14) {
             if let status = FilesStatus(state: state, dismissedProblem: browser.dismissedProblem) {
                 FilesStatusBanner(status: status, state: state, actions: actions, browser: browser)
             }
             FilesFilterBar(listing: listing, browser: browser)
-            if listing.filtered.isEmpty {
+            if sections.isEmpty {
                 FilesNoMatchView(browser: browser)
                     .padding(.vertical, 32)
             } else {
-                LazyVGrid(columns: columns, spacing: sizeClass == .regular ? 16 : 12) {
-                    ForEach(listing.filtered) { entry in
-                        gridCard(entry)
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    ForEach(sections) { section in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(section.title)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+                            LazyVGrid(columns: columns, spacing: sizeClass == .regular ? 16 : 12) {
+                                ForEach(section.entries) { entry in
+                                    gridCard(entry, areaCaption: section.showsAreaCaption ? entry.areaTitle : nil)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1437,13 +1593,14 @@ struct FilesScreen: View {
     }
 
     @ViewBuilder
-    private func gridCard(_ entry: FileEntry) -> some View {
+    private func gridCard(_ entry: FileEntry, areaCaption: String? = nil) -> some View {
         Group {
             switch entry.payload {
             case .file(let item):
                 FileGridCardContent(
                     item: item,
                     selectionMark: browser.isSelecting ? browser.selection.contains(item.id) : nil,
+                    areaCaption: areaCaption,
                     interaction: interaction
                 ) {
                     if browser.isSelecting { browser.toggleSelection(item.id) } else { openRoute(entry.route) }
@@ -1452,7 +1609,7 @@ struct FilesScreen: View {
                     if !browser.isSelecting { FileContextMenu(item: item, route: entry.route, interaction: interaction) }
                 }
             case .link(let link):
-                LinkGridCardContent(link: link, interaction: interaction) {
+                LinkGridCardContent(link: link, isSelecting: browser.isSelecting, areaCaption: areaCaption, interaction: interaction) {
                     if !browser.isSelecting { openRoute(entry.route) }
                 }
                 .opacity(browser.isSelecting ? 0.4 : 1)
@@ -1473,9 +1630,14 @@ struct FilesScreen: View {
                 .opacity(0.4)
         } else {
             HStack(spacing: 10) {
-                NavigationLink(value: FileItem.Route.link(link.id)) {
+                Button {
+                    openRoute(.link(link.id))
+                } label: {
                     LinkRow(resource: link, areaCaption: areaCaption)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 LinkOpenButton(link: link, interaction: interaction)
             }
             .contextMenu { LinkContextMenu(link: link, interaction: interaction) }
@@ -1502,9 +1664,14 @@ struct FilesScreen: View {
             .buttonStyle(.plain)
         } else {
             HStack(spacing: 10) {
-                NavigationLink(value: FileItem.Route.file(item.id)) {
+                Button {
+                    openRoute(.file(item.id))
+                } label: {
                     FileListRow(item: item, areaCaption: areaCaption)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 FileQuickActionButton(item: item, interaction: interaction)
             }
             .contextMenu { FileContextMenu(item: item, route: .file(item.id), interaction: interaction) }
@@ -1525,7 +1692,7 @@ private struct FilesListChrome: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .searchable(text: $browser.searchText, prompt: "파일·링크 검색")
+            .searchable(text: $browser.searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "파일·링크 검색")
             .refreshable {
                 browser.dismissedProblem = nil
                 if state.host != nil { await actions.refresh() }
@@ -1685,15 +1852,17 @@ struct FileStatusPill: View {
 
     var body: some View {
         if let appearance {
-            Label(appearance.title, systemImage: appearance.symbol)
-                .labelStyle(.titleAndIcon)
-                .font(.caption2.weight(.semibold))
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .foregroundStyle(appearance.color)
-                .background(appearance.color.opacity(0.14), in: Capsule())
+            HStack(spacing: 3) {
+                Image(systemName: appearance.symbol)
+                Text(appearance.title)
+            }
+            .font(.caption2.weight(.semibold))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .foregroundStyle(appearance.color)
+            .background(appearance.color.opacity(0.14), in: Capsule())
         }
     }
 }

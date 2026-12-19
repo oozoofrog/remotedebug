@@ -13,7 +13,7 @@ public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable 
         switch self {
         case .apps: String(localized: "앱")
         case .agent: String(localized: "에이전트")
-        case .files: String(localized: "보낸 파일")
+        case .files: String(localized: "파일")
         case .reviews: String(localized: "검토")
         case .devices: String(localized: "기기")
         case .network: String(localized: "네트워크")

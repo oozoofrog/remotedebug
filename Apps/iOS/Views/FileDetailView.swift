@@ -13,6 +13,11 @@ struct FileDetailView: View {
     var item: FileItem
     var actions: PhoneActions
     var tunnelConnected: Bool
+    var canOfferVPN: Bool = false
+    var isVPNStarting: Bool = false
+    var tunnelFailed: Bool = false
+    var tunnelActive: Bool = false
+    var tunnelAvailable: Bool = true
 
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
@@ -66,7 +71,20 @@ struct FileDetailView: View {
             Section {
                 header
             }
-            statusSection
+            if let file = item.received?.url, item.download != .downloading {
+                Section("미리보기") {
+                    FilePreview(
+                        url: file,
+                        type: item.type,
+                        playback: playback,
+                        isFullScreen: $isFullScreen,
+                        retry: retryPlayback,
+                        zoomNamespace: mediaZoom,
+                        zoomSourceID: "file-media"
+                    )
+                    .id(item.received)
+                }
+            }
             if let resource = streamResource {
                 Section {
                     if streamRequestedKey == mediaKey {
@@ -89,6 +107,8 @@ struct FileDetailView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.large)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                     }
                 } header: {
                     Text("Mac에서 스트리밍")
@@ -96,22 +116,16 @@ struct FileDetailView: View {
                     if streamRequestedKey != mediaKey {
                         Text(tunnelConnected
                              ? "받지 않고 Mac에서 바로 재생합니다. 재생하는 동안 Mac과 연결돼 있어야 합니다."
-                             : "지금은 Mac에 연결돼 있지 않습니다. 재생을 누르면 연결을 시도합니다.")
+                             : (!tunnelAvailable
+                                ? "이 기기에서는 VPN을 사용할 수 없어 Mac과 직접 연결돼 있을 때만 재생할 수 있습니다."
+                                : "지금은 Mac에 연결돼 있지 않습니다. 아래에서 VPN을 켜거나 재생을 눌러 연결을 시도할 수 있습니다."))
                     }
                 }
             }
-            if let file = item.received?.url, item.download != .downloading {
-                Section("미리보기") {
-                    FilePreview(
-                        url: file,
-                        type: item.type,
-                        playback: playback,
-                        isFullScreen: $isFullScreen,
-                        retry: retryPlayback,
-                        zoomNamespace: mediaZoom,
-                        zoomSourceID: "file-media"
-                    )
-                    .id(item.received)
+            statusSection
+            if item.received != nil, item.download != .downloading {
+                Section("동작") {
+                    receivedActions
                 }
             }
             infoSection
@@ -121,6 +135,7 @@ struct FileDetailView: View {
         .readableListMargins(maxWidth: 760)
         .navigationTitle(item.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             // 공유는 위쪽 단추 하나, 빠른 보기는 아래 "상태" 칸의 단추 하나로만 둔다.
             if let file = item.received?.url, item.download != .downloading {
@@ -249,61 +264,84 @@ struct FileDetailView: View {
 
     // MARK: 상태와 동작
 
+    private var needsMacTransferSection: Bool {
+        if item.download != nil { return true }
+        if item.received == nil { return true }
+        return !item.isCurrent && item.resource != nil
+    }
+
     @ViewBuilder
     private var statusSection: some View {
-        Section {
-            switch item.download {
-            case .downloading:
-                if let progress = item.progress {
-                    TransferProgressView(progress: progress)
-                }
-                Button(role: .destructive) {
-                    if let id = item.resource?.id { actions.cancelDownload(id) }
-                } label: {
-                    Label("받기 취소", systemImage: "xmark.circle")
-                }
-            case .failed(let message):
-                Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                downloadButton(title: "다시 받기")
-            case nil:
-                if item.received == nil {
-                    downloadButton(title: "받기")
-                } else {
-                    if !item.isCurrent, item.resource != nil {
+        if needsMacTransferSection {
+            Section {
+                switch item.download {
+                case .downloading:
+                    if let progress = item.progress {
+                        TransferProgressView(progress: progress)
+                    }
+                    Button(role: .destructive) {
+                        if let id = item.resource?.id { actions.cancelDownload(id) }
+                    } label: {
+                        Label("받기 취소", systemImage: "xmark.circle")
+                    }
+                case .failed(let message):
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    downloadActionRow(title: "다시 받기")
+                case nil:
+                    if item.received == nil {
+                        downloadActionRow(title: "받기")
+                    } else if !item.isCurrent, item.resource != nil {
                         Label("Mac의 파일이 바뀌었습니다. 받아 둔 것은 이전 내용입니다.", systemImage: "arrow.triangle.2.circlepath")
                             .foregroundStyle(PhoneTheme.tint)
-                        downloadButton(title: "새 내용 받기")
+                        downloadActionRow(title: "새 내용 받기")
                     }
-                    receivedActions
                 }
-            }
-        } header: {
-            Text("상태")
-        } footer: {
-            if item.download == .downloading {
-                Text("앱을 닫아도 iOS가 계속 받습니다. 다만 앱이 멈춰 있는 동안에는 잠금 화면과 Dynamic Island의 퍼센트가 멈춘 것처럼 보일 수 있고, 다 받거나 앱을 다시 열면 실제 진행으로 바뀝니다.")
-            } else if item.resource != nil, item.received == nil || !item.isCurrent, !tunnelConnected {
-                Text("받으려면 Mac에 연결돼 있어야 합니다. 파일 탭 위쪽의 ‘VPN 켜기’를 누르세요.")
+                if !tunnelConnected, item.download != .downloading, item.resource != nil {
+                    if canOfferVPN {
+                        Button {
+                            Task {
+                                if tunnelFailed && tunnelActive {
+                                    await actions.restartTunnel()
+                                } else {
+                                    await actions.connectTunnel()
+                                }
+                            }
+                        } label: {
+                            Label(
+                                isVPNStarting
+                                    ? String(localized: "VPN 켜는 중…")
+                                    : (tunnelFailed ? String(localized: "다시 연결") : String(localized: "VPN 켜기")),
+                                systemImage: "network"
+                            )
+                        }
+                        .disabled(isVPNStarting)
+                    } else if !tunnelAvailable {
+                        Label("이 기기에서는 VPN을 사용할 수 없습니다. Mac과 같은 네트워크·케이블로 연결된 경우에만 받을 수 있습니다.", systemImage: "wifi.slash")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("받기")
+            } footer: {
+                if item.download == .downloading {
+                    Text("앱을 닫아도 iOS가 계속 받습니다. 다만 앱이 멈춰 있는 동안에는 잠금 화면과 Dynamic Island의 퍼센트가 멈춘 것처럼 보일 수 있고, 다 받거나 앱을 다시 열면 실제 진행으로 바뀝니다.")
+                } else if !tunnelConnected, canOfferVPN, item.resource != nil {
+                    Text("지금은 Mac에 연결돼 있지 않습니다. 위에서 VPN을 켠 뒤 바로 받을 수 있습니다.")
+                }
             }
         }
     }
 
-    private func downloadButton(title: LocalizedStringKey) -> some View {
+    private func downloadActionRow(title: LocalizedStringKey) -> some View {
         Button {
             if let resource = item.resource { actions.downloadFile(resource) }
         } label: {
             Label(title, systemImage: "arrow.down.circle.fill")
                 .font(.headline)
-                .labelStyle(.titleAndIcon)
-                .frame(maxWidth: .infinity)
+                .foregroundStyle(PhoneTheme.tint)
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .frame(maxWidth: sizeClass == .regular ? 320 : .infinity)
-        .frame(maxWidth: .infinity)
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
 
     @ViewBuilder
@@ -480,14 +518,25 @@ struct FileThumbnail: View {
     var cornerRadius: CGFloat = 12
     @State private var image: UIImage?
 
+    /// 일반 텍스트·코드·JSON은 작은 썸네일에서 빈 흰 사각형처럼 보이므로 종류 아이콘을 쓴다.
+    private var prefersTypeIcon: Bool {
+        guard let type else { return false }
+        return type.conforms(to: .plainText) || type.conforms(to: .sourceCode) || type.conforms(to: .json) || type.conforms(to: .propertyList)
+    }
+
     var body: some View {
         Group {
-            if let image {
+            if let image, !prefersTypeIcon {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
                     .frame(width: size, height: size)
+                    .background(Color(.secondarySystemBackground))
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    )
             } else {
                 FileTypeIcon(type: type, size: size)
                     .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(PhoneTheme.tint.opacity(0.12)))
@@ -495,7 +544,7 @@ struct FileThumbnail: View {
         }
         .accessibilityHidden(true)
         .task(id: url) {
-            guard let url else { image = nil; return }
+            guard let url, !prefersTypeIcon else { image = nil; return }
             let targetSize = CGSize(width: size, height: size)
             let request = QLThumbnailGenerator.Request(fileAt: url, size: targetSize, scale: 3, representationTypes: .thumbnail)
             image = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).uiImage

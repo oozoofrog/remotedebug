@@ -73,8 +73,8 @@ struct PhoneScreen: View {
             .refreshable {
                 if state.host != nil { await actions.refresh() }
             }
-            .navigationTitle("RemoteDebug")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("빌드")
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 if settings != nil || openSettingsAction != nil {
                     ToolbarItem(placement: .topBarTrailing) {

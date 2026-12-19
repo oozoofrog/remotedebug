@@ -91,6 +91,7 @@ struct LinkDetailView: View {
         .readableListMargins(maxWidth: 760)
         .navigationTitle(resource.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
     }
 
     @ViewBuilder

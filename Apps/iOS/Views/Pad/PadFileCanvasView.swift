@@ -10,6 +10,11 @@ struct PadFileCanvasView: View {
     var item: FileItem
     var actions: PhoneActions
     var tunnelConnected: Bool
+    var canOfferVPN: Bool = false
+    var isVPNStarting: Bool = false
+    var tunnelFailed: Bool = false
+    var tunnelActive: Bool = false
+    var tunnelAvailable: Bool = true
     var managesOwnInspector: Bool = true
 
     @Environment(\.openURL) private var openURL
@@ -114,16 +119,41 @@ struct PadFileCanvasView: View {
                         } description: {
                             Text(tunnelConnected
                                 ? "위의 ‘받기’ 단추를 누르면 이 iPad에 내려받아 미리 보고 공유할 수 있습니다."
-                                : "받으려면 RemoteDebug VPN을 켜야 합니다.")
+                                : (canOfferVPN
+                                   ? "지금은 Mac에 연결돼 있지 않습니다. 아래에서 VPN을 켠 뒤 바로 받을 수 있습니다."
+                                   : "이 기기에서는 VPN을 사용할 수 없습니다. Mac과 같은 네트워크·케이블로 연결된 경우에만 받을 수 있습니다."))
                         } actions: {
-                            if let resource = item.resource {
-                                Button {
-                                    actions.downloadFile(resource)
-                                } label: {
-                                    Label("받기", systemImage: "arrow.down.circle.fill")
+                            HStack(spacing: 10) {
+                                if !tunnelConnected, canOfferVPN {
+                                    Button {
+                                        Task {
+                                            if tunnelFailed && tunnelActive {
+                                                await actions.restartTunnel()
+                                            } else {
+                                                await actions.connectTunnel()
+                                            }
+                                        }
+                                    } label: {
+                                        Label(
+                                            isVPNStarting
+                                                ? String(localized: "VPN 켜는 중…")
+                                                : (tunnelFailed ? String(localized: "다시 연결") : String(localized: "VPN 켜기")),
+                                            systemImage: "network"
+                                        )
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.large)
+                                    .disabled(isVPNStarting)
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.large)
+                                if let resource = item.resource {
+                                    Button {
+                                        actions.downloadFile(resource)
+                                    } label: {
+                                        Label("받기", systemImage: "arrow.down.circle.fill")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.large)
+                                }
                             }
                         }
                         .frame(maxWidth: .infinity)

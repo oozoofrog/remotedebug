@@ -138,7 +138,7 @@ struct FilesView: View {
                     .allowsHitTesting(false)
             }
         }
-        .navigationTitle("공유 파일")
+        .navigationTitle("파일")
         .onChange(of: areaFilterChoices.map(\.id)) { _, ids in
             if let filterAreaID, !ids.contains(filterAreaID) { self.filterAreaID = nil }
         }

@@ -299,19 +299,30 @@ struct PadFilesWorkspace: View {
 
     private func gridContent(_ listing: FilesListing) -> some View {
         let columns = [GridItem(.adaptive(minimum: 188), spacing: 16)]
+        let sections = listing.gridSections(state: state, browser: browser)
         return VStack(alignment: .leading, spacing: 14) {
             inlineSearchField(prompt: "파일·링크 검색")
             if let status = FilesStatus(state: state, dismissedProblem: browser.dismissedProblem) {
                 FilesStatusBanner(status: status, state: state, actions: actions, browser: browser)
             }
             FilesFilterBar(listing: listing, browser: browser)
-            if listing.filtered.isEmpty {
+            if sections.isEmpty {
                 FilesNoMatchView(browser: browser)
                     .padding(.vertical, 32)
             } else {
-                LazyVGrid(columns: columns, spacing: 16) {
-                    ForEach(listing.filtered) { entry in
-                        gridCard(entry)
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    ForEach(sections) { section in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(section.title)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+                            LazyVGrid(columns: columns, spacing: 16) {
+                                ForEach(section.entries) { entry in
+                                    gridCard(entry, areaCaption: section.showsAreaCaption ? entry.areaTitle : nil)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -320,7 +331,7 @@ struct PadFilesWorkspace: View {
     }
 
     /// 카드를 누르면 고르고 인스펙터를 연다(여러 개를 고르는 중이면 선택을 바꾼다). 빠른 보기는 카드의 눈 모양 단추로 연다.
-    private func gridCard(_ entry: FileEntry) -> some View {
+    private func gridCard(_ entry: FileEntry, areaCaption: String? = nil) -> some View {
         let isSelected = selectedRoute == entry.route && showsGridInspector && !browser.isSelecting
 
         return PadSurfaceCard(
@@ -335,6 +346,7 @@ struct PadFilesWorkspace: View {
                 FileGridCardContent(
                     item: item,
                     selectionMark: browser.isSelecting ? browser.selection.contains(item.id) : nil,
+                    areaCaption: areaCaption,
                     interaction: interaction
                 ) {
                     if browser.isSelecting {
@@ -345,7 +357,7 @@ struct PadFilesWorkspace: View {
                     }
                 }
             case .link(let link):
-                LinkGridCardContent(link: link, isMarked: isSelected, interaction: interaction) {
+                LinkGridCardContent(link: link, isMarked: isSelected, isSelecting: browser.isSelecting, areaCaption: areaCaption, interaction: interaction) {
                     guard !browser.isSelecting else { return }
                     selectedRoute = entry.route
                     showsGridInspector = true
@@ -494,6 +506,11 @@ struct PadFilesWorkspace: View {
 
     // MARK: - 공통 도우미
 
+    private var isTunnelFailed: Bool {
+        if case .failed = state.tunnel { return true }
+        return false
+    }
+
     @ViewBuilder
     private func destination(_ route: FileItem.Route, embedded: Bool = false) -> some View {
         switch route {
@@ -503,6 +520,11 @@ struct PadFilesWorkspace: View {
                     item: item,
                     actions: canvasActions(for: item),
                     tunnelConnected: state.isHostReachable,
+                    canOfferVPN: state.canOfferVPN,
+                    isVPNStarting: state.isVPNStarting,
+                    tunnelFailed: isTunnelFailed,
+                    tunnelActive: state.tunnelActive,
+                    tunnelAvailable: state.tunnelAvailable,
                     managesOwnInspector: !embedded
                 )
             } else {
