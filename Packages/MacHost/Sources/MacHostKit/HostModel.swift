@@ -147,6 +147,7 @@ public final class HostModel {
 
     /// 저장된 빌드 목록을 읽었다. 한 번 읽으면 다시 읽지 않는다(가져오는 중인 작업 폴더를 건드리지 않는다).
     @ObservationIgnored private var libraryLoaded = false
+    @ObservationIgnored private(set) var fileLibraryLoaded = false
     /// 저장된 기기 목록을 읽었다.
     @ObservationIgnored private var devicesLoaded = false
     /// 저장된 빌드·기기 목록을 끝까지 읽었다. 읽는 중이거나 읽지 못했으면 false.
@@ -389,17 +390,23 @@ public final class HostModel {
             noteLibraryLoadFailure(String(localized: "저장 폴더를 준비하지 못했습니다: \(Self.message(for: error)) 게시한 빌드는 그대로 두었습니다. 폴더 권한을 확인한 뒤 공유를 시작하거나 빌드를 다시 가져오세요."))
             return
         }
-        do {
-            try await fileLibrary.load()
-        } catch {
-            lastError = String(localized: "보낼 파일 목록(\(paths.resourcesFile.path))을 읽지 못했습니다: \(Self.message(for: error))")
-        }
+        await loadFileLibrary()
         do {
             try await library.load()
             libraryLoaded = true
             libraryLoadFailure = nil
         } catch {
             noteLibraryLoadFailure(String(localized: "저장된 빌드 목록(\(paths.buildsFile.path))을 읽지 못했습니다: \(Self.message(for: error)) 게시한 빌드는 그대로 두었습니다. 파일을 복구한 뒤 공유를 시작하거나 빌드를 다시 가져오세요."))
+        }
+    }
+
+    private func loadFileLibrary() async {
+        guard !fileLibraryLoaded else { return }
+        do {
+            try await fileLibrary.load()
+            fileLibraryLoaded = true
+        } catch {
+            lastError = String(localized: "공유 목록(\(paths.resourcesFile.path))을 읽지 못했습니다: \(Self.message(for: error))")
         }
     }
 
@@ -513,6 +520,7 @@ public final class HostModel {
     private func performStart(authKey: String, generation: Int) async {
         defer { if startingGeneration == generation { startingGeneration = nil } }
         guard isCurrent(generation) else { return }
+        if loaded && !fileLibraryLoaded { await loadFileLibrary() }
         await load()
         guard isCurrent(generation) else { return }
         // 저장된 목록을 읽지 못한 채 시작하면 빈 목록으로 IPA를 지우거나 기기 파일을 덮어쓴다. `load`가 남긴 오류를 그대로 보여 준다.
@@ -1528,30 +1536,60 @@ public final class HostModel {
 
     // MARK: 보내는 파일
 
-    /// 파일을 iPhone에 보낼 목록에 넣는다. 실패한 파일은 `lastError`에 남긴다.
-    public func shareFiles(_ urls: [URL], project: ResourceProject? = nil) async {
-        var failures: [String] = []
-        for url in urls {
-            if case .failure(let failure) = await shareFile(url, project: project) { failures.append(failure.message) }
-        }
-        if !failures.isEmpty { lastError = failures.joined(separator: "\n") }
+    public func conflictingSharedFile(named name: String, in _: ResourceProject?) -> ResourceDescriptor? {
+        ResourceLibrary.conflictingSharedFile(named: name, in: sharedFiles)
     }
 
-    /// 파일 하나를 보낸다. 에이전트 명령도 이것을 쓴다.
-    /// `project`가 nil이면 공통 구역이다.
+    @discardableResult
+    public func shareFiles(_ urls: [URL], project: ResourceProject? = nil,
+                           resolveConflict: ResourceConflictResolver? = nil) async -> [String] {
+        var failures: [String] = []
+        for url in urls {
+            do {
+                _ = try await addSharedFile(url, project: project, resolve: resolveConflict)
+            } catch is CancellationError {
+                continue
+            } catch {
+                failures.append(shareFailure(url, error).message)
+            }
+        }
+        if !failures.isEmpty { lastError = failures.joined(separator: "\n") }
+        return failures
+    }
+
+    /// 에이전트 명령은 같은 이름의 파일을 교체한다.
     public func shareFile(_ url: URL, project: ResourceProject? = nil) async -> Result<ResourceDescriptor, ShareFileFailure> {
-        guard !isShutDown else { return .failure(ShareFileFailure(String(localized: "RemoteDebug가 종료 중입니다."))) }
+        do {
+            return .success(try await addSharedFile(url, project: project, resolve: nil))
+        } catch {
+            return .failure(shareFailure(url, error))
+        }
+    }
+
+    private func shareFailure(_ url: URL, _ error: any Error) -> ShareFileFailure {
+        if let failure = error as? ShareFileFailure { return failure }
+        return ShareFileFailure(String(localized: "\(url.lastPathComponent)을(를) 보내지 못했습니다: \(Self.message(for: error))"))
+    }
+
+    private func addSharedFile(_ url: URL, project: ResourceProject?, resolve: ResourceConflictResolver?) async throws -> ResourceDescriptor {
+        guard !isShutDown else { throw ShareFileFailure(String(localized: "RemoteDebug가 종료 중입니다.")) }
         await load()
         filesInProgress += 1
         defer { filesInProgress -= 1 }
-        do {
-            let descriptor = try await fileLibrary.add(url, project: project)
-            await refreshLibrary()
-            return .success(descriptor)
-        } catch {
-            await refreshLibrary()
-            return .failure(ShareFileFailure(String(localized: "\(url.lastPathComponent)을(를) 보내지 못했습니다: \(Self.message(for: error))")))
+        guard fileLibraryLoaded else { throw ResourceLibraryError.notLoaded }
+        let descriptor = try await fileLibrary.add(url, project: project, conflictPolicy: .replace, resolve: resolve)
+        await refreshLibrary()
+        return descriptor
+    }
+
+    @discardableResult
+    public func shareLinks(_ urls: [URL], project: ResourceProject? = nil) async -> [String] {
+        var failures: [String] = []
+        for url in urls {
+            if case .failure(let failure) = await shareLink(url, project: project) { failures.append(failure.message) }
         }
+        if !failures.isEmpty { lastError = failures.joined(separator: "\n") }
+        return failures
     }
 
     /// 링크를 보낸다. 에이전트 명령도 이것을 쓴다.
@@ -1559,6 +1597,7 @@ public final class HostModel {
         guard !isShutDown else { return .failure(ShareFileFailure(String(localized: "RemoteDebug가 종료 중입니다."))) }
         await load()
         do {
+            guard fileLibraryLoaded else { throw ResourceLibraryError.notLoaded }
             let descriptor = try await fileLibrary.addLink(url, title: title, project: project)
             await refreshLibrary()
             return .success(descriptor)
@@ -1568,22 +1607,37 @@ public final class HostModel {
         }
     }
 
-    /// 보낸 항목을 다른 구역으로 옮긴다(nil이면 공통).
     public func moveSharedFile(_ id: String, to project: ResourceProject?) async {
-        do {
+        await moveSharedFiles([id], to: project)
+    }
+
+    public func moveSharedFiles(_ ids: [String], to project: ResourceProject?) async {
+        await updateSharedItems(ids) { id in
             try await fileLibrary.move(id: id, to: project)
-        } catch {
-            lastError = String(localized: "구역을 옮기지 못했습니다: \(Self.message(for: error))")
         }
-        await refreshLibrary()
     }
 
     public func unshareFile(_ id: String) async {
-        do {
+        await unshareFiles([id])
+    }
+
+    public func unshareFiles(_ ids: [String]) async {
+        await updateSharedItems(ids) { id in
             try await fileLibrary.remove(id: id)
-        } catch {
-            lastError = String(localized: "파일을 지우지 못했습니다: \(Self.message(for: error))")
         }
+    }
+
+    private func updateSharedItems(_ ids: [String], operation: (String) async throws -> Void) async {
+        var failures: [String] = []
+        for id in ids {
+            do {
+                try await operation(id)
+            } catch {
+                let name = sharedFiles.first { $0.id == id }?.name ?? id
+                failures.append(String(localized: "\(name) 항목을 변경하지 못했습니다. \(Self.message(for: error))"))
+            }
+        }
+        if !failures.isEmpty { lastError = failures.joined(separator: "\n") }
         await refreshLibrary()
     }
 

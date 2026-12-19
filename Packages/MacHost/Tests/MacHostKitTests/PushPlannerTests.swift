@@ -98,8 +98,11 @@ struct PushPlannerTests {
                                                                                                         titleLocKey: "새 링크"))
         #expect(PushPlanner.resourceNotification([link, pushFile("r_3", name: "b", link: "https://example.com/b")], hideNames: false)
             == APNsNotification(title: "새 링크", body: "링크 2개", kind: .resource, titleLocKey: "새 링크", bodyLocKey: "링크 %@개", bodyLocArgs: ["2"]))
-        #expect(PushPlanner.resourceNotification([file, link], hideNames: false) == APNsNotification(title: "새 파일", body: "파일 2개", kind: .resource,
-                                                                                                titleLocKey: "새 파일", bodyLocKey: "파일 %@개", bodyLocArgs: ["2"]))
+        #expect(PushPlanner.resourceNotification([file, link], hideNames: false)
+            == APNsNotification(title: "새 파일과 링크", body: "파일 1개, 링크 1개", kind: .resource))
+        let another = pushFile("r_4", name: "b.txt")
+        #expect(PushPlanner.resourceNotification([file, link, another], hideNames: false)?.body == "파일 2개, 링크 1개")
+        #expect(PushPlanner.resourceNotification([file, link], hideNames: true)?.body == "새 파일과 링크가 있습니다")
         #expect(PushPlanner.resourceNotification([], hideNames: false) == nil)
     }
 

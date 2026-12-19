@@ -132,9 +132,13 @@ public final class PushModel {
 
     /// HostModel이 빌드·보낸 파일 목록을 새로 읽었다.
     public func libraryChanged(builds: [LibraryBuild], resources: [ResourceDescriptor]) {
-        let changes = tracker.observe(builds: builds.map(\.descriptor), resources: resources)
-        guard !changes.isEmpty, isConfigured, host.isRunning else { return }
+        // 처음 읽은 목록을 기준으로 삼고, 공유가 꺼진 동안의 변경은 재개 시 한 번에 비교한다.
+        if isConfigured && !host.isRunning && tracker.hasBaseline { return }
+        let changes = tracker.observe(builds: builds.map(\.descriptor), resources: host.fileLibraryLoaded ? resources : nil)
+        guard isConfigured else { return }
         pending.add(changes)
+        // 공유를 다시 시작할 때의 목록 갱신은 새 변화가 없어도 보류한 알림을 깨운다.
+        guard host.isRunning, !pending.isEmpty, timer == nil || !changes.isEmpty else { return }
         timer?.cancel()
         timer = Task { [weak self, sleep] in
             do { try await sleep(PushPlanner.quietPeriod) } catch { return }
@@ -146,11 +150,12 @@ public final class PushModel {
     /// 쌓인 항목을 지금 보낸다.
     private func flush() {
         timer = nil
-        let batch = pending
-        pending = PushBatch()
-        guard !batch.isEmpty, host.isRunning else { return }
         enqueue { [weak self] in
-            guard let self else { return }
+            guard let self, self.timer == nil, self.host.isRunning else { return }
+            self.pending.reconcileResources(with: self.host.sharedFiles)
+            let batch = self.pending
+            self.pending = PushBatch()
+            guard !batch.isEmpty else { return }
             await self.deliver(makeNotifications: { PushPlanner.notifications(for: batch, hideNames: self.hideNames) })
         }
     }

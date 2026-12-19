@@ -222,3 +222,103 @@ import Testing
         #expect(ResourceLibrary.cleaned(nil) == nil)
     }
 }
+
+extension ResourceLibraryTests {
+    @Test func sameTitleLinkSurvivesReplaceAndKeepBothAcrossProjects() async throws {
+        let dir = try TempDir("conflicts")
+        let library = ResourceLibrary(paths: HostPaths(root: dir.path("state")), host: FakeHostCore())
+        try await library.load()
+        let project = ResourceProject(id: "abc", name: "Sample")
+        let link = try await library.addLink(URL(string: "https://example.com")!, title: "a.txt")
+        #expect(await library.conflictingSharedFile(named: "a.txt", in: nil) == nil)
+        let url = try write("one", to: dir.path("a.txt"))
+        let original = try await library.add(url, project: project)
+        #expect(await library.conflictingSharedFile(named: "a.txt", in: nil) == original)
+        let second = try await library.add(url, conflictPolicy: .keepBoth)
+        let third = try await library.add(url, conflictPolicy: .keepBoth)
+        #expect(second.name == "a-2.txt")
+        #expect(third.name == "a-3.txt")
+        let replacement = try await library.add(write("two", to: url), conflictPolicy: .replace)
+        #expect(await library.resources == [replacement, third, second, link])
+        let long = try write("long", to: dir.path(String(repeating: "a", count: 251) + ".txt"))
+        try await library.add(long)
+        let copy = try await library.add(long, conflictPolicy: .keepBoth)
+        #expect(copy.name.hasSuffix("-2.txt") && ResourceDescriptor.isValidName(copy.name))
+    }
+
+    @Test func oversizedFileIsRejectedBeforeStaging() async throws {
+        let dir = try TempDir("too-large")
+        let paths = HostPaths(root: dir.path("state"))
+        let library = ResourceLibrary(paths: paths, host: FakeHostCore())
+        let source = try write("", to: dir.path("large"))
+        let handle = try FileHandle(forWritingTo: source)
+        try handle.truncate(atOffset: UInt64(ResourceLibrary.maxFileBytes) + 1)
+        try handle.close()
+        _ = try write("blocked", to: paths.workDir)
+        await #expect(throws: ResourceLibraryError.tooLarge("large")) { try await library.add(source) }
+    }
+
+    @Test func capacityRejectsBeforeStagingButAllowsReplacements() async throws {
+        let dir = try TempDir("capacity")
+        let paths = HostPaths(root: dir.path("state"))
+        try paths.prepare()
+        let library = ResourceLibrary(paths: paths, host: FakeHostCore())
+        let seed = (1..<ResourceLibrary.maxCount).map {
+            pushFile("r_\($0)", name: "link-\($0)", link: "https://example.com/\($0)")
+        }
+        try JSONFile<[ResourceDescriptor]>(url: paths.resourcesFile).save(seed)
+        try await library.load()
+        let url = try write("old", to: dir.path("a.txt"))
+        try await library.add(url)
+        // Staging is impossible. A late capacity check would surface an I/O error.
+        try FileManager.default.removeItem(at: paths.workDir)
+        _ = try write("blocked", to: paths.workDir)
+        let extra = try write("extra", to: dir.path("link-1"))
+        await #expect(throws: ResourceLibraryError.tooMany) { try await library.add(extra) }
+        await #expect(throws: ResourceLibraryError.tooMany) { try await library.add(url, conflictPolicy: .keepBoth) }
+        await #expect(throws: ResourceLibraryError.tooMany) { try await library.addLink(URL(string: "https://new.example")!) }
+        try FileManager.default.removeItem(at: paths.workDir)
+        let replacement = try await library.add(write("new content", to: url))
+        #expect(replacement.size == 11)
+        let renamed = try await library.addLink(URL(string: "https://example.com/1")!, title: "renamed")
+        #expect(renamed.name == "renamed")
+        #expect(await library.resources.count == ResourceLibrary.maxCount)
+    }
+
+    @Test func failedSavePreservesOldPublicationAndBytes() async throws {
+        let dir = try TempDir("rollback")
+        let paths = HostPaths(root: dir.path("state"))
+        let core = FakeHostCore()
+        let library = ResourceLibrary(paths: paths, host: core)
+        try await library.load()
+        _ = await library.activate()
+        let url = try write("old", to: dir.path("a.txt"))
+        let old = try await library.add(url)
+        let fm = FileManager.default
+        try fm.removeItem(at: paths.resourcesFile)
+        try fm.createDirectory(at: paths.resourcesFile, withIntermediateDirectories: false)
+        _ = try write("new", to: url)
+        await #expect(throws: (any Error).self) { try await library.add(url) }
+        await #expect(throws: (any Error).self) { try await library.addLink(URL(string: "https://example.com")!) }
+        #expect(await library.resources == [old])
+        #expect(Set(core.coreResources.keys) == [old.id])
+        #expect(try fm.contentsOfDirectory(atPath: paths.filesDir.path) == [old.id])
+        #expect(try Data(contentsOf: paths.resourceURL(forID: old.id)) == Data("old".utf8))
+    }
+
+    @Test func corruptIndexBlocksWritesUntilRecovered() async throws {
+        let dir = try TempDir("corrupt")
+        let paths = HostPaths(root: dir.path("state"))
+        let library = ResourceLibrary(paths: paths, host: FakeHostCore())
+        _ = try write("broken", to: paths.resourcesFile)
+        await #expect(throws: (any Error).self) { try await library.load() }
+        let url = try write("new", to: dir.path("a.txt"))
+        await #expect(throws: (any Error).self) { try await library.add(url) }
+        await #expect(throws: (any Error).self) { try await library.addLink(URL(string: "https://example.com")!) }
+        #expect(try Data(contentsOf: paths.resourcesFile) == Data("broken".utf8))
+        _ = try write("[]", to: paths.resourcesFile)
+        try await library.load()
+        try await library.add(url)
+        #expect(await library.resources.count == 1)
+    }
+}

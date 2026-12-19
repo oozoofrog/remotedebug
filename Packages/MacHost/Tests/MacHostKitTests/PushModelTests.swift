@@ -145,10 +145,15 @@ struct PushModelTests {
         let gate = Gate()
         let transport = FakeAPNsTransport()
         transport.state.withLock { $0.gate = gate }
-        let h = try makeHarness("push-clear-one", devices: [pushDevice(1, token: testToken)], transport: transport)
+        let quiet = Gate()
+        let h = try makeHarness("push-clear-one", devices: [pushDevice(1, token: testToken)],
+                                transport: transport, sleep: { _ in await quiet.wait() })
         await h.model.start()
-        h.push.libraryChanged(builds: library(["b_1"]), resources: [])
-        h.push.libraryChanged(builds: library(["b_2", "b_1"]), resources: [pushFile("r_1", name: "a.txt")])
+        let url = h.tmp.path("a.txt")
+        try Data("test".utf8).write(to: url)
+        await h.model.shareFiles([url])
+        h.push.libraryChanged(builds: library(["b_2"]), resources: h.model.sharedFiles)
+        await quiet.open()
         for _ in 0..<10_000 where await gate.arrivals == 0 { await Task.yield() }
         #expect(await gate.arrivals == 1)
         h.push.clearKey()
@@ -171,6 +176,45 @@ struct PushModelTests {
         let delivery = try #require(h.push.lastDelivery)
         #expect(!delivery.failed)
         #expect(delivery.text.contains("시험 알림입니다"))
+    }
+
+    @Test func pausedChangesAreDeliveredOnceOnResume() async throws {
+        let h = try makeHarness("push-resume", devices: [pushDevice(1, token: testToken)])
+        await h.model.start()
+        await h.model.stop()
+        let url = h.tmp.path("paused.txt")
+        try Data("paused".utf8).write(to: url)
+        await h.model.shareFiles([url])
+        await h.push.waitForDelivery()
+        #expect(h.transport.requests.isEmpty)
+        await h.model.start()
+        await h.push.waitForDelivery()
+        #expect(h.push.lastDelivery?.text.contains("paused.txt") == true)
+        await h.model.stop()
+        await h.model.start()
+        await h.push.waitForDelivery()
+        #expect(h.transport.requests.count == 1)
+        await h.model.shutdown()
+    }
+
+    @Test func flushOnlyAnnouncesTheSurvivingReplacement() async throws {
+        let gate = Gate()
+        let h = try makeHarness("push-replace", devices: [pushDevice(1, token: testToken)], sleep: { _ in await gate.wait() })
+        await h.model.start()
+        let url = h.tmp.path("report.txt")
+        try Data("old".utf8).write(to: url)
+        await h.model.shareFiles([url])
+        let removed = try await h.model.shareLink(URL(string: "https://example.com")!).get()
+        await h.model.unshareFile(removed.id)
+        try Data("new".utf8).write(to: url)
+        let current = try await h.model.shareFile(url).get()
+        await gate.open()
+        await h.push.waitForDelivery()
+        #expect(h.transport.requests.count == 1)
+        let body = try jsonDict(h.transport.requests.first?.httpBody)
+        #expect((body["rd"] as? [String: String])?["id"] == current.id)
+        #expect(h.push.lastDelivery?.text.contains("report.txt") == true)
+        await h.model.shutdown()
     }
 
     @Test func filesAddedTogetherBecomeOneNotification() async throws {
@@ -234,5 +278,28 @@ struct PushModelTests {
         h.push.clearKey()
         #expect(!h.push.isConfigured)
         #expect(h.keys.load() == nil)
+    }
+}
+
+extension PushModelTests {
+    @Test func brokenFileIndexDoesNotMuteBuildsOrAnnounceRestoredItems() async throws {
+        let h = try makeHarness("push-recovery", devices: [pushDevice(1, token: testToken)])
+        try Data("broken".utf8).write(to: h.paths.resourcesFile)
+        await h.model.start()
+        let app = try makeImportableApp(in: h.tmp.path("src"), name: "NewBuild")
+        await h.model.importBuild(app)
+        await h.push.waitForDelivery()
+        #expect(h.transport.requests.count == 1)
+        let body = try jsonDict(h.transport.requests.first?.httpBody)
+        #expect((body["rd"] as? [String: String])?["kind"] == "build")
+
+        await h.model.stop()
+        let old = pushFile("r_12345678", name: "Old", link: "https://example.com")
+        try JSONFile<[ResourceDescriptor]>(url: h.paths.resourcesFile).save([old])
+        await h.model.start()
+        await h.push.waitForDelivery()
+        #expect(h.model.sharedFiles == [old])
+        #expect(h.transport.requests.count == 1)
+        await h.model.shutdown()
     }
 }

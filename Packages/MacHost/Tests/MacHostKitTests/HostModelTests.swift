@@ -491,3 +491,89 @@ struct HostModelTests {
         #expect(h.model.guidance.kind == .stopped)
     }
 }
+
+extension HostModelTests {
+    @Test func shareLinksReportsEveryFailureAndKeepsSuccesses() async throws {
+        let h = try makeHarness("link-errors")
+        await h.model.shareLinks(["bad-one", "https://example.com", "bad-two"].map { URL(string: $0)! }, project: nil)
+        #expect(h.model.sharedFiles.compactMap(\.link) == ["https://example.com"])
+        let message = try #require(h.model.lastError)
+        #expect(message.contains("bad-one") && message.contains("bad-two"))
+    }
+
+    @Test func batchMovesAndUnsharesIncludingPreviewHardLinks() async throws {
+        let h = try makeHarness("batch")
+        let url = h.tmp.path(UUID().uuidString + ".txt")
+        try Data("sample".utf8).write(to: url)
+        let file = try await h.model.shareFile(url).get()
+        let link = try await h.model.shareLink(URL(string: "https://example.com")!).get()
+        let ids = [file.id, link.id]
+        let project = ResourceProject(id: "abc", name: "Sample")
+        await h.model.moveSharedFiles(ids, to: project)
+        #expect(h.model.sharedFiles.map(\.project) == [project, project])
+        #expect(h.model.conflictingSharedFile(named: file.name, in: nil)?.project == project)
+        let directory = try #require(ResourceLibrary.quickLookDirectory(for: file.id))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.linkItem(at: h.paths.resourceURL(forID: file.id), to: directory.appendingPathComponent(file.name))
+        await h.model.unshareFiles(ids)
+        #expect(h.model.sharedFiles.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(ResourceLibrary.quickLookDirectory(for: "..") == nil)
+    }
+}
+
+@Suite struct FilesViewLinkTests {
+    @Test func normalizesWebAddressesAndPreservesAppLinks() {
+        #expect(ResourceLibrary.normalizedLink(" example.com ")?.absoluteString == "https://example.com")
+        #expect(ResourceLibrary.normalizedLink("example.com/page")?.absoluteString == "https://example.com/page")
+        #expect(ResourceLibrary.normalizedLink("sample://open")?.absoluteString == "sample://open")
+        #expect(ResourceLibrary.normalizedLink("http://example.com")?.absoluteString == "http://example.com")
+        for invalid in ["", "no-scheme", "not valid.com", "https://", "bad/.txt", ".example", "example..com"] {
+            #expect(ResourceLibrary.normalizedLink(invalid) == nil)
+        }
+    }
+}
+
+extension HostModelTests {
+    @Test func interactiveImportsSkipIdenticalFilesAndResolveEachConflict() async throws {
+        let h = try makeHarness("interactive")
+        let url = h.tmp.path("report.txt")
+        try Data("old".utf8).write(to: url)
+        let original = try await h.model.shareFile(url).get()
+        await h.model.shareFiles([url]) { _ in
+            Issue.record("An unchanged file in the same project needs no confirmation")
+            return nil
+        }
+        let project = ResourceProject(id: "abc", name: "Sample")
+        h.model.lastError = nil
+        await h.model.shareFiles([url], project: project) { existing in
+            #expect(existing == original)
+            return nil
+        }
+        #expect(h.model.lastError == nil)
+        #expect(h.model.sharedFiles == [original])
+        try Data("new".utf8).write(to: url)
+        await h.model.shareFiles([url, url]) { _ in .keepBoth }
+        #expect(h.model.sharedFiles.map(\.name) == ["report-3.txt", "report-2.txt", "report.txt"])
+        await h.model.shareFiles([url], project: project) { _ in .replace }
+        #expect(h.model.sharedFiles.count == 3)
+        #expect(h.model.sharedFiles.first?.project == project)
+        #expect(!h.model.sharedFiles.contains(original))
+    }
+
+    @Test func brokenIndexIsReportedAndProtectedDuringSharing() async throws {
+        let h = try makeHarness("broken-files", prepare: { paths in
+            try Data("broken".utf8).write(to: paths.resourcesFile)
+        })
+        await h.model.load()
+        #expect(h.model.lastError?.contains(h.paths.resourcesFile.path) == true)
+        await h.model.start()
+        #expect(h.model.lastError?.contains(h.paths.resourcesFile.path) == true)
+        await h.model.shareLinks([URL(string: "https://example.com")!])
+        #expect(h.model.sharedFiles.isEmpty)
+        #expect(try Data(contentsOf: h.paths.resourcesFile) == Data("broken".utf8))
+        await h.model.shutdown()
+    }
+}

@@ -9,6 +9,7 @@ import RDModels
 public struct PushTracker: Sendable, Hashable {
     private var buildIDs: Set<String>?
     private var resourceIDs: Set<String>?
+    var hasBaseline: Bool { buildIDs != nil }
 
     public init() {}
 
@@ -19,14 +20,15 @@ public struct PushTracker: Sendable, Hashable {
     }
 
     /// 지금 목록을 보고 새 항목을 돌려준다. 기준선은 지금 목록으로 바뀐다.
-    public mutating func observe(builds: [BuildDescriptor], resources: [ResourceDescriptor]) -> Changes {
+    public mutating func observe(builds: [BuildDescriptor], resources: [ResourceDescriptor]?) -> Changes {
         var changes = Changes()
-        let nowBuilds = Set(builds.map(\.id))
-        let nowResources = Set(resources.map(\.id))
         if let seen = buildIDs { changes.builds = builds.filter { !seen.contains($0.id) } }
-        if let seen = resourceIDs { changes.resources = resources.filter { !seen.contains($0.id) } }
-        buildIDs = nowBuilds
-        resourceIDs = nowResources
+        buildIDs = Set(builds.map(\.id))
+        // 파일 목록을 읽지 못한 경우(nil)는 빈 목록과 다르다. 복구 후 첫 목록을 기준으로 삼는다.
+        if let resources {
+            if let seen = resourceIDs { changes.resources = resources.filter { !seen.contains($0.id) } }
+            resourceIDs = Set(resources.map(\.id))
+        }
         return changes
     }
 }
@@ -39,6 +41,11 @@ public struct PushBatch: Sendable, Hashable {
     public init() {}
 
     public var isEmpty: Bool { builds.isEmpty && resources.isEmpty }
+
+    mutating func reconcileResources(with live: [ResourceDescriptor]) {
+        let ids = Set(resources.map(\.id))
+        resources = live.filter { ids.contains($0.id) }
+    }
 
     public mutating func add(_ changes: PushTracker.Changes) {
         for build in changes.builds {
@@ -139,11 +146,21 @@ public enum PushPlanner {
 
     public static func resourceNotification(_ items: [ResourceDescriptor], hideNames: Bool) -> APNsNotification? {
         guard let first = items.first else { return nil }
+        let links = items.count(where: \.isLink)
+        let files = items.count - links
         if hideNames {
+            if links > 0 {
+                let body = files > 0 ? String(localized: "새 파일과 링크가 있습니다") : String(localized: "새 링크가 있습니다")
+                return APNsNotification(title: "RemoteDebug", body: body, kind: .resource)
+            }
             return APNsNotification(title: "RemoteDebug", body: String(localized: "새 파일이 있습니다"), kind: .resource,
                                     bodyLocKey: Key.newFilesHidden)
         }
-        let allLinks = items.allSatisfy(\.isLink)
+        if links > 0 && files > 0 {
+            return APNsNotification(title: String(localized: "새 파일과 링크"),
+                                    body: String(localized: "파일 \(String(files))개, 링크 \(String(links))개"), kind: .resource)
+        }
+        let allLinks = files == 0
         let title = allLinks ? String(localized: "새 링크") : String(localized: "새 파일")
         let titleKey = allLinks ? Key.newLinkTitle : Key.newFileTitle
         if items.count == 1 {

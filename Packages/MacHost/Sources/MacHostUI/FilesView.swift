@@ -28,7 +28,13 @@ struct FilesView: View {
     @State private var area: ResourceProject?
     @State private var choosing = false
     @State private var isTargeted = false
-    @State private var fileToRemove: ResourceDescriptor?
+    @State private var removal: [ResourceDescriptor] = []
+    @State private var moveRequest: MoveRequest?
+
+    private struct MoveRequest {
+        let ids: [String]
+        let project: ResourceProject?
+    }
     @State private var showsLinkSheet = false
     @State private var promotionTarget: ResourceDescriptor?
 
@@ -36,7 +42,7 @@ struct FilesView: View {
     @State private var selectedCategory: ResourceCategory?
     @State private var filterAreaID: String?
     @State private var sortOrder: FilesSortOrder = .newest
-    @State private var selectedID: String?
+    @State private var selectedIDs: Set<String> = []
     @State private var showsQuickView = true
     @State private var quickLookURL: URL?
 
@@ -63,8 +69,9 @@ struct FilesView: View {
     }
 
     private var selectedFile: ResourceDescriptor? {
-        guard let selectedID else { return filteredFiles.first }
-        return model.sharedFiles.first { $0.id == selectedID }
+        guard !selectedIDs.isEmpty else { return filteredFiles.first }
+        guard selectedIDs.count == 1 else { return nil }
+        return filteredFiles.first { selectedIDs.contains($0.id) }
     }
 
     private var previewableURLs: [URL] {
@@ -73,15 +80,9 @@ struct FilesView: View {
 
     private func quickLookPreviewURL(for file: ResourceDescriptor) -> URL? {
         guard !file.isLink, let rawURL = model.sharedFileURL(for: file) else { return nil }
-        let safeID = URL(fileURLWithPath: file.id).lastPathComponent
+        guard let dir = ResourceLibrary.quickLookDirectory(for: file.id) else { return rawURL }
         let baseName = URL(fileURLWithPath: file.name.replacingOccurrences(of: "/", with: "_")).lastPathComponent
         let safeName = (baseName.isEmpty || baseName == "." || baseName == "..") ? "file" : baseName
-        guard !safeID.isEmpty, safeID != ".", safeID != ".." else { return rawURL }
-        let cachesRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let dir = cachesRoot
-            .appendingPathComponent("RemoteDebugQuickLook", isDirectory: true)
-            .appendingPathComponent(safeID, isDirectory: true)
         let linkURL = dir.appendingPathComponent(safeName, isDirectory: false)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -117,9 +118,9 @@ struct FilesView: View {
         Group {
             if model.sharedFiles.isEmpty {
                 ContentUnavailableView {
-                    Label("보낸 파일 없음", systemImage: "doc.on.doc")
+                    Label("공유 항목 없음", systemImage: "doc.on.doc")
                 } description: {
-                    Text("파일이나 링크를 여기에 끌어 놓으면 페어링한 iPhone의 RemoteDebug 앱에서 받을 수 있습니다. 이름이 같은 파일을 다시 넣으면 바뀝니다. 연결한 프로젝트가 있으면 프로젝트별 구역으로 나눠 보낼 수 있습니다.")
+                    Text("파일이나 링크를 여기에 끌어 놓으세요. Mac에서 공유를 켜 두면 페어링한 iPhone의 RemoteDebug 앱에서 파일을 내려받거나 링크를 열 수 있습니다.")
                 } actions: {
                     Button("파일 고르기…") { choosing = true }
                     Button("링크 보내기…") { showsLinkSheet = true }
@@ -137,7 +138,13 @@ struct FilesView: View {
                     .allowsHitTesting(false)
             }
         }
-        .navigationTitle("iPhone으로 보낸 파일")
+        .navigationTitle("공유 파일")
+        .onChange(of: areaFilterChoices.map(\.id)) { _, ids in
+            if let filterAreaID, !ids.contains(filterAreaID) { self.filterAreaID = nil }
+        }
+        .onChange(of: filteredFiles.map(\.id)) { _, ids in
+            selectedIDs.formIntersection(ids)
+        }
         .toolbar {
             ToolbarItemGroup {
                 if model.filesInProgress > 0 {
@@ -146,13 +153,16 @@ struct FilesView: View {
                         .accessibilityLabel("파일 \(model.filesInProgress)개 보내는 중")
                 }
                 if choices.count > 1 {
-                    Picker("넣을 구역", selection: $area) {
-                        ForEach(choices, id: \.self) { choice in
-                            Text(choice?.name ?? ResourceArea.shownCommonTitle).tag(choice)
+                    HStack {
+                        Text("보낼 프로젝트")
+                        Picker("보낼 프로젝트", selection: $area) {
+                            ForEach(choices, id: \.self) { choice in
+                                Text(choice?.name ?? ResourceArea.shownCommonTitle).tag(choice)
+                            }
                         }
+                        .labelsHidden()
                     }
-                    .help("새로 보내는 파일과 링크가 들어갈 구역")
-                    .accessibilityLabel("넣을 구역")
+                    .help("새로 보내는 파일과 링크가 들어갈 프로젝트")
                 }
                 Button { choosing = true } label: {
                     Label("파일 보내기…", systemImage: "square.and.arrow.up")
@@ -161,7 +171,7 @@ struct FilesView: View {
                 Button { showsLinkSheet = true } label: {
                     Label("링크 보내기…", systemImage: "link.badge.plus")
                 }
-                .help("웹 주소나 앱 딥 링크를 iPhone으로 보내기")
+                .help("웹 주소나 앱 링크를 iPhone으로 보내기")
                 if !model.sharedFiles.isEmpty {
                     Button { showsQuickView.toggle() } label: {
                         Label("빠른 보기", systemImage: "sidebar.right")
@@ -173,15 +183,15 @@ struct FilesView: View {
         .searchable(text: $searchText, prompt: "파일·링크 검색")
         .quickLookPreview($quickLookURL, in: previewableURLs)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            share(urls)
+            switch result {
+            case .success(let urls): share(urls)
+            case .failure(let error):
+                model.lastError = String(localized: "파일을 열지 못했습니다. 다시 선택해 주세요. \(error.localizedDescription)")
+            }
         }
         .dropDestination(for: URL.self) { urls, _ in
-            let files = urls.filter(\.isFileURL)
-            let links = urls.filter { !$0.isFileURL }
-            guard !files.isEmpty || !links.isEmpty else { return false }
-            if !files.isEmpty { share(files) }
-            if !links.isEmpty { Task { for link in links { _ = await model.shareLink(link, project: area) } } }
+            guard !urls.isEmpty else { return false }
+            share(urls)
             return true
         } isTargeted: { isTargeted = $0 }
         .sheet(isPresented: $showsLinkSheet) {
@@ -208,22 +218,68 @@ struct FilesView: View {
             }
         }
         .confirmationDialog(
-            "파일을 지울까요?",
-            isPresented: Binding(get: { fileToRemove != nil }, set: { if !$0 { fileToRemove = nil } }),
-            presenting: fileToRemove
-        ) { file in
-            Button("지우기", role: .destructive) {
-                Task { await model.unshareFile(file.id) }
+            "공유 목록에서 뺄까요?",
+            isPresented: Binding(get: { !removal.isEmpty }, set: { if !$0 { removal = [] } }),
+            titleVisibility: .visible, presenting: removal
+        ) { items in
+            Button("목록에서 빼기", role: .destructive) {
+                Task { await model.unshareFiles(items.map(\.id)) }
             }
-            Button("돌아가기", role: .cancel) {}
-        } message: { file in
-            Text(file.isLink ? "\(file.name): iPhone의 링크 목록에서 빠집니다." : "\(file.name): iPhone의 받을 파일 목록에서 빠집니다. iPhone에 이미 받은 사본과 Mac의 원본은 그대로 둡니다.")
+            Button("취소", role: .cancel) {}
+        } message: { items in
+            if items.count == 1, let item = items.first {
+                if item.isLink {
+                    Text("‘\(item.name)’ 링크가 공유 목록에서 빠집니다.")
+                } else {
+                    Text("‘\(item.name)’ 파일이 공유 목록에서 빠집니다. Mac의 원본과 iPhone에 이미 받은 사본은 그대로 남습니다.")
+                }
+            } else {
+                Text("선택한 항목 \(items.count)개가 공유 목록에서 빠집니다. Mac의 원본과 iPhone에 이미 받은 사본은 그대로 남습니다.")
+            }
         }
+        .confirmationDialog(
+            "선택 항목을 옮길까요?",
+            isPresented: Binding(get: { moveRequest != nil }, set: { if !$0 { moveRequest = nil } }),
+            titleVisibility: .visible, presenting: moveRequest
+        ) { request in
+            Button("옮기기") { Task { await model.moveSharedFiles(request.ids, to: request.project) } }
+            Button("취소", role: .cancel) {}
+        } message: { request in
+            Text("선택한 항목 \(request.ids.count)개를 ‘\(request.project?.name ?? ResourceArea.shownCommonTitle)’(으)로 옮깁니다.")
+        }
+    }
+
+    private var statusBar: some View {
+        let bytes = model.sharedFiles.reduce(Int64.zero) { $0 + $1.size }
+        let selection = filteredFiles.filter { selectedIDs.contains($0.id) }
+        return HStack {
+            Text("총 \(model.sharedFiles.count)개 · \(bytes.formatted(.byteCount(style: .file)))")
+                .foregroundStyle(.secondary)
+            Spacer()
+            if selection.count > 1 {
+                Text("\(selection.count)개 선택")
+                if choices.count > 1 {
+                    Menu("선택 항목 옮기기") {
+                        ForEach(choices, id: \.self) { target in
+                            Button(target?.name ?? ResourceArea.shownCommonTitle) {
+                                moveRequest = MoveRequest(ids: selection.map(\.id), project: target)
+                            }
+                        }
+                    }
+                    .fixedSize()
+                }
+                Button("선택 항목 목록에서 빼기") { removal = selection }
+            }
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
     }
 
     private var filterBar: some View {
         let source = categoryCountsSource
         return HStack(spacing: 8) {
+            Text("보기")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     categoryPill(nil, title: "전체", count: source.count, symbol: "tray.full")
@@ -237,8 +293,8 @@ struct FilesView: View {
             }
             Spacer(minLength: 8)
             if areaFilterChoices.count > 1 {
-                Picker("구역 필터", selection: $filterAreaID) {
-                    Text("전체 구역").tag(Optional<String>.none)
+                Picker("프로젝트 필터", selection: $filterAreaID) {
+                    Text("모든 프로젝트").tag(Optional<String>.none)
                     ForEach(areaFilterChoices, id: \.id) { choice in
                         Text(choice.title).tag(Optional(choice.id))
                     }
@@ -280,13 +336,19 @@ struct FilesView: View {
     private var list: some View {
         HSplitView {
             VStack(spacing: 0) {
+                statusBar
+                if !model.isRunning {
+                    Label("공유가 꺼져 있습니다. Mac에서 공유를 켜 두면 iPhone에서 파일을 내려받고 링크를 열 수 있습니다.", systemImage: "pause.circle")
+                        .foregroundStyle(.secondary)
+                        .padding(8)
+                }
                 filterBar
                 Divider()
                 if filteredFiles.isEmpty {
                     ContentUnavailableView {
                         Label("조건에 맞는 항목 없음", systemImage: "magnifyingglass")
                     } description: {
-                        Text("검색어나 분류·구역 필터를 바꾸거나 초기화해 보세요.")
+                        Text("검색어나 분류·프로젝트 필터를 바꾸거나 초기화해 보세요.")
                     } actions: {
                         Button("필터 초기화") {
                             searchText = ""
@@ -296,11 +358,7 @@ struct FilesView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    List(selection: $selectedID) {
-                        if !model.isRunning {
-                            Label("공유가 꺼져 있어 iPhone이 받을 수 없습니다. 공유를 시작하면 이 목록을 다시 보냅니다.", systemImage: "pause.circle")
-                                .foregroundStyle(.secondary)
-                        }
+                    List(selection: $selectedIDs) {
                         ForEach(ResourceDescriptor.areas(filteredFiles)) { section in
                             Section(section.title) {
                                 ForEach(section.resources) { file in
@@ -311,7 +369,7 @@ struct FilesView: View {
                                         canPromote: Self.canPromoteToReview(file, hasLocalFile: localURL != nil),
                                         destinations: choices.filter { $0?.id != file.project?.id },
                                         quickLook: {
-                                            selectedID = file.id
+                                            selectedIDs = [file.id]
                                             if let previewURL = quickLookPreviewURL(for: file) ?? localURL {
                                                 quickLookURL = previewURL
                                             } else if let raw = file.link, let url = URL(string: raw) {
@@ -320,7 +378,7 @@ struct FilesView: View {
                                         },
                                         promote: { promotionTarget = file },
                                         move: { target in Task { await model.moveSharedFile(file.id, to: target) } },
-                                        remove: { fileToRemove = file }
+                                        remove: { removal = [file] }
                                     )
                                     .tag(file.id)
                                 }
@@ -340,7 +398,7 @@ struct FilesView: View {
                     canPromote: Self.canPromoteToReview(file, hasLocalFile: rawURL != nil),
                     openQuickLook: { url in quickLookURL = url },
                     promote: { promotionTarget = file },
-                    remove: { fileToRemove = file }
+                    remove: { removal = [file] }
                 )
                 .frame(minWidth: 260, idealWidth: 310, maxWidth: 380, maxHeight: .infinity)
             }
@@ -363,13 +421,44 @@ struct FilesView: View {
     }
 
     private func share(_ urls: [URL]) {
+        let destination = area
+        let files = urls.filter(\.isFileURL)
+        let links = urls.filter { !$0.isFileURL }
         Task {
-            // 파일 고르기 창이 준 주소는 보안 범위 접근이 필요할 수 있다.
-            let scoped = urls.map { ($0, $0.startAccessingSecurityScopedResource()) }
-            defer { for (url, started) in scoped where started { url.stopAccessingSecurityScopedResource() } }
-            await model.shareFiles(urls, project: area)
+            let scoped = files.filter { $0.startAccessingSecurityScopedResource() }
+            defer { for url in scoped { url.stopAccessingSecurityScopedResource() } }
+            let fileErrors = await model.shareFiles(files, project: destination) { existing in
+                await Self.confirmConflict(existing, destination: destination)
+            }
+            let linkErrors = await model.shareLinks(links, project: destination)
+            if !fileErrors.isEmpty && !linkErrors.isEmpty {
+                model.lastError = (fileErrors + linkErrors).joined(separator: "\n")
+            }
         }
     }
+
+    private static func confirmConflict(_ existing: ResourceDescriptor, destination: ResourceProject?) async -> ResourceConflictPolicy? {
+        let source = existing.project?.name ?? ResourceArea.shownCommonTitle
+        let target = destination?.name ?? ResourceArea.shownCommonTitle
+        let alert = NSAlert()
+        alert.messageText = String(localized: "‘\(source)’에 ‘\(existing.name)’ 파일이 있습니다.")
+        alert.informativeText = String(localized: "둘 다 유지하면 새 파일 이름에 번호를 붙여 ‘\(target)’에 추가합니다. 교체하면 기존 공유 항목이 새 파일로 바뀝니다.")
+        alert.addButton(withTitle: String(localized: "둘 다 유지"))
+        alert.addButton(withTitle: String(localized: "교체")).hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "취소")).keyEquivalent = "\u{1b}"
+        let response: NSApplication.ModalResponse
+        if let window = NSApp.keyWindow {
+            response = await alert.beginSheetModal(for: window)
+        } else {
+            response = alert.runModal()
+        }
+        switch response {
+        case .alertFirstButtonReturn: return .keepBoth
+        case .alertSecondButtonReturn: return .replace
+        default: return nil
+        }
+    }
+
     private static func canPromoteToReview(_ file: ResourceDescriptor, hasLocalFile: Bool) -> Bool {
         if file.isLink {
             guard let link = file.link, ReviewRules.isValidReviewURL(link) else { return false }
@@ -423,7 +512,7 @@ private struct FileRow: View {
                         .labelStyle(.iconOnly)
                 }
                 .buttonStyle(.borderless)
-                .help(file.isLink ? "링크 열기" : "Quick Look으로 미리 보기")
+                .help(file.isLink ? "링크 열기" : "빠른 보기")
                 .accessibilityLabel(file.isLink ? "\(file.name) 열기" : "\(file.name) 빠른 보기")
             }
             if canPromote {
@@ -436,12 +525,12 @@ private struct FileRow: View {
                 .accessibilityLabel("\(file.name) 검토 요청으로 보내기")
             }
             Button(role: .destructive, action: remove) {
-                Label("지우기", systemImage: "trash")
+                Label("목록에서 빼기", systemImage: "minus.circle")
                     .labelStyle(.iconOnly)
             }
             .buttonStyle(.borderless)
-            .help("목록에서 지우기")
-            .accessibilityLabel("\(file.name) 지우기")
+            .help("목록에서 빼기")
+            .accessibilityLabel("\(file.name) 목록에서 빼기")
         }
         .padding(.vertical, 4)
         .contextMenu {
@@ -457,13 +546,13 @@ private struct FileRow: View {
                 NSPasteboard.general.setString(file.sha256, forType: .string)
             }
             if !destinations.isEmpty {
-                Menu("구역 옮기기") {
+                Menu("프로젝트 옮기기") {
                     ForEach(destinations, id: \.self) { target in
                         Button(target?.name ?? ResourceArea.shownCommonTitle) { move(target) }
                     }
                 }
             }
-            Button("지우기", role: .destructive, action: remove)
+            Button("목록에서 빼기", role: .destructive, action: remove)
         }
     }
 }
@@ -510,7 +599,7 @@ private struct FileQuickViewInspector: View {
                         Button {
                             openQuickLook(qlURL)
                         } label: {
-                            Label("Quick Look", systemImage: "eye")
+                            Label("빠른 보기", systemImage: "eye")
                         }
                         .buttonStyle(.borderedProminent)
                         Button("Finder에서 보기") {
@@ -551,15 +640,17 @@ private struct FileQuickViewInspector: View {
                         }
                     }
                     GridRow {
-                        Text("보낸 시각").foregroundStyle(.secondary)
+                        Text("공유 등록 시각").foregroundStyle(.secondary)
                         Text(file.publishedAt.formatted(date: .abbreviated, time: .shortened))
                     }
-                    GridRow {
-                        Text("SHA-256").foregroundStyle(.secondary)
-                        Text(file.sha256.prefix(16) + "…")
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
-                    }
+                }
+                .font(.caption)
+
+                DisclosureGroup("자세한 정보") {
+                    Text("SHA-256")
+                    Text(file.sha256)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
                 }
                 .font(.caption)
 
@@ -576,7 +667,7 @@ private struct FileQuickViewInspector: View {
                         .buttonStyle(.borderedProminent)
                     }
                     Button(role: .destructive, action: remove) {
-                        Label("목록에서 지우기", systemImage: "trash")
+                        Label("목록에서 빼기", systemImage: "minus.circle")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -617,19 +708,25 @@ private struct LinkSheet: View {
     @State private var error: String?
     @State private var sending = false
 
-    private var url: URL? {
-        let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: text), url.scheme?.isEmpty == false else { return nil }
-        return url
-    }
+    private var url: URL? { ResourceLibrary.normalizedLink(address) }
 
     var body: some View {
         Form {
             Section {
-                TextField("주소", text: $address, prompt: Text("https://… 또는 앱스킴://…"))
+                TextField("주소", text: $address, prompt: Text("example.com 또는 앱 링크"))
+                    .onChange(of: address) { error = nil }
+                if let url {
+                    if url.absoluteString != address {
+                        Text(url.absoluteString).font(.caption).foregroundStyle(.secondary)
+                    }
+                } else if !address.isEmpty {
+                    Text("example.com처럼 웹 주소를 입력하거나 앱 링크 전체를 붙여 넣으세요.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
                 TextField("이름(선택)", text: $title, prompt: Text("비우면 주소에서 만듭니다"))
             } footer: {
-                Text("웹 주소는 iPhone의 Safari로, 앱 딥 링크는 그 앱으로 열립니다. 같은 주소를 다시 보내면 이름만 바뀝니다.")
+                Text("웹 주소는 iPhone의 Safari로, 앱 링크는 그 앱으로 열립니다. 같은 주소를 다시 보내면 이름과 프로젝트가 바뀝니다.")
                     .foregroundStyle(.secondary)
             }
             if let error {
