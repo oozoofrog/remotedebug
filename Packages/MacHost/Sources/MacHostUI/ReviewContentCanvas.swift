@@ -165,11 +165,16 @@ struct ReviewContentCanvas: View {
                                     Button {
                                         editor.selectMedia(media.id)
                                     } label: {
-                                        Label(media.displayName, systemImage: ReviewsView.symbol(media.kind))
-                                            .font(.caption)
-                                            .padding(.horizontal, 9)
-                                            .padding(.vertical, 4)
-                                            .background(selected ? RDTheme.tint.opacity(0.16) : Color.secondary.opacity(0.08), in: Capsule())
+                                        HStack(spacing: 4) {
+                                            Image(systemName: ReviewsView.symbol(media.kind))
+                                            Text(media.displayName)
+                                        }
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(selected ? RDTheme.tint.opacity(0.16) : Color.secondary.opacity(0.08), in: Capsule())
                                     }
                                     .buttonStyle(.plain)
                                 }

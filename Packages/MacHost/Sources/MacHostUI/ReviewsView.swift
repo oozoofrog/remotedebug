@@ -336,6 +336,8 @@ struct ReviewStateChip: View {
     var body: some View {
         Text(ReviewText.state(state))
             .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(color.opacity(0.18), in: Capsule())
             .foregroundStyle(color)

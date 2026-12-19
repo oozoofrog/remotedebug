@@ -473,33 +473,40 @@ struct PadLinkCanvasView: View {
                             }
                         }
 
-                        HStack(spacing: 10) {
-                            if let url {
-                                Button {
-                                    openFailed = false
-                                    openURL(url) { accepted in openFailed = !accepted }
-                                } label: {
-                                    Label(
-                                        LinkDetailView.isWeb(resource.link) ? "Safari에서 열기" : "앱에서 열기",
-                                        systemImage: LinkDetailView.isWeb(resource.link) ? "safari" : "arrow.up.forward.app"
-                                    )
-                                }
-                                .buttonStyle(.borderedProminent)
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 10) {
+                                if let url {
+                                    Button {
+                                        openFailed = false
+                                        openURL(url) { accepted in openFailed = !accepted }
+                                    } label: {
+                                        Label(
+                                            LinkDetailView.isWeb(resource.link) ? "Safari에서 열기" : "앱에서 열기",
+                                            systemImage: LinkDetailView.isWeb(resource.link) ? "safari" : "arrow.up.forward.app"
+                                        )
+                                        .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                    .buttonStyle(.borderedProminent)
 
-                                ShareLink(item: url) {
-                                    Label("다른 앱으로 보내기", systemImage: "square.and.arrow.up")
+                                    ShareLink(item: url) {
+                                        Label("공유", systemImage: "square.and.arrow.up")
+                                            .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+
+                                Button {
+                                    UIPasteboard.general.string = resource.link
+                                    copied = true
+                                } label: {
+                                    Label(copied ? "복사함" : "주소 복사", systemImage: copied ? "checkmark" : "doc.on.doc")
+                                        .fixedSize(horizontal: true, vertical: false)
                                 }
                                 .buttonStyle(.bordered)
                             }
-
-                            Button {
-                                UIPasteboard.general.string = resource.link
-                                copied = true
-                            } label: {
-                                Label(copied ? "복사함" : "주소 복사", systemImage: copied ? "checkmark" : "doc.on.doc")
-                            }
-                            .buttonStyle(.bordered)
+                            .lineLimit(1)
                         }
+                        .scrollIndicators(.hidden)
 
                         if openFailed {
                             Label("이 주소를 열 수 있는 앱이 없습니다. 이 링크를 지원하는 앱이 설치돼 있는지 확인하세요.", systemImage: "exclamationmark.triangle.fill")

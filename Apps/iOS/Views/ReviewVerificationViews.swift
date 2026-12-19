@@ -398,6 +398,8 @@ struct ReviewVerificationSections: View {
         } label: {
             Text(title)
                 .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize()
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .foregroundStyle(active ? .white : .primary)

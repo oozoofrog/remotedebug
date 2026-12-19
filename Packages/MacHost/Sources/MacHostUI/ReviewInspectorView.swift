@@ -404,6 +404,8 @@ struct ReviewInspectorView: View {
         } label: {
             Text(title)
                 .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize()
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
                 .foregroundStyle(active ? .white : .primary)

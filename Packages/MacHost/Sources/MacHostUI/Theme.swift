@@ -139,6 +139,8 @@ struct Chip: View {
             Text(text)
         }
         .font(.caption.weight(.medium))
+        .lineLimit(1)
+        .fixedSize()
         .foregroundStyle(color)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)

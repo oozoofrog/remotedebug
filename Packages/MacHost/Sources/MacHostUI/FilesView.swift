@@ -325,6 +325,8 @@ struct FilesView: View {
                 Text("\(title) \(count)")
             }
             .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
             .foregroundStyle(active ? .white : .primary)

@@ -375,6 +375,7 @@ struct VideoScrubBar: View {
             Text(playback.duration.map(MediaTransportControls.label) ?? "--:--")
         }
         .font(.caption.monospacedDigit())
+        .lineLimit(1)
         .foregroundStyle(.white)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)

@@ -67,7 +67,7 @@ struct PadReviewWorkspace: View {
                         .listStyle(.insetGrouped)
                         .refreshable { await model.refreshReviews() }
                     }
-                    .frame(width: 304)
+                    .frame(width: 340)
                     .background(Color(.systemGroupedBackground))
 
                     Divider()
@@ -267,12 +267,17 @@ private struct PadReviewRow: View {
                 HStack(spacing: 6) {
                     ReviewStateBadge(state: item.state)
                     if item.effectiveMode == .choice {
-                        Label("후보 선택", systemImage: "hand.tap")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(PhoneTheme.tint.opacity(0.14), in: Capsule())
-                            .foregroundStyle(PhoneTheme.tint)
+                        HStack(spacing: 3) {
+                            Image(systemName: "hand.tap")
+                            Text("후보 선택")
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(PhoneTheme.tint.opacity(0.14), in: Capsule())
+                        .foregroundStyle(PhoneTheme.tint)
                     }
                     if item.revision > 1 {
                         Text("수정본 \(String(item.revision))")

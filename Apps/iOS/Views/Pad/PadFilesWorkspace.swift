@@ -61,6 +61,8 @@ struct PadFilesWorkspace: View {
 
     private var usesDockedGridInspector: Bool { workspaceWidth >= 760 }
     private var usesDockedListInspector: Bool { workspaceWidth >= 1020 }
+    /// iPad 사이드바 폭: insetGrouped 여백을 감안해 제목·필터 칩이 과도하게 잘리지 않게 확보한다.
+    private var listSidebarWidth: CGFloat { workspaceWidth >= 1000 ? 350 : 320 }
 
     var body: some View {
         let listing = self.listing
@@ -92,9 +94,10 @@ struct PadFilesWorkspace: View {
                             Divider()
                             List(selection: $selectedRoute) { listContent(listing) }
                                 .listStyle(.insetGrouped)
+                                .contentMargins(.top, 4, for: .scrollContent)
                                 .refreshable { await refresh() }
                         }
-                        .frame(width: 300)
+                        .frame(width: listSidebarWidth)
                         .background(Color(.systemGroupedBackground))
 
                         Divider()
@@ -551,15 +554,16 @@ struct PadFilesWorkspace: View {
 
     @ViewBuilder
     private func linkRow(_ link: ResourceDescriptor, areaCaption: String? = nil) -> some View {
+        let isSelected = selectedRoute == .link(link.id)
         if browser.isSelecting {
             // 링크는 받거나 지울 것이 없어 고를 수 없다.
             LinkRow(resource: link, areaCaption: areaCaption)
                 .opacity(0.4)
         } else {
             HStack(spacing: 10) {
-                LinkRow(resource: link, areaCaption: areaCaption)
+                LinkRow(resource: link, areaCaption: areaCaption, isSelected: isSelected)
                 Spacer(minLength: 4)
-                LinkOpenButton(link: link, interaction: interaction)
+                LinkOpenButton(link: link, interaction: interaction, isSelected: isSelected)
             }
             .tag(FileItem.Route.link(link.id))
             .contextMenu { LinkContextMenu(link: link, interaction: interaction) }
@@ -574,6 +578,7 @@ struct PadFilesWorkspace: View {
     /// 줄을 누르면 오른쪽에 상세가 보인다. 여러 개를 고르는 중이면 선택을 바꾼다.
     @ViewBuilder
     private func fileRow(_ item: FileItem, areaCaption: String? = nil) -> some View {
+        let isSelected = selectedRoute == .file(item.id)
         if browser.isSelecting {
             Button {
                 browser.toggleSelection(item.id)
@@ -587,8 +592,8 @@ struct PadFilesWorkspace: View {
             .buttonStyle(.plain)
         } else {
             HStack(spacing: 10) {
-                FileListRow(item: item, areaCaption: areaCaption)
-                FileQuickActionButton(item: item, interaction: interaction)
+                FileListRow(item: item, areaCaption: areaCaption, isSelected: isSelected)
+                FileQuickActionButton(item: item, interaction: interaction, isSelected: isSelected)
             }
             .tag(FileItem.Route.file(item.id))
             .contextMenu { FileContextMenu(item: item, route: .file(item.id), interaction: interaction) }

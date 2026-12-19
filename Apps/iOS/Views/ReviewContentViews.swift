@@ -216,6 +216,8 @@ struct ReviewSharePresenter: ViewModifier {
                             .font(.subheadline.weight(.medium))
                             .monospacedDigit()
                     }
+                    .lineLimit(1)
+                    .fixedSize()
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .background(.regularMaterial, in: Capsule())
@@ -224,11 +226,16 @@ struct ReviewSharePresenter: ViewModifier {
                     .padding(.horizontal, 16)
                     .transition(.move(edge: .top).combined(with: .opacity))
                 } else if let toast = share.toastMessage {
-                    Label(toast, systemImage: "checkmark.circle.fill")
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(.regularMaterial, in: Capsule())
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                        Text(toast)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(.regularMaterial, in: Capsule())
                         .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
                         .padding(.top, 12)
                         .padding(.horizontal, 16)
@@ -498,12 +505,17 @@ private struct ReviewPlayableSection: View {
                         Button {
                             playback.toggleLoop()
                         } label: {
-                            Label("반복", systemImage: "repeat")
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .foregroundStyle(playback.isLooping ? .white : .secondary)
-                                .background(playback.isLooping ? PhoneTheme.pillFill : Color.secondary.opacity(0.14), in: Capsule())
+                            HStack(spacing: 4) {
+                                Image(systemName: "repeat")
+                                Text("반복")
+                            }
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .foregroundStyle(playback.isLooping ? .white : .secondary)
+                            .background(playback.isLooping ? PhoneTheme.pillFill : Color.secondary.opacity(0.14), in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .accessibilityValue(playback.isLooping ? Text("켬") : Text("끔"))
@@ -1477,11 +1489,13 @@ struct ReviewFullScreenGallery: View {
                             draft.scheduleAutosave(item: item, model: model)
                         }
                     } label: {
-                        Label(
-                            chosen ? String(localized: "선택됨 — \(pair.option.label)") : String(localized: "이 후보 선택 — \(pair.option.label)"),
-                            systemImage: chosen ? "checkmark.circle.fill" : "circle"
-                        )
+                        HStack(spacing: 6) {
+                            Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                            Text(chosen ? String(localized: "선택됨 — \(pair.option.label)") : String(localized: "이 후보 선택 — \(pair.option.label)"))
+                        }
                         .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)

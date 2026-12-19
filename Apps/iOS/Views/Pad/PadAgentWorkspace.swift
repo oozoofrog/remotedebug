@@ -52,7 +52,7 @@ struct PadAgentWorkspace: View {
                 }
                 .listStyle(.insetGrouped)
                 .refreshable { await actions.refreshAgent() }
-                .frame(width: 300)
+                .frame(width: 340)
                 .background(Color(.systemGroupedBackground))
 
                 Divider()
@@ -353,11 +353,16 @@ struct PadAgentWorkspace: View {
                         }
                     } label: {
                         let projectTitle = board.projects.first { $0.id == selectedProject(board) }?.name ?? String(localized: "프로젝트")
-                        Label(projectTitle, systemImage: "folder")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color.secondary.opacity(0.14), in: Capsule())
+                        HStack(spacing: 4) {
+                            Image(systemName: "folder")
+                            Text(projectTitle)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.secondary.opacity(0.14), in: Capsule())
                     }
 
                     if board.agents.count > 1 {
@@ -374,11 +379,16 @@ struct PadAgentWorkspace: View {
                                 }
                             }
                         } label: {
-                            Label(selectedTool(board)?.title ?? String(localized: "에이전트"), systemImage: "terminal")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Color.secondary.opacity(0.14), in: Capsule())
+                            HStack(spacing: 4) {
+                                Image(systemName: "terminal")
+                                Text(selectedTool(board)?.title ?? String(localized: "에이전트"))
+                            }
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.secondary.opacity(0.14), in: Capsule())
                         }
                     }
                 }

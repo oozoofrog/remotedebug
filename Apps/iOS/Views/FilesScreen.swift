@@ -149,8 +149,14 @@ struct FileEntry: Identifiable {
         }
     }
 
+    /// 같은 이름의 프로젝트(예: 다른 워크트리/빌드 경로)가 중복 섹션으로 쪼개지지 않도록 표시 이름 기준으로 묶는다.
+    static func projectAreaID(for name: String) -> String {
+        let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return "n:" + normalized
+    }
+
     var areaID: String {
-        if let project = resource?.project { return "p:" + project.id }
+        if let project = resource?.project { return Self.projectAreaID(for: project.name) }
         return resource == nil ? "local" : "common"
     }
 
@@ -620,7 +626,7 @@ struct FilesEmptyState: View {
 // MARK: - 필터
 
 /// 범주·프로젝트·받은 파일만 필터와 이 기기에 저장된 크기.
-/// 프로젝트 필터와 받은 파일만 필터는 1행에 고정해 첫 화면에서 바로 보이게 한다.
+/// 1행은 프로젝트·받은 파일만, 2행은 범주 칩으로 나누고 모든 칩은 한 줄 고정을 강제해 좁은 iPad 사이드바에서도 세로로 꺾이지 않게 한다.
 struct FilesFilterBar: View {
     var listing: FilesListing
     @Bindable var browser: FilesBrowserState
@@ -632,44 +638,38 @@ struct FilesFilterBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if showsControlRow {
-                HStack(spacing: 8) {
-                    if listing.areas.count > 1 {
-                        Menu {
-                            Picker("프로젝트", selection: $browser.selectedAreaID) {
-                                Text("전체 프로젝트").tag(String?.none)
-                                ForEach(listing.areas, id: \.id) { area in
-                                    Text(area.title).tag(String?.some(area.id))
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        if listing.areas.count > 1 {
+                            Menu {
+                                Picker("프로젝트", selection: $browser.selectedAreaID) {
+                                    Text("전체 프로젝트").tag(String?.none)
+                                    ForEach(listing.areas, id: \.id) { area in
+                                        Text(area.title).tag(String?.some(area.id))
+                                    }
                                 }
+                            } label: {
+                                let activeTitle = listing.areas.first { $0.id == browser.selectedAreaID }?.title ?? String(localized: "프로젝트")
+                                HStack(spacing: 4) {
+                                    Image(systemName: "folder")
+                                    Text(activeTitle)
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.down")
+                                        .font(.caption2.weight(.semibold))
+                                }
+                                .modifier(FilterChipStyle(active: browser.selectedAreaID != nil))
                             }
-                        } label: {
-                            let activeTitle = listing.areas.first { $0.id == browser.selectedAreaID }?.title ?? String(localized: "프로젝트")
-                            HStack(spacing: 4) {
-                                Image(systemName: "folder")
-                                Text(activeTitle)
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                Image(systemName: "chevron.down")
-                                    .font(.caption2.weight(.semibold))
+                            .accessibilityLabel(Text("프로젝트 필터"))
+                        }
+                        if listing.storedBytes > 0 || browser.downloadedOnly {
+                            chip(String(localized: "받은 파일만"), count: nil, symbol: browser.downloadedOnly ? "checkmark.circle.fill" : "arrow.down.circle",
+                                 active: browser.downloadedOnly) {
+                                browser.downloadedOnly.toggle()
                             }
-                            .modifier(FilterChipStyle(active: browser.selectedAreaID != nil))
                         }
-                        .accessibilityLabel(Text("프로젝트 필터"))
-                    }
-                    if listing.storedBytes > 0 || browser.downloadedOnly {
-                        chip(String(localized: "받은 파일만"), count: nil, symbol: browser.downloadedOnly ? "checkmark.circle.fill" : "arrow.down.circle",
-                             active: browser.downloadedOnly) {
-                            browser.downloadedOnly.toggle()
-                        }
-                    }
-                    Spacer(minLength: 4)
-                    if listing.storedBytes > 0 {
-                        Text("저장됨 \(listing.storedBytes.formatted(.byteCount(style: .file)))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .monospacedDigit()
                     }
                 }
+                .scrollIndicators(.hidden)
             }
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
@@ -687,6 +687,13 @@ struct FilesFilterBar: View {
                 }
             }
             .scrollIndicators(.hidden)
+            if listing.storedBytes > 0 {
+                Text("이 기기에 저장됨 · \(listing.storedBytes.formatted(.byteCount(style: .file)))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .monospacedDigit()
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -710,6 +717,8 @@ private struct FilterChipStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .foregroundStyle(active ? .white : .primary)
@@ -774,6 +783,39 @@ struct FilesGridSection: Identifiable {
 }
 
 extension FilesListing {
+    /// 같은 프로젝트 이름(경로가 다른 워크트리 등)은 하나의 섹션으로 합쳐 중복 헤더를 막는다.
+    static func macProjectSections(from entries: [FileEntry]) -> [(id: String, title: String, entries: [FileEntry])] {
+        var order: [String] = []
+        var grouped: [String: (title: String, entries: [FileEntry])] = [:]
+        var common: [FileEntry] = []
+        for entry in entries {
+            guard let project = entry.resource?.project else {
+                common.append(entry)
+                continue
+            }
+            let key = FileEntry.projectAreaID(for: project.name)
+            if grouped[key] == nil {
+                order.append(key)
+                grouped[key] = (title: project.name, entries: [])
+            }
+            grouped[key]?.entries.append(entry)
+        }
+        var sections = order.compactMap { key -> (id: String, title: String, entries: [FileEntry])? in
+            guard let bucket = grouped[key] else { return nil }
+            let sorted = bucket.entries.filter(\.isLink) + bucket.entries.filter { !$0.isLink }
+            return (id: key, title: bucket.title, entries: sorted)
+        }
+        sections.sort { a, b in
+            let cmp = a.title.localizedStandardCompare(b.title)
+            return cmp == .orderedSame ? a.id < b.id : cmp == .orderedAscending
+        }
+        if !common.isEmpty {
+            let sorted = common.filter(\.isLink) + common.filter { !$0.isLink }
+            sections.append((id: "common", title: String(localized: "공통"), entries: sorted))
+        }
+        return sections
+    }
+
     func gridSections(state: PhoneViewState, browser: FilesBrowserState) -> [FilesGridSection] {
         var result: [FilesGridSection] = []
         let downloading = filtered.filter(\.isDownloading)
@@ -793,15 +835,9 @@ extension FilesListing {
             return result
         }
         let mac = filtered.filter { $0.resource != nil && !$0.isDownloading }
-        let areas = ResourceDescriptor.areas(mac.compactMap(\.resource))
-        if areas.contains(where: { $0.project != nil }) {
-            for area in areas {
-                let ids = Set(area.resources.map(\.id))
-                let inArea = mac.filter { entry in entry.resource.map { ids.contains($0.id) } ?? false }
-                let entries = inArea.filter(\.isLink) + inArea.filter { !$0.isLink }
-                if !entries.isEmpty {
-                    result.append(FilesGridSection(id: "area:" + area.id, title: area.title, entries: entries, showsAreaCaption: false))
-                }
+        if mac.contains(where: { $0.resource?.project != nil }) {
+            for section in Self.macProjectSections(from: mac) {
+                result.append(FilesGridSection(id: "area:" + section.id, title: section.title, entries: section.entries, showsAreaCaption: false))
             }
         } else {
             let links = mac.filter(\.isLink)
@@ -885,19 +921,12 @@ struct FilesListSections<Row: View>: View {
 
     @ViewBuilder private var macSections: some View {
         let mac = listing.filtered.filter { $0.resource != nil && !$0.isDownloading }
-        let areas = ResourceDescriptor.areas(mac.compactMap(\.resource))
-        if areas.contains(where: { $0.project != nil }) {
-            ForEach(areas) { area in
-                let ids = Set(area.resources.map(\.id))
-                let inArea = mac.filter { entry in entry.resource.map { ids.contains($0.id) } ?? false }
-                // 링크를 먼저, 파일을 다음에 놓고 한 번에 접는다.
-                let entries = inArea.filter(\.isLink) + inArea.filter { !$0.isLink }
-                if !entries.isEmpty {
-                    Section {
-                        FilesCappedRows(key: "area:" + area.id, entries: entries, browser: browser) { row($0, false) }
-                    } header: {
-                        Text(area.title)
-                    }
+        if mac.contains(where: { $0.resource?.project != nil }) {
+            ForEach(FilesListing.macProjectSections(from: mac), id: \.id) { section in
+                Section {
+                    FilesCappedRows(key: "area:" + section.id, entries: section.entries, browser: browser) { row($0, false) }
+                } header: {
+                    Text(section.title)
                 }
             }
         } else {
@@ -931,11 +960,14 @@ struct FileQuickActionButton: View {
     var item: FileItem
     var interaction: FilesInteraction
     var style: Style = .row
+    var isSelected = false
+
+    private var iconStyle: AnyShapeStyle { isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(PhoneTheme.tint) }
 
     var body: some View {
         switch item.primaryAction {
         case .cancel(let resourceID):
-            icon("xmark.circle.fill", label: String(localized: "받기 취소"), color: .secondary) {
+            icon("xmark.circle.fill", label: String(localized: "받기 취소"), style: isSelected ? AnyShapeStyle(.secondary) : AnyShapeStyle(.secondary)) {
                 interaction.actions.cancelDownload(resourceID)
             }
         case .retry(let resource):
@@ -943,19 +975,19 @@ struct FileQuickActionButton: View {
         case .update(let resource):
             titled(String(localized: "새 내용 받기"), symbol: "arrow.triangle.2.circlepath") { interaction.actions.downloadFile(resource) }
         case .quickLook(let url):
-            icon("eye", label: String(localized: "빠른 보기")) { interaction.quickLook(url) }
+            icon("eye", label: String(localized: "빠른 보기"), style: iconStyle) { interaction.quickLook(url) }
         case .download(let resource):
-            icon("arrow.down.circle", label: String(localized: "받기")) { interaction.actions.downloadFile(resource) }
+            icon("arrow.down.circle", label: String(localized: "받기"), style: iconStyle) { interaction.actions.downloadFile(resource) }
         case nil:
             EmptyView()
         }
     }
 
-    private func icon(_ symbol: String, label: String, color: Color = PhoneTheme.tint, action: @escaping () -> Void) -> some View {
+    private func icon(_ symbol: String, label: String, style: AnyShapeStyle = AnyShapeStyle(PhoneTheme.tint), action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.body)
-                .foregroundStyle(color)
+                .foregroundStyle(style)
                 .frame(width: 32, height: 32)
                 .contentShape(Rectangle())
         }
@@ -971,9 +1003,9 @@ struct FileQuickActionButton: View {
                 .font(.caption.weight(.semibold))
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .tint(PhoneTheme.tint)
+                .tint(isSelected ? .primary : PhoneTheme.tint)
         case .card:
-            icon(symbol, label: title, action: action)
+            icon(symbol, label: title, style: iconStyle, action: action)
         }
     }
 }
@@ -1062,6 +1094,7 @@ struct LinkContextMenu: View {
 struct LinkOpenButton: View {
     var link: ResourceDescriptor
     var interaction: FilesInteraction
+    var isSelected = false
 
     var body: some View {
         if let url = link.link.flatMap(URL.init(string:)) {
@@ -1070,7 +1103,7 @@ struct LinkOpenButton: View {
             } label: {
                 Image(systemName: "arrow.up.right.square")
                     .font(.body)
-                    .foregroundStyle(PhoneTheme.tint)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(PhoneTheme.tint))
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
             }
@@ -1755,14 +1788,18 @@ struct FilesSortMenu: View {
 struct LinkRow: View {
     var resource: ResourceDescriptor
     var areaCaption: String? = nil
+    var isSelected = false
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Image(systemName: LinkDetailView.isWeb(resource.link) ? "safari" : "arrow.up.forward.app")
                 .font(.system(size: 19))
-                .foregroundStyle(PhoneTheme.tint)
+                .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(PhoneTheme.tint))
                 .frame(width: 36, height: 36)
-                .background(PhoneTheme.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(
+                    isSelected ? Color.primary.opacity(0.14) : PhoneTheme.tint.opacity(0.10),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(resource.name)
@@ -1772,7 +1809,7 @@ struct LinkRow: View {
                 HStack(spacing: 4) {
                     if let areaCaption {
                         Text(areaCaption)
-                            .foregroundStyle(PhoneTheme.tint)
+                            .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(PhoneTheme.tint))
                         Text("·").foregroundStyle(.secondary)
                     }
                     Text(resource.link ?? "")
@@ -1790,9 +1827,10 @@ struct LinkRow: View {
 struct FileListRow: View {
     var item: FileItem
     var areaCaption: String? = nil
+    var isSelected = false
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             FileThumbnail(url: item.received?.url, type: item.type, size: 40, cornerRadius: 8)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.name)
@@ -1801,13 +1839,13 @@ struct FileListRow: View {
                     .truncationMode(.middle)
                 if let progress = item.progress, item.isDownloading {
                     ProgressView(value: progress.fraction)
-                        .tint(PhoneTheme.tint)
+                        .tint(isSelected ? .primary : PhoneTheme.tint)
                     Text("받는 중 \(String(Int(progress.fraction * 100)))% · \(progress.received.formatted(.byteCount(style: .file))) / \(progress.total.formatted(.byteCount(style: .file)))")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 } else {
                     HStack(spacing: 6) {
-                        FileStatusPill(item: item)
+                        FileStatusPill(item: item, isSelected: isSelected)
                         Text(([item.size.formatted(.byteCount(style: .file)), item.type?.localizedDescription ?? String(localized: "파일")] + (areaCaption.map { [$0] } ?? [])).joined(separator: " · "))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -1826,6 +1864,7 @@ struct FileStatusPill: View {
     var item: FileItem
     /// 아직 받지 않은 파일에도 "받기 전"을 보인다.
     var showNotDownloaded = false
+    var isSelected = false
 
     private struct Appearance {
         var title: String
@@ -1861,8 +1900,8 @@ struct FileStatusPill: View {
             .fixedSize()
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .foregroundStyle(appearance.color)
-            .background(appearance.color.opacity(0.14), in: Capsule())
+            .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(appearance.color))
+            .background(isSelected ? Color.primary.opacity(0.14) : appearance.color.opacity(0.14), in: Capsule())
         }
     }
 }

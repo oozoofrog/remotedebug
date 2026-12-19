@@ -240,6 +240,8 @@ struct PendingPairRequestRow: View {
                     Spacer(minLength: 8)
                     Text(isApp ? "앱 QR 요청" : "설치 페이지 요청")
                         .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize()
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(.tint.opacity(0.15), in: Capsule())

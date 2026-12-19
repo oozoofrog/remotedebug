@@ -78,6 +78,8 @@ struct PadSettingsView: View {
                     if category == .connection, let count = pairingModel?.pendingPairRequests.count, count > 0 {
                         Text("\(String(count))")
                             .font(.caption.weight(.semibold).monospacedDigit())
+                            .lineLimit(1)
+                            .fixedSize()
                             .foregroundStyle(.white)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
@@ -185,6 +187,8 @@ struct PadSettingsView: View {
                         if count > 0 {
                             Text("\(count)")
                                 .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .lineLimit(1)
+                                .fixedSize()
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2)

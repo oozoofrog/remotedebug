@@ -825,19 +825,27 @@ struct MediaSourceBadge: View {
     private var color: Color { source == .streaming ? PhoneTheme.tint : .green }
 
     var body: some View {
-        let label = Label(source == .streaming ? "스트리밍" : "저장됨",
-                          systemImage: source == .streaming ? "dot.radiowaves.left.and.right" : "checkmark.circle.fill")
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
+        let label = HStack(spacing: 4) {
+            Image(systemName: source == .streaming ? "dot.radiowaves.left.and.right" : "checkmark.circle.fill")
+            Text(source == .streaming ? String(localized: "스트리밍") : String(localized: "저장됨"))
+        }
+        .font(.caption.weight(.medium))
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
         switch style {
         case .standard:
             label
                 .foregroundStyle(color)
+                .lineLimit(1)
+                .fixedSize()
                 .background(color.opacity(0.12), in: Capsule())
         case .overlay:
             label
                 .foregroundStyle(.white)
+                .lineLimit(1)
+                .fixedSize()
                 .background(.black.opacity(0.55), in: Capsule())
         }
     }

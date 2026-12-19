@@ -218,11 +218,16 @@ struct PadReviewCompareStage: View {
                         Button {
                             onOpenSingle(media.id)
                         } label: {
-                            Label(media.displayName, systemImage: ReviewWords.symbol(media.kind))
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(Color.secondary.opacity(0.10), in: Capsule())
+                            HStack(spacing: 4) {
+                                Image(systemName: ReviewWords.symbol(media.kind))
+                                Text(media.displayName)
+                            }
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Color.secondary.opacity(0.10), in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }
@@ -492,6 +497,8 @@ private struct PadCompareCandidateCard: View {
 
                         Text(verbatim: "\(MediaTransportControls.label(playback.current)) / \(playback.duration.map(MediaTransportControls.label) ?? "--:--")")
                             .font(.caption2.monospacedDigit())
+                            .lineLimit(1)
+                            .fixedSize()
                             .foregroundStyle(.white)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)

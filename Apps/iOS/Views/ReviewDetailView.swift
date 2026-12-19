@@ -384,10 +384,15 @@ struct ReviewDetailView: View {
                                         Button {
                                             draft.selectMedia(media.id)
                                         } label: {
-                                            Label(media.displayName, systemImage: ReviewWords.symbol(media.kind))
-                                                .font(.caption)
-                                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                                .background(selected ? PhoneTheme.tint.opacity(0.16) : Color.secondary.opacity(0.08), in: Capsule())
+                                            HStack(spacing: 4) {
+                                                Image(systemName: ReviewWords.symbol(media.kind))
+                                                Text(media.displayName)
+                                            }
+                                            .font(.caption)
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .padding(.horizontal, 10).padding(.vertical, 5)
+                                            .background(selected ? PhoneTheme.tint.opacity(0.16) : Color.secondary.opacity(0.08), in: Capsule())
                                         }
                                         .buttonStyle(.plain)
                                         .contextMenu { attachmentContextMenu(for: media, item: item) }
@@ -404,10 +409,15 @@ struct ReviewDetailView: View {
                                     Button {
                                         draft.selectMedia(media.id)
                                     } label: {
-                                        Label(media.displayName, systemImage: ReviewWords.symbol(media.kind))
-                                            .font(.caption.weight(.medium))
-                                            .padding(.horizontal, 10).padding(.vertical, 6)
-                                            .background(selected ? PhoneTheme.tint.opacity(0.18) : Color.secondary.opacity(0.12), in: Capsule())
+                                        HStack(spacing: 4) {
+                                            Image(systemName: ReviewWords.symbol(media.kind))
+                                            Text(media.displayName)
+                                        }
+                                        .font(.caption.weight(.medium))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .padding(.horizontal, 10).padding(.vertical, 6)
+                                        .background(selected ? PhoneTheme.tint.opacity(0.18) : Color.secondary.opacity(0.12), in: Capsule())
                                     }
                                     .buttonStyle(.plain)
                                     .contextMenu { attachmentContextMenu(for: media, item: item) }

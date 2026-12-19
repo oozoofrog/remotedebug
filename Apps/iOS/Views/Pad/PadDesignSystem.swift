@@ -82,6 +82,8 @@ struct PadSectionHeader<Trailing: View>: View {
             if let count {
                 Text(verbatim: String(count))
                     .font(.caption.monospacedDigit().weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize()
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
