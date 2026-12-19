@@ -394,10 +394,6 @@ struct RootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tint(PhoneTheme.tint)
-        .environment(\.mediaStreamModel, model)
-        .environment(\.pairingApprovalModel, model)
-        .environment(\.crashPanel, CrashPanel(state: settings, actions: settingsActions))
-        .environment(\.openSettingsAction, OpenSettingsAction(token: ObjectIdentifier(nav)) { nav.showsSettings = true })
         .task {
             model.log(.info, "app", "앱 시작: 버전 \(services.appVersion), 처음 실행 \(Self.stamp(services.installedAt)), iOS \(UIDevice.current.systemVersion)")
             await tunnel.reload()
@@ -474,6 +470,12 @@ struct RootView: View {
             InviteDeviceSheet(model: model)
                 .presentationSizing(.form)
         }
+        // 환경 값은 위의 시트들보다 뒤(바깥)에 둔다. `.environment`는 그 안쪽 뷰에만 내려가므로, 시트보다 앞에 두면
+        // 시트 내용(설정 화면의 `pairingApprovalModel`)이 값을 받지 못해 페어링 승인 구역이 사라진다.
+        .environment(\.mediaStreamModel, model)
+        .environment(\.pairingApprovalModel, model)
+        .environment(\.crashPanel, CrashPanel(state: settings, actions: settingsActions))
+        .environment(\.openSettingsAction, OpenSettingsAction(token: ObjectIdentifier(nav)) { nav.showsSettings = true })
         .onChange(of: pairingActive, initial: true) { _, active in
             // 확인 숫자를 Mac 화면과 견주는 동안 화면이 꺼지면 앱이 백그라운드로 가 페어링이 끊긴다.
             UIApplication.shared.isIdleTimerDisabled = active
