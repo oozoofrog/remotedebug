@@ -7742,6 +7742,34 @@
         }
       }
     },
+    "Mac에 연결할 수 없습니다. Mac이 깨어 있고 공유 중인지 확인한 뒤 다시 시도하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't connect to the Mac. Check that the Mac is awake and sharing, then try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macに接続できません。Macが起動して共有中か確認してから、もう一度試してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接 Mac。请确认 Mac 已唤醒且正在共享，然后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法連線到 Mac。請確認 Mac 已喚醒且正在共享，然後重試。"
+          }
+        }
+      }
+    },
     "Mac에 이 빌드가 없습니다. 목록을 새로고침하세요.": {
       "localizations": {
         "en": {
@@ -8271,6 +8299,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "已從 Mac 列表中刪除的要求"
+          }
+        }
+      }
+    },
+    "Mac의 응답 시간이 지났습니다. Mac이 깨어 있고 공유 중인지 확인한 뒤 다시 시도하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac took too long to respond. Check that the Mac is awake and sharing, then try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macからの応答がタイムアウトしました。Macが起動して共有中か確認してから、もう一度試してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 响应超时。请确认 Mac 已唤醒且正在共享，然后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 回應逾時。請確認 Mac 已喚醒且正在共享，然後重試。"
           }
         }
       }

@@ -1652,3 +1652,135 @@ private final class Recorder {
         #expect(await h.model.openNotification(PushOpen(target: .files, action: .openLink, id: id)) == PushFollowUp.none)
     }
 }
+
+@MainActor
+@Suite struct ClientModelRefreshRecoveryTests {
+    @Test func concurrentRefreshesCoalesceIntoSingleListFetch() async {
+        let h = Harness(storedHost: Harness.pairedHost)
+        h.serveHostInfoAndBuilds()
+        h.transport.hold("GET", "/v1/info")
+
+        let first = Task { await h.model.restore() }
+        await h.waitUntil { h.transport.waiting("GET", "/v1/info") == 1 }
+        let second = Task { await h.model.refresh() }
+        await Task.yield()
+
+        h.transport.release("GET", "/v1/info")
+        await first.value
+        await second.value
+
+        #expect(h.transport.count("GET", "/v1/info") == 1)
+        #expect(h.transport.count("GET", "/v1/builds") == 1)
+        #expect(!h.model.isRefreshing)
+    }
+
+    @Test func isRefreshingClearsBeforePostListLogUploadFinishes() async {
+        let h = Harness(storedHost: Harness.pairedHost)
+        h.serveHostInfoAndBuilds()
+        h.transport.on("POST", "/v1/logs", .json(#"{"accepted":1}"#, status: 202))
+        h.transport.hold("POST", "/v1/logs")
+        h.model.log(.info, "app", "로그")
+
+        let refresh = Task { await h.model.restore() }
+        await h.waitUntil { h.transport.waiting("POST", "/v1/logs") == 1 }
+
+        #expect(!h.model.isRefreshing)
+        #expect(h.model.hasVPNNeed)
+
+        h.transport.release("POST", "/v1/logs")
+        await refresh.value
+        #expect(!h.model.isRefreshing)
+        #expect(!h.model.hasVPNNeed)
+    }
+
+    @Test func connectionFailureDuringVPNTransitionQueuesRetryAndRecovers() async {
+        let h = Harness(storedHost: Harness.pairedHost)
+        h.transport.on("GET", "/v1/info", .fail(.networkConnectionLost), .json(Examples.info))
+        h.transport.on("GET", "/v1/builds", .json(Examples.builds))
+        h.transport.hold("GET", "/v1/info")
+
+        let refresh = Task { await h.model.restore() }
+        await h.waitUntil { h.transport.waiting("GET", "/v1/info") == 1 }
+
+        h.tunnel.set(.connecting)
+        await h.waitUntil { h.model.tunnel == .connecting }
+        h.transport.release("GET", "/v1/info")
+        await refresh.value
+
+        #expect(h.model.refreshError == nil)
+        #expect(h.model.lastError == nil)
+        #expect(h.model.needsTunnel)
+
+        let resetsBefore = h.transport.resetCount
+        h.tunnel.set(.connected)
+        await h.waitUntil { h.model.buildsLoadedAt != nil }
+
+        #expect(h.transport.resetCount > resetsBefore)
+        #expect(h.model.builds.count == 1)
+        #expect(h.model.refreshError == nil)
+        #expect(h.model.lastError == nil)
+    }
+
+    @Test func vpnReconnectAfterConnectionRefreshErrorAutomaticallyRetriesAndClearsError() async {
+        let h = Harness(storedHost: Harness.pairedHost)
+        h.transport.on("GET", "/v1/info", .fail(.timedOut), .json(Examples.info))
+        h.transport.on("GET", "/v1/builds", .json(Examples.builds))
+
+        await h.model.restore()
+        #expect(h.model.refreshErrorCode == HostAPIError.timedOutCode)
+        #expect(h.model.refreshError != nil)
+        #expect(h.model.lastError == h.model.refreshError)
+
+        let resetsBefore = h.transport.resetCount
+        h.tunnel.set(.off)
+        await h.waitUntil { h.model.tunnel == .off }
+        h.tunnel.set(.connected)
+        await h.waitUntil { h.model.buildsLoadedAt != nil }
+
+        #expect(h.transport.resetCount > resetsBefore)
+        #expect(h.model.builds.count == 1)
+        #expect(h.model.refreshError == nil)
+        #expect(h.model.refreshErrorCode == nil)
+        #expect(h.model.lastError == nil)
+    }
+
+    @Test func stopPollingCancelsInFlightRefreshAndSkipsPostListSteps() async {
+        let h = Harness(storedHost: Harness.pairedHost)
+        h.serveHostInfoAndBuilds()
+        h.transport.on("GET", "/v1/resources", .json(#"{"resources":[]}"#))
+        h.transport.on("GET", "/v1/reviews", .json(#"{"reviews":[]}"#))
+        h.transport.on("POST", "/v1/logs", .json(#"{"accepted":1}"#, status: 202))
+        h.transport.hold("GET", "/v1/builds")
+        h.model.log(.info, "app", "대기 중 로그")
+
+        let refresh = Task { await h.model.restore() }
+        await h.waitUntil { h.transport.waiting("GET", "/v1/builds") == 1 }
+        #expect(h.model.isRefreshing)
+
+        h.model.stopPolling()
+        #expect(!h.model.isRefreshing)
+
+        h.transport.release("GET", "/v1/builds")
+        await refresh.value
+
+        #expect(!h.model.isRefreshing)
+        #expect(h.model.refreshError == nil)
+        #expect(h.model.lastError == nil)
+        #expect(h.transport.count("GET", "/v1/resources") == 0)
+        #expect(h.transport.count("GET", "/v1/reviews") == 0)
+        #expect(h.transport.count("POST", "/v1/logs") == 0)
+    }
+
+    @Test func refreshFailureLogsDiagnosticCodeWhileKeepingUIMessageClean() async {
+        let h = Harness(storedHost: Harness.pairedHost)
+        h.transport.on("GET", "/v1/info", .fail(.timedOut))
+        await h.model.restore()
+
+        #expect(h.model.refreshErrorCode == HostAPIError.timedOutCode)
+        #expect(h.model.refreshError?.contains("[") != true)
+        #expect(h.model.lastError?.contains("[") != true)
+        #expect(h.model.logBook.recent.contains {
+            $0.source == "builds" && $0.message.contains("[timed_out: URLError -1001]")
+        })
+    }
+}

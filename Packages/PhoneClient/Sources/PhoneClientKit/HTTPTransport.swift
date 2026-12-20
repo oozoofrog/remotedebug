@@ -7,9 +7,13 @@ public protocol HTTPTransport: Sendable {
     /// 본문을 임시 파일로 받는다. 돌려준 파일은 부른 쪽이 옮기거나 지운다.
     /// `key`가 같은 이전 전송이 끊겼으면 이어 받는다. `progress`는 받은 바이트와 전체 바이트를 알린다.
     func download(_ request: URLRequest, key: String, context: Data?, progress: @escaping FileDownloader.Progress) async throws -> (URL, HTTPURLResponse)
+    /// 유휴 keep-alive 연결을 비운다. VPN 재연결이나 네트워크 변경 뒤에 낡은 소켓을 쓰지 않도록 부른다.
+    func resetConnections() async
 }
 
 extension HTTPTransport {
+    public func resetConnections() async {}
+
     /// 기본 구현은 `send`로 받은 본문을 임시 파일에 쓴다(시험용 가짜 전송).
     public func download(_ request: URLRequest, key: String, context: Data?, progress: @escaping FileDownloader.Progress) async throws -> (URL, HTTPURLResponse) {
         let (data, response) = try await send(request)
@@ -47,8 +51,48 @@ public final class URLSessionTransport: HTTPTransport {
         try await FileDownloader.shared.download(request, key: key, context: context, progress: progress)
     }
 
+    public func resetConnections() async {
+        await session.reset()
+    }
+
+    static func canRetryMethod(_ method: String?) -> Bool {
+        let normalized = (method ?? "GET").uppercased()
+        return normalized == "GET" || normalized == "HEAD"
+    }
+
+    static func isRetryableTransientError(_ error: URLError) -> Bool {
+        switch error.code {
+        case .networkConnectionLost, .cannotFindHost, .cannotConnectToHost,
+             .dnsLookupFailed, .notConnectedToInternet, .secureConnectionFailed:
+            true
+        default:
+            false
+        }
+    }
+
+    private static func seconds(until deadline: ContinuousClock.Instant, from now: ContinuousClock.Instant) -> TimeInterval {
+        let remaining = now.duration(to: deadline)
+        return TimeInterval(remaining.components.seconds) + TimeInterval(remaining.components.attoseconds) / 1e18
+    }
+
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let limit = min(max(request.timeoutInterval, 1), maximumTimeout)
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(limit))
+        do {
+            return try await sendOnce(request, timeout: limit)
+        } catch let error as URLError where Self.canRetryMethod(request.httpMethod) && Self.isRetryableTransientError(error) {
+            let remainingBeforeWait = Self.seconds(until: deadline, from: clock.now)
+            guard remainingBeforeWait >= 2.0, !Task.isCancelled else { throw error }
+            await session.reset()
+            try await Task.sleep(for: .milliseconds(400))
+            let remaining = Self.seconds(until: deadline, from: clock.now)
+            guard remaining >= 1.0, !Task.isCancelled else { throw error }
+            return try await sendOnce(request, timeout: remaining)
+        }
+    }
+
+    private func sendOnce(_ request: URLRequest, timeout: TimeInterval) async throws -> (Data, HTTPURLResponse) {
         let session = self.session
         return try await withThrowingTaskGroup(of: (Data, HTTPURLResponse).self) { group in
             group.addTask {
@@ -57,7 +101,7 @@ public final class URLSessionTransport: HTTPTransport {
                 return (data, http)
             }
             group.addTask {
-                try await Task.sleep(for: .seconds(limit))
+                try await Task.sleep(for: .seconds(timeout))
                 throw URLError(.timedOut)
             }
             defer { group.cancelAll() }

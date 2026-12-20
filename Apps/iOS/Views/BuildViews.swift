@@ -18,14 +18,23 @@ struct BuildListSection: View {
             if state.buildsLoadedAt == nil {
                 notLoaded
             } else {
-                if let error = state.refreshError {
-                    Label {
-                        Text("목록을 새로 받지 못했습니다. 아래는 이전 목록입니다.")
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                if let error = state.displayedRefreshError {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label {
+                            Text("목록을 새로 받지 못했습니다. 아래는 이전 목록입니다.")
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                        .font(.footnote.weight(.medium))
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("다시 시도") { Task { await actions.refresh() } }
+                            .font(.footnote.weight(.semibold))
+                            .buttonStyle(.borderless)
                     }
-                    .font(.footnote)
-                    .accessibilityHint(error)
+                    .padding(.vertical, 2)
                 }
                 if builds.isEmpty {
                     ContentUnavailableView {
@@ -78,13 +87,15 @@ struct BuildListSection: View {
                 ProgressView()
                 Text("빌드 목록을 받는 중")
             }
-        } else if let error = state.refreshError {
+        } else if let error = state.displayedRefreshError {
             VStack(alignment: .leading, spacing: 8) {
-                Text(error).font(.subheadline)
+                Text(error)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button("다시 시도") { Task { await actions.refresh() } }
                     .buttonStyle(.borderless)
             }
-        } else if state.tunnel != .connected {
+        } else if !state.isHostReachable {
             Text("VPN이 연결되면 빌드 목록을 받습니다.")
                 .foregroundStyle(.secondary)
         } else {

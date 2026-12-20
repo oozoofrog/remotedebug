@@ -73,7 +73,7 @@ struct PadBuildsWorkspace: View {
                         PendingPairRequestsBanner(count: state.pendingPairRequestCount, open: actions.openPairRequests)
                     }
 
-                    if let message = state.lastError {
+                    if let message = state.topBannerError {
                         errorCard(message)
                     }
 
@@ -567,12 +567,20 @@ struct PadBuildsWorkspace: View {
             if state.buildsLoadedAt == nil {
                 notLoadedCard
             } else {
-                if let error = state.refreshError {
+                if let error = state.displayedRefreshError {
                     PadSurfaceCard(accentBorder: .orange.opacity(0.6), borderWidth: 1.5) {
-                        Label("목록을 새로 받지 못했습니다. 아래는 이전 목록입니다.", systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .font(.footnote)
-                            .accessibilityHint(error)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("목록을 새로 받지 못했습니다. 아래는 이전 목록입니다.", systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                                .font(.footnote.weight(.medium))
+                            Text(error)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("다시 시도") { Task { await actions.refresh() } }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
                     }
                 }
                 if appGroups.isEmpty {
@@ -604,13 +612,15 @@ struct PadBuildsWorkspace: View {
                     ProgressView()
                     Text("빌드 목록을 받는 중")
                 }
-            } else if let error = state.refreshError {
+            } else if let error = state.displayedRefreshError {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(error).font(.subheadline)
+                    Text(error)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
                     Button("다시 시도") { Task { await actions.refresh() } }
                         .buttonStyle(.borderedProminent)
                 }
-            } else if state.tunnel != .connected {
+            } else if !state.isHostReachable {
                 Text("VPN이 연결되면 빌드 목록을 받습니다.")
                     .foregroundStyle(.secondary)
             } else {

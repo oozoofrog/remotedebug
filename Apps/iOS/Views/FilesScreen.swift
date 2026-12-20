@@ -492,7 +492,7 @@ struct FilesStatusBanner: View {
             if !state.tunnelAvailable && message == ClientModel.tunnelFailedMessage {
                 return String(localized: "이 기기에서는 VPN을 사용할 수 없어 Mac에 연결하지 못했습니다.")
             }
-            return message
+            return state.displayErrorMessage(for: message, code: message == state.refreshError ? state.refreshErrorCode : nil)
         case .offline(let lastChecked):
             return lastChecked.map { String(localized: "Mac에 연결되지 않음 · 마지막 확인: \(Self.stamp($0))") } ?? String(localized: "Mac에 연결되지 않음")
         case .stale(let lastChecked):

@@ -36,7 +36,7 @@ struct PhoneScreen: View {
                     .listRowBackground(Color.clear)
                 }
 
-                if let message = state.lastError {
+                if let message = state.topBannerError {
                     ErrorBanner(message: message, dismiss: actions.clearError)
                 }
 

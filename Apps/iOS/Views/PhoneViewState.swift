@@ -14,6 +14,7 @@ struct PhoneViewState {
     var builds: [BuildDescriptor] = []
     var buildsLoadedAt: Date?
     var refreshError: String?
+    var refreshErrorCode: String?
     var installs: [String: InstallState] = [:]
     /// 설치 전에 VPN을 이 앱으로 옮기는 단계(빌드 id별).
     var installPreparations: [String: InstallPreparation] = [:]
@@ -115,6 +116,7 @@ extension PhoneViewState {
             fileProgress: model.fileProgress
         )
         self.nodeFQDN = nodeFQDN
+        self.refreshErrorCode = model.refreshErrorCode
         self.resourcesLoadedAt = model.resourcesLoadedAt
         self.resourcesFromCache = model.resourcesFromCache
         self.filesError = model.filesError
@@ -152,6 +154,24 @@ extension PhoneViewState {
 
     /// Mac과 지금 주고받을 수 있다(VPN 연결 또는 같은 Wi-Fi·USB 직접 연결).
     var isHostReachable: Bool { tunnel == .connected || directConnected }
+
+    /// 연결 상태에 맞게 조정한 오류 문구. VPN·직접 연결이 이미 살아 있으면 "VPN이 켜져 있는지" 대신 Mac 상태 확인을 안내한다.
+    func displayErrorMessage(for message: String, code: String? = nil) -> String {
+        HostAPIError.displayMessage(for: message, code: code, isHostReachable: isHostReachable)
+    }
+
+    /// 화면 맨 위 오류 배너에 보일 문구. 빌드 목록 새로고침 오류는 빌드 칸 안에서 원인과 '다시 시도'와 함께 한 번만 보인다.
+    var topBannerError: String? {
+        guard let message = lastError else { return nil }
+        if host != nil, message == refreshError { return nil }
+        return displayErrorMessage(for: message)
+    }
+
+    /// 빌드 칸에 보일 새로고침 실패 문구. 새로고침 중이면 이전 실패 문구를 감춘다.
+    var displayedRefreshError: String? {
+        guard !isRefreshing, let message = refreshError else { return nil }
+        return displayErrorMessage(for: message, code: refreshErrorCode)
+    }
 
     /// 파일 탭에서 "VPN 켜기"를 권할 수 있다.
     var canOfferVPN: Bool { tunnelAvailable && !isHostReachable }

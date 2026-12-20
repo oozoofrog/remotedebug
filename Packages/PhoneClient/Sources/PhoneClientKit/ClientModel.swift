@@ -242,6 +242,8 @@ public final class ClientModel {
     public private(set) var buildsLoadedAt: Date?
     /// 마지막 새로고침의 실패 안내. 성공하면 `nil`.
     public private(set) var refreshError: String?
+    /// 마지막 새로고침 실패의 오류 코드(`HostAPIError.code`). 성공하거나 코드가 없으면 `nil`.
+    public private(set) var refreshErrorCode: String?
     /// 빌드 id → 설치 상태.
     public private(set) var installs: [String: InstallState] = [:]
     public private(set) var tunnel: TunnelState
@@ -392,7 +394,10 @@ public final class ClientModel {
     @ObservationIgnored private var activeSessions: [String: ActiveSession] = [:]
     @ObservationIgnored private var resumeTask: Task<Void, Never>?
     @ObservationIgnored private var tunnelObserver: Task<Void, Never>?
-    @ObservationIgnored private var refreshesInFlight = 0
+    /// 현재 진행 중인 목록 받기 작업(중복 실행 합치기와 백그라운드 전환 시 취소용).
+    @ObservationIgnored private var activeRefresh: (token: UUID, generation: Int, task: Task<HostAPI?, Never>)?
+    /// 목록 받기 뒤의 동기화까지 포함한 전체 `refresh()` 실행 수(`hasVPNNeed`용).
+    @ObservationIgnored private var refreshWorkInFlight = 0
     /// 앱이 백그라운드에 있다(`stopPolling`과 `resumePolling` 사이). 이때 끝난 새로고침 실패는 화면에 올리지 않는다.
     @ObservationIgnored private var isBackgrounded = false
     /// 백그라운드로 간 횟수. 새로고침 도중에 다녀왔는지 가린다.
@@ -956,7 +961,7 @@ public final class ClientModel {
                   refreshGeneration == pairRequestRefreshGeneration else { return }
             let message = Self.message(for: error)
             pairRequestsError = message
-            log(.warning, "pairing", "대리 승인 요청 목록 받기 실패: \(message)")
+            log(.warning, "pairing", "대리 승인 요청 목록 받기 실패: \(Self.logDetail(for: error))")
         }
     }
 
@@ -1025,70 +1030,113 @@ public final class ClientModel {
     public func refresh() async {
         guard let current = host, makeAPI(current.fqdn) != nil else { return }
         let generation = hostGeneration
+        if let running = activeRefresh, running.generation == generation {
+            _ = await running.task.value
+            return
+        }
         let backgroundsAtStart = backgroundCount
-        refreshesInFlight += 1
+        refreshWorkInFlight += 1
+        defer { refreshWorkInFlight -= 1 }
+        // 목록 받기 단계만 `isRefreshing`과 중복 합치기 범위로 둔다.
+        // 뒤이은 로그·알림·검토 동기화가 오래 걸려도 화면 스피너는 목록이 오면 바로 멈춘다.
+        let token = UUID()
+        let task = Task<HostAPI?, Never> { [weak self] in
+            guard let self else { return nil }
+            defer {
+                if self.activeRefresh?.token == token {
+                    self.activeRefresh = nil
+                    self.isRefreshing = false
+                }
+            }
+            // 같은 네트워크면 직접 받는다. 아니면 VPN으로: 꺼져 있고 자동으로 켤 수 있으면 켜고 연결을 기다린다.
+            // 그러지 못하면 연결될 때 이어 한다.
+            let api: HostAPI
+            do {
+                let (info, list, used) = try await self.viaHost(current, tunnel: { [self] in
+                    await self.connectedTunnel(queue: .refresh) && generation == self.hostGeneration && !Task.isCancelled
+                }) { api -> (InfoResponse, [BuildDescriptor]?, HostAPI) in
+                    let info = try await api.info()
+                    // 다른 Mac이거나 규약이 다르면 빌드 목록을 받지 않는다.
+                    guard info.hostId == current.hostId, info.protocolVersion == 1 else { return (info, nil, api) }
+                    return (info, try await api.builds(), api)
+                }
+                api = used
+                guard !Task.isCancelled, generation == self.hostGeneration else { return nil }
+                guard info.hostId == current.hostId else {
+                    self.failRefresh(Self.hostChangedMessage)
+                    return nil
+                }
+                guard info.protocolVersion == 1, let list else {
+                    self.failRefresh(HostAPIError.protocolMismatch("info.protocol").userMessage, code: HostAPIError.protocolMismatchCode)
+                    return nil
+                }
+                if self.builds.map(\.id) != list.map(\.id) {
+                    self.log(.info, "builds", "빌드 목록 \(list.count)개: " + list.map { "\($0.displayName) \($0.id) 게시 \(RDTimestamp.string($0.publishedAt))" }.joined(separator: ", "))
+                }
+                self.builds = list
+                self.buildsLoadedAt = self.clock.now
+                if let previous = self.refreshError, self.lastError == previous { self.lastError = nil }
+                self.refreshError = nil
+                self.refreshErrorCode = nil
+                let updatePage = PairedHost.validUpdatePage(info.updatePage)
+                if var updated = self.host, info.hostName != updated.hostName || updatePage != updated.updatePage {
+                    if updatePage != updated.updatePage { self.log(.info, "update", "업데이트 페이지: \(updatePage?.absoluteString ?? "없음")") }
+                    updated.hostName = info.hostName
+                    updated.updatePage = updatePage
+                    self.host = updated
+                    try? self.store.save(updated)
+                }
+            } catch is VPNNotConnected {
+                return nil
+            } catch {
+                guard !(error is CancellationError), !Task.isCancelled, generation == self.hostGeneration else { return nil }
+                // 백그라운드에서는 iOS가 앱을 멈춰 요청이 끊긴다. 앱으로 돌아오면 다시 받으므로 오류로 올리지 않는다.
+                guard !self.isBackgrounded, self.backgroundCount == backgroundsAtStart else {
+                    self.log(.debug, "builds", "백그라운드에서 끊긴 목록 받기: \(Self.logDetail(for: error))")
+                    return nil
+                }
+                let currentTunnel = self.tunnelController.currentState()
+                if let apiError = error as? HostAPIError, apiError.isConnectionFailure,
+                   !self.isDirectConnected, currentTunnel != .connected {
+                    self.log(.info, "builds", "VPN 전환 중 목록 받기 중단(\(Self.logDetail(for: error))), 연결 후 다시 받음")
+                    if self.autoStartTask != nil || currentTunnel == .connecting || currentTunnel == .disconnecting {
+                        self.tunnel = currentTunnel
+                        self.needsTunnel = true
+                        self.refreshQueued = true
+                    } else if self.autoStartDecision(currentTunnel) == .start {
+                        self.tunnel = currentTunnel
+                        self.needsTunnel = true
+                        self.refreshQueued = true
+                        Task { [weak self] in _ = await self?.autoStartTunnel() }
+                    } else {
+                        _ = self.ensureTunnel(queue: .refresh)
+                    }
+                    return nil
+                }
+                self.failRefresh(Self.message(for: error), code: (error as? HostAPIError)?.code, detail: Self.logDetail(for: error))
+                return nil
+            }
+            guard !Task.isCancelled, generation == self.hostGeneration, self.backgroundCount == backgroundsAtStart else { return nil }
+            await self.refreshResources(api: api, host: current, generation: generation)
+            guard !Task.isCancelled, generation == self.hostGeneration, self.backgroundCount == backgroundsAtStart else { return nil }
+            await self.refreshReviews(api: api, generation: generation)
+            return api
+        }
+        activeRefresh = (token: token, generation: generation, task: task)
         isRefreshing = true
-        defer {
-            refreshesInFlight -= 1
-            isRefreshing = refreshesInFlight > 0
-        }
-        // 같은 네트워크면 직접 받는다. 아니면 VPN으로: 꺼져 있고 자동으로 켤 수 있으면 켜고 연결을 기다린다.
-        // 그러지 못하면 연결될 때 이어 한다.
-        let api: HostAPI
-        do {
-            let (info, list, used) = try await viaHost(current, tunnel: { [self] in
-                await connectedTunnel(queue: .refresh) && generation == hostGeneration
-            }) { api -> (InfoResponse, [BuildDescriptor]?, HostAPI) in
-                let info = try await api.info()
-                // 다른 Mac이거나 규약이 다르면 빌드 목록을 받지 않는다.
-                guard info.hostId == current.hostId, info.protocolVersion == 1 else { return (info, nil, api) }
-                return (info, try await api.builds(), api)
-            }
-            api = used
-            guard generation == hostGeneration else { return }
-            guard info.hostId == current.hostId else {
-                failRefresh(Self.hostChangedMessage)
-                return
-            }
-            guard info.protocolVersion == 1, let list else {
-                failRefresh(HostAPIError.protocolMismatch("info.protocol").userMessage)
-                return
-            }
-            if builds.map(\.id) != list.map(\.id) {
-                log(.info, "builds", "빌드 목록 \(list.count)개: " + list.map { "\($0.displayName) \($0.id) 게시 \(RDTimestamp.string($0.publishedAt))" }.joined(separator: ", "))
-            }
-            builds = list
-            buildsLoadedAt = clock.now
-            if let previous = refreshError, lastError == previous { lastError = nil }
-            refreshError = nil
-            let updatePage = PairedHost.validUpdatePage(info.updatePage)
-            if var updated = host, info.hostName != updated.hostName || updatePage != updated.updatePage {
-                if updatePage != updated.updatePage { log(.info, "update", "업데이트 페이지: \(updatePage?.absoluteString ?? "없음")") }
-                updated.hostName = info.hostName
-                updated.updatePage = updatePage
-                host = updated
-                try? store.save(updated)
-            }
-        } catch is VPNNotConnected {
-            return
-        } catch {
-            guard !(error is CancellationError), generation == hostGeneration else { return }
-            // 백그라운드에서는 iOS가 앱을 멈춰 요청이 끊긴다. 앱으로 돌아오면 다시 받으므로 오류로 올리지 않는다.
-            guard !isBackgrounded, backgroundCount == backgroundsAtStart else {
-                log(.debug, "builds", "백그라운드에서 끊긴 목록 받기: \(Self.message(for: error))")
-                return
-            }
-            failRefresh(Self.message(for: error))
-            return
-        }
-        await refreshResources(api: api, host: current, generation: generation)
-        await refreshReviews(api: api, generation: generation)
+        guard let _ = await task.value else { return }
+        guard !Task.isCancelled, generation == hostGeneration, backgroundCount == backgroundsAtStart else { return }
         await flushReviewOutbox()
+        guard !Task.isCancelled, generation == hostGeneration, backgroundCount == backgroundsAtStart else { return }
         await flushReviewDrafts()
         // 목록을 받은 경로로 알림 등록을 맞춘다. 실패해도 화면 오류는 띄우지 않고 다음 새로고침 때 다시 한다.
+        guard !Task.isCancelled, generation == hostGeneration, backgroundCount == backgroundsAtStart else { return }
         await syncPush(host: current, generation: generation)
-        if generation == hostGeneration { await refreshPairRequests() }
+        guard !Task.isCancelled, generation == hostGeneration, backgroundCount == backgroundsAtStart else { return }
+        await refreshPairRequests()
+        guard !Task.isCancelled, generation == hostGeneration, backgroundCount == backgroundsAtStart else { return }
         await sendLogs()
+        guard !Task.isCancelled, generation == hostGeneration, backgroundCount == backgroundsAtStart else { return }
         await sendCrashes()
     }
 
@@ -1126,7 +1174,7 @@ public final class ClientModel {
         } catch {
             guard !(error is CancellationError), generation == hostGeneration else { return }
             let message = Self.message(for: error)
-            log(.warning, "files", "파일 목록 받기 실패: \(message)")
+            log(.warning, "files", "파일 목록 받기 실패: \(Self.logDetail(for: error))")
             // 백그라운드에서 끊긴 요청은 앱으로 돌아오면 다시 받으므로 화면에 올리지 않는다.
             if !isBackgrounded { filesError = message }
         }
@@ -1346,9 +1394,10 @@ public final class ClientModel {
         receivedFiles = receivedStore.list()
     }
 
-    private func failRefresh(_ message: String) {
-        log(.warning, "builds", "목록 받기 실패: \(message)")
+    private func failRefresh(_ message: String, code: String? = nil, detail: String? = nil) {
+        log(.warning, "builds", "목록 받기 실패: \(detail ?? message)")
         refreshError = message
+        refreshErrorCode = code
         lastError = message
     }
 
@@ -1685,6 +1734,9 @@ public final class ClientModel {
         }
         for running in installTasks.values { running.task.cancel() }
         installTasks = [:]
+        activeRefresh?.task.cancel()
+        activeRefresh = nil
+        isRefreshing = false
         resumeTask?.cancel()
         resumeTask = nil
     }
@@ -1761,15 +1813,21 @@ public final class ClientModel {
         agentError = nil
         builds = []
         buildsLoadedAt = nil
+        activeRefresh?.task.cancel()
+        activeRefresh = nil
+        isRefreshing = false
         refreshError = nil
+        refreshErrorCode = nil
         resumeTask?.cancel()
         resumeTask = nil
     }
 
     // MARK: 경로 선택 (docs/protocol-addenda.md O)
 
-    /// 네트워크 경로가 바뀌었다(Wi-Fi ↔ 셀룰러, 다른 Wi-Fi, USB 케이블을 꽂거나 뽑음). 다음 요청에서 직접 경로를 다시 찾는다.
+    /// 네트워크 경로가 바뀌었다(Wi-Fi ↔ 셀룰러, 다른 Wi-Fi, USB 케이블을 꽂거나 뽑음). 다음 요청에서 직접 경로를 다시 찾고 유휴 연결을 비운다.
     public func noteNetworkChange() {
+        let transport = self.transport
+        Task { await transport.resetConnections() }
         guard let direct else { return }
         direct.invalidate()
         directLink = nil
@@ -2009,7 +2067,7 @@ public final class ClientModel {
 
     /// Mac이 필요한 일이 남았는가. 남아 있으면 자동으로 켠 VPN을 끄지 않는다.
     var hasVPNNeed: Bool {
-        autoStartTask != nil || !activeMediaStreams.isEmpty || refreshesInFlight > 0 || isSendingLogs || isSendingCrashes
+        autoStartTask != nil || !activeMediaStreams.isEmpty || refreshWorkInFlight > 0 || isSendingLogs || isSendingCrashes
             || !installTasks.isEmpty || !activeSessions.isEmpty || installs.values.contains(where: \.isInProgress)
             || downloadTasks.keys.contains { !directDownloads.contains($0) }
             || fileDownloads.contains { $0.value == .downloading && !directDownloads.contains($0.key) }
@@ -2056,10 +2114,20 @@ public final class ClientModel {
     }
 
     private func tunnelDidChange(_ state: TunnelState) {
+        let previous = tunnel
         if state != tunnel { log(state.isFailure ? .warning : .info, "vpn", "VPN 상태: \(state.logText)") }
         tunnel = state
         guard state == .connected else { return }
-        guard needsTunnel || queuedPairing != nil || refreshQueued else { return }
+        let becameConnected = previous != .connected
+        let hasConnectionRefreshError = refreshErrorCode == HostAPIError.connectionFailedCode || refreshErrorCode == HostAPIError.timedOutCode
+        let recoverFailedRefresh = becameConnected && host != nil && !isBackgrounded && activeRefresh == nil && hasConnectionRefreshError
+        guard needsTunnel || queuedPairing != nil || refreshQueued || recoverFailedRefresh else {
+            if becameConnected {
+                let transport = self.transport
+                Task { await transport.resetConnections() }
+            }
+            return
+        }
         // 앱이 화면에 없는 동안 연결된 것으로는 1회용 제안을 보내지 않는다.
         if queuedPairing != nil, isBackgrounded {
             cancelPairing()
@@ -2075,15 +2143,20 @@ public final class ClientModel {
             queued = queuedPairing
             queuedPairing = nil
         }
-        let runRefresh = refreshQueued
+        let runRefresh = refreshQueued || recoverFailedRefresh
         refreshQueued = false
         if let queued { startPairing(queued) }
         if runRefresh {
             resumeTask?.cancel()
             resumeTask = Task { [weak self] in
-                await self?.refresh()
-                self?.resumeTask = nil
+                guard let self else { return }
+                if becameConnected { await self.transport.resetConnections() }
+                await self.refresh()
+                self.resumeTask = nil
             }
+        } else if becameConnected {
+            let transport = self.transport
+            Task { await transport.resetConnections() }
         }
     }
 
@@ -2128,7 +2201,11 @@ public final class ClientModel {
                 _ = try await viaHost(current, tunnel: { [self] in await connectedForTransfer() }) { try await $0.sendLogs(batch) }
             } catch {
                 guard !(error is CancellationError), !(error is VPNNotConnected) else { return }
-                logSendError = Self.message(for: error)
+                let message = Self.message(for: error)
+                if logSendError != message {
+                    log(.warning, "logs", "로그 보내기 실패: \(Self.logDetail(for: error))")
+                }
+                logSendError = message
                 return
             }
             logBook.markSent(batch)
@@ -2422,6 +2499,14 @@ public final class ClientModel {
         (error as? HostAPIError)?.userMessage ?? HostAPIError.invalidResponse(status: 0, "").userMessage
     }
 
+    nonisolated static func logDetail(for error: any Error) -> String {
+        guard let api = error as? HostAPIError else {
+            return "\(message(for: error)) [\(String(describing: type(of: error)))]"
+        }
+        let suffix = api.message.isEmpty ? api.code : "\(api.code): \(api.message)"
+        return "\(api.userMessage) [\(suffix)]"
+    }
+
     /// 테스트용: 모델이 띄운 작업이 모두 끝날 때까지 기다린다.
     func waitForBackgroundWork() async {
         while true {
@@ -2559,7 +2644,7 @@ extension ClientModel {
         } catch {
             guard !(error is CancellationError), generation == hostGeneration else { return }
             reviewError = Self.message(for: error)
-            log(.warning, "review", "검토 목록 받기 실패: \(reviewError ?? "")")
+            log(.warning, "review", "검토 목록 받기 실패: \(Self.logDetail(for: error))")
         }
     }
 

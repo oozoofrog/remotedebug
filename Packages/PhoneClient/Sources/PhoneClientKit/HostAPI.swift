@@ -21,13 +21,16 @@ public struct ClientInfo: Hashable, Sendable {
 public struct HostAPI: Sendable {
     /// 요청 하나의 제한 시간(초).
     public struct Timeouts: Hashable, Sendable {
-        /// 설치 세션 생성을 뺀 모든 요청.
+        /// 설치 세션 생성과 목록 조회를 뺀 모든 요청.
         public var request: TimeInterval
+        /// 빌드·파일·검토 목록 조회. 아이콘이 포함된 큰 JSON 응답을 셀룰러/DERP 경유에서도 받을 수 있도록 넉넉히 둔다.
+        public var list: TimeInterval
         /// `POST /v1/builds/{id}/sessions`. 호스트가 응답 전에 IPA 전체의 해시를 다시 계산하므로 길게 둔다.
         public var createSession: TimeInterval
 
-        public init(request: TimeInterval = 10, createSession: TimeInterval = 60) {
+        public init(request: TimeInterval = 10, list: TimeInterval = 30, createSession: TimeInterval = 60) {
             self.request = request
+            self.list = list
             self.createSession = createSession
         }
 
@@ -151,7 +154,7 @@ public struct HostAPI: Sendable {
     }
 
     public func builds() async throws -> [BuildDescriptor] {
-        try await call("GET", ["v1", "builds"], expect: BuildsResponse.self).builds
+        try await call("GET", ["v1", "builds"], bodyData: nil, timeout: timeouts.list, expect: BuildsResponse.self).builds
     }
 
     public func requestPairing(code: PairingCode, deviceName: String) async throws -> PairRequestState {
@@ -211,7 +214,7 @@ public struct HostAPI: Sendable {
 
     /// Mac이 보낸 파일 목록(docs/protocol-addenda.md H).
     public func resources() async throws -> [ResourceDescriptor] {
-        try await call("GET", ["v1", "resources"], expect: ResourcesResponse.self).resources
+        try await call("GET", ["v1", "resources"], bodyData: nil, timeout: timeouts.list, expect: ResourcesResponse.self).resources
     }
 
     /// 파일 하나를 임시 파일로 받고 크기와 SHA-256을 목록과 대조한다. 돌려준 파일은 부른 쪽이 옮기거나 지운다.
@@ -286,7 +289,7 @@ public struct HostAPI: Sendable {
 
     /// 검토 항목 목록. 이전 Mac은 404 `not_found`를 준다.
     public func reviews() async throws -> [ReviewItem] {
-        try await call("GET", ["v1", "reviews"], expect: ReviewList.self).reviews
+        try await call("GET", ["v1", "reviews"], bodyData: nil, timeout: timeouts.list, expect: ReviewList.self).reviews
     }
 
     public func review(id: String) async throws -> ReviewItem {

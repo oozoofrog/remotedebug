@@ -212,3 +212,58 @@ struct FilesUILintTests {
         #expect(pill.size.height > 0 && pill.size.height <= 28)
     }
 }
+
+@MainActor
+@Suite struct PhoneViewStateErrorTests {
+    private let host = PairedHost(
+        hostId: "h_test",
+        hostName: "Test Mac",
+        fqdn: "test-mac.tail1234.ts.net",
+        pairedAt: Date(timeIntervalSince1970: 1_794_387_600)
+    )
+
+    @Test("상단 오류 배너는 빌드 새로고침 오류를 중복으로 보이지 않는다")
+    func topBannerSuppressesDuplicateRefreshError() {
+        let generic = HostAPIError(status: 0, code: HostAPIError.connectionFailedCode, message: "").userMessage
+        var state = PhoneViewState(phase: .paired, host: host, tunnel: .connected)
+        state.refreshError = generic
+        state.refreshErrorCode = HostAPIError.connectionFailedCode
+        state.lastError = generic
+        #expect(state.topBannerError == nil)
+
+        state.lastError = ClientModel.reopenFailedMessage
+        #expect(state.topBannerError == ClientModel.reopenFailedMessage)
+
+        state.host = nil
+        state.lastError = generic
+        #expect(state.topBannerError == HostAPIError.reachableConnectionFailedMessage)
+    }
+
+    @Test("새로고침 오류 문구는 새로고침 중 숨기고 연결 상태에 맞게 바뀐다")
+    func displayedRefreshErrorHidesWhileRefreshingAndAdaptsToReachability() {
+        let generic = HostAPIError(status: 0, code: HostAPIError.connectionFailedCode, message: "").userMessage
+        let notPaired = HostAPIError(status: 403, code: "not_paired", message: "").userMessage
+
+        var state = PhoneViewState(phase: .paired, host: host, tunnel: .connected)
+        state.refreshError = generic
+        state.refreshErrorCode = HostAPIError.connectionFailedCode
+        state.isRefreshing = true
+        #expect(state.displayedRefreshError == nil)
+
+        state.isRefreshing = false
+        #expect(state.displayedRefreshError == HostAPIError.reachableConnectionFailedMessage)
+
+        state.refreshErrorCode = HostAPIError.timedOutCode
+        #expect(state.displayedRefreshError == HostAPIError.reachableTimedOutMessage)
+
+        state.tunnel = .off
+        #expect(state.displayedRefreshError == generic)
+
+        state.directLink = .network
+        #expect(state.displayedRefreshError == HostAPIError.reachableTimedOutMessage)
+
+        state.refreshError = notPaired
+        state.refreshErrorCode = "not_paired"
+        #expect(state.displayedRefreshError == notPaired)
+    }
+}

@@ -8,6 +8,13 @@ struct StoreUpdateSection: View {
 
     private var model: ClientModel { services.model }
 
+    private var isHostReachable: Bool { model.tunnel == .connected || model.isDirectConnected }
+
+    private var displayedRefreshError: String? {
+        guard !model.isRefreshing, let error = model.refreshError else { return nil }
+        return HostAPIError.displayMessage(for: error, code: model.refreshErrorCode, isHostReachable: isHostReachable)
+    }
+
     var body: some View {
         Section {
             if let host = model.host {
@@ -59,13 +66,15 @@ struct StoreUpdateSection: View {
                 ProgressView()
                 Text("빌드 목록을 받는 중")
             }
-        } else if let error = model.refreshError {
+        } else if let error = displayedRefreshError {
             VStack(alignment: .leading, spacing: 8) {
-                Text(error).font(.subheadline)
+                Text(error)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button("다시 시도") { Task { await services.refresh() } }
                     .buttonStyle(.borderless)
             }
-        } else if model.tunnel != .connected {
+        } else if !isHostReachable {
             Text("VPN이 연결되면 RemoteDebug 빌드를 확인합니다.")
                 .foregroundStyle(.secondary)
         } else {
@@ -74,14 +83,23 @@ struct StoreUpdateSection: View {
     }
 
     @ViewBuilder private var loaded: some View {
-        if let error = model.refreshError {
-            Label {
-                Text("목록을 새로 받지 못했습니다. 아래는 이전 목록입니다.")
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        if let error = displayedRefreshError {
+            VStack(alignment: .leading, spacing: 6) {
+                Label {
+                    Text("목록을 새로 받지 못했습니다. 아래는 이전 목록입니다.")
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                .font(.footnote.weight(.medium))
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("다시 시도") { Task { await services.refresh() } }
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.borderless)
             }
-            .font(.footnote)
-            .accessibilityHint(error)
+            .padding(.vertical, 2)
         }
         let builds = services.storeBuilds
         if let latest = builds.first {

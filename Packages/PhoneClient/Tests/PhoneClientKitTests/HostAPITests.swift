@@ -219,6 +219,61 @@ import Testing
         store.clear()
         #expect(store.load() == nil)
     }
+
+    @Test func listRequestsUseListTimeoutWhileInfoUsesRequestTimeout() async throws {
+        #expect(HostAPI.Timeouts.standard.list == 30)
+        #expect(HostAPI.Timeouts.standard.request == 10)
+        let custom = HostAPI.Timeouts(request: 7, list: 25, createSession: 45)
+        let api = try #require(HostAPI(host: hostFQDN, transport: transport, client: ClientInfo(osVersion: "26.1", appVersion: "0.2.0"), timeouts: custom))
+        transport.on("GET", "/v1/info", .json(Examples.info))
+        transport.on("GET", "/v1/builds", .json(Examples.builds))
+        transport.on("GET", "/v1/resources", .json(#"{"resources":[]}"#))
+        transport.on("GET", "/v1/reviews", .json(#"{"reviews":[]}"#))
+
+        _ = try await api.info()
+        _ = try await api.builds()
+        _ = try await api.resources()
+        _ = try await api.reviews()
+
+        let byPath = Dictionary(uniqueKeysWithValues: transport.requests.map { ($0.url?.path ?? "", $0.timeoutInterval) })
+        #expect(byPath["/v1/info"] == 7)
+        #expect(byPath["/v1/builds"] == 25)
+        #expect(byPath["/v1/resources"] == 25)
+        #expect(byPath["/v1/reviews"] == 25)
+    }
+
+    @Test func urlSessionTransportRetryRules() {
+        #expect(URLSessionTransport.canRetryMethod(nil))
+        #expect(URLSessionTransport.canRetryMethod("GET"))
+        #expect(URLSessionTransport.canRetryMethod("get"))
+        #expect(URLSessionTransport.canRetryMethod("HEAD"))
+        #expect(!URLSessionTransport.canRetryMethod("POST"))
+        #expect(!URLSessionTransport.canRetryMethod("PUT"))
+        #expect(!URLSessionTransport.canRetryMethod("DELETE"))
+
+        for code in [URLError.Code.networkConnectionLost, .cannotFindHost, .cannotConnectToHost,
+                     .dnsLookupFailed, .notConnectedToInternet, .secureConnectionFailed] {
+            #expect(URLSessionTransport.isRetryableTransientError(URLError(code)))
+        }
+        for code in [URLError.Code.cancelled, .timedOut, .badServerResponse] {
+            #expect(!URLSessionTransport.isRetryableTransientError(URLError(code)))
+        }
+    }
+
+    @Test func contextualDisplayMessageAdaptsWhenHostReachable() {
+        let generic = HostAPIError(status: 0, code: HostAPIError.connectionFailedCode, message: "").userMessage
+        let notPaired = HostAPIError(status: 403, code: "not_paired", message: "").userMessage
+        let mismatch = HostAPIError(status: 0, code: HostAPIError.protocolMismatchCode, message: "").userMessage
+
+        #expect(HostAPIError.displayMessage(for: generic, code: HostAPIError.timedOutCode, isHostReachable: true) == HostAPIError.reachableTimedOutMessage)
+        #expect(HostAPIError.displayMessage(for: generic, code: HostAPIError.connectionFailedCode, isHostReachable: true) == HostAPIError.reachableConnectionFailedMessage)
+        #expect(HostAPIError.displayMessage(for: generic, code: nil, isHostReachable: true) == HostAPIError.reachableConnectionFailedMessage)
+
+        #expect(HostAPIError.displayMessage(for: generic, code: HostAPIError.timedOutCode, isHostReachable: false) == generic)
+        #expect(HostAPIError.displayMessage(for: generic, code: HostAPIError.connectionFailedCode, isHostReachable: false) == generic)
+        #expect(HostAPIError.displayMessage(for: notPaired, code: "not_paired", isHostReachable: true) == notPaired)
+        #expect(HostAPIError.displayMessage(for: mismatch, code: HostAPIError.protocolMismatchCode, isHostReachable: true) == mismatch)
+    }
 }
 
 extension Harness {

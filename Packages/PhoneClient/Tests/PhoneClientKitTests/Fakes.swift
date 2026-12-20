@@ -104,6 +104,7 @@ final class FakeTransport: HTTPTransport {
         var requests: [URLRequest] = []
         var held: Set<String> = []
         var waiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+        var resetCount = 0
     }
     private let state = Mutex(State())
 
@@ -137,6 +138,11 @@ final class FakeTransport: HTTPTransport {
     }
 
     var requests: [URLRequest] { state.withLock { $0.requests } }
+    var resetCount: Int { state.withLock { $0.resetCount } }
+
+    func resetConnections() async {
+        state.withLock { $0.resetCount += 1 }
+    }
 
     func count(_ method: String, _ path: String) -> Int {
         requests.filter { $0.httpMethod == method && $0.url?.path == path }.count

@@ -244,6 +244,7 @@ private func screen(_ state: PhoneViewState) -> some View {
     var state = PreviewFixtures.paired(builds: [PreviewFixtures.buildA])
     state.lastError = HostAPIError(status: 0, code: HostAPIError.connectionFailedCode, message: "").userMessage
     state.refreshError = state.lastError
+    state.refreshErrorCode = HostAPIError.connectionFailedCode
     return screen(state)
 }
 
