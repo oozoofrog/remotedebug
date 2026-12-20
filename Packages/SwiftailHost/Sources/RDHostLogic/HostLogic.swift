@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import RDModels
 
@@ -150,6 +151,29 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return try body()
+    }
+
+    func conditionalJSON(_ response: HostResponse, request: HostRequest) -> HostResponse {
+        guard response.status == 200, case .bytes(let bytes) = response.body else { return response }
+        let digest = SHA256.hash(data: bytes)
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        let etag = "\"\(hex)\""
+        if let ifNoneMatch = request.header("if-none-match"), Self.weakETagMatches(ifNoneMatch, etag: etag) {
+            return HostResponse(status: 304, headers: [("ETag", etag), ("Cache-Control", "no-store")], body: .none)
+        }
+        var updated = response
+        updated.headers.append(("ETag", etag))
+        return updated
+    }
+
+    static func weakETagMatches(_ header: String, etag: String) -> Bool {
+        let target = etag.hasPrefix("W/") ? String(etag.dropFirst(2)) : etag
+        return header.split(separator: ",").contains { part in
+            let tag = part.trimmingCharacters(in: .whitespaces)
+            if tag == "*" { return true }
+            let normalized = tag.hasPrefix("W/") ? String(tag.dropFirst(2)) : tag
+            return normalized == target
+        }
     }
 
     func emit(_ event: CoreEvent, receivedAt: Date? = nil, nodeName: String? = nil, deviceID: String? = nil) {

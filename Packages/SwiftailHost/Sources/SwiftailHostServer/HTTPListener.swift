@@ -71,6 +71,8 @@ public final class HTTPListener: Sendable {
     public static func start(binding: Binding, security: Security, admission: Admission, handler: any HostRequestHandling,
                              limits: HTTPServerLimits = HTTPServerLimits(),
                              events: @escaping @Sendable (Event) -> Void = { _ in }) async throws -> HTTPListener {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
         let parameters: NWParameters
         switch security {
         case .tls(let identity):
@@ -79,9 +81,9 @@ public final class HTTPListener: Sendable {
             sec_protocol_options_set_local_identity(options, identity.value)
             sec_protocol_options_set_min_tls_protocol_version(options, identity.minimumVersion)
             sec_protocol_options_add_tls_application_protocol(options, "http/1.1")
-            parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+            parameters = NWParameters(tls: tls, tcp: tcp)
         case .plaintext:
-            parameters = .tcp
+            parameters = NWParameters(tls: nil, tcp: tcp)
         }
         let port: NWEndpoint.Port
         switch binding {

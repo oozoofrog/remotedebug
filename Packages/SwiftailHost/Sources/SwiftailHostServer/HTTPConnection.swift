@@ -3,6 +3,7 @@ import Foundation
 import Network
 import RDHostLogic
 import Synchronization
+import zlib
 
 /// HTTP/1.1 서버 한 리스너의 한도. 시간은 초.
 public struct HTTPServerLimits: Sendable {
@@ -101,6 +102,7 @@ enum HTTPConnectionServer {
             let keepAlive = head.keepAlive && bodyIntact && served < limits.requestsPerConnection
                 && openConnections() <= limits.keepAliveConnections
             let sent = await ResponseWriter.send(response, to: connection, isHead: head.method == "HEAD", keepAlive: keepAlive,
+                                                 acceptsGzip: ResponseCompression.acceptsGzip(head.header("accept-encoding")),
                                                  watchdog: watchdog, progressTimeout: limits.progressTimeout, monitor: monitor)
             guard sent, keepAlive else {
                 if sent { await ResponseWriter.closeGracefully(connection, watchdog: watchdog) }
@@ -251,7 +253,8 @@ enum ResponseWriter {
     /// - 기한을 쓰기 기한으로도 건다: 막힌 쓰기도 기한에 끊긴다. 세션이 철회되면 막힌 쓰기도 0.25초 안에 끊긴다(감시 주기).
     /// - 온전히 보낸 조각마다 진행률을 알린다.
     /// - 파일을 열거나 읽지 못하면 `onFinished` 전에 읽기 오류를 알린다(Go `ipaReader.readErr` → 세션 `failed`).
-    static func send(_ response: HostResponse, to connection: NWConnection, isHead: Bool, keepAlive: Bool, watchdog: Watchdog,
+    static func send(_ response: HostResponse, to connection: NWConnection, isHead: Bool, keepAlive: Bool,
+                     acceptsGzip: Bool = false, watchdog: Watchdog,
                      progressTimeout: Double, monitor: (any HostFileTransferMonitoring)? = nil) async -> Bool {
         let finished = FinishOnce(response.onFinished)
         defer { finished.call(0, false) }
@@ -263,11 +266,31 @@ enum ResponseWriter {
             finished.call(0, true)
             return true
         case .bytes(let bytes):
-            let body = noBody ? [] : bytes
-            let headBytes = head(status: response.status, headers: response.headers, contentLength: UInt64(body.count),
+            var headers = response.headers
+            var wireBody = noBody ? Data() : Data(bytes)
+            if !noBody, response.status == 200,
+               ResponseCompression.isEligible(bytesCount: bytes.count, headers: headers)
+            {
+                headers = ResponseCompression.addingVaryAcceptEncoding(headers)
+                if !isHead, acceptsGzip, let compressed = ResponseCompression.gzip(bytes), compressed.count < bytes.count {
+                    wireBody = compressed
+                    headers.append(("Content-Encoding", "gzip"))
+                    headers = ResponseCompression.weakeningStrongETag(headers)
+                }
+            }
+            let headBytes = head(status: response.status, headers: headers, contentLength: UInt64(wireBody.count),
                                  keepAlive: keepAlive)
-            guard await ConnectionIO.send(connection, isHead ? headBytes : headBytes + body) else { return false }
-            finished.call(isHead ? 0 : UInt64(body.count), true)
+            let payload: Data
+            if isHead || wireBody.isEmpty {
+                payload = Data(headBytes)
+            } else {
+                var combined = Data(capacity: headBytes.count + wireBody.count)
+                combined.append(contentsOf: headBytes)
+                combined.append(wireBody)
+                payload = combined
+            }
+            guard await ConnectionIO.send(connection, payload) else { return false }
+            finished.call(isHead ? 0 : UInt64(bytes.count), true)
             return true
         case .file(let path, let offset, let count):
             // HEAD는 본문을 보내지 않으니 세션 전송이 아니다(로직도 HEAD에는 전송을 등록하지 않는다).
@@ -291,15 +314,32 @@ enum ResponseWriter {
             // 처리기가 답한 뒤 머리를 보내기 전에 세션이 끝났을 수 있다. 그러면 아무것도 보내지 않고 끊는다.
             if let transfer, !transfer.mayContinue() { return false }
             let length = noBody ? 0 : count
-            guard await ConnectionIO.send(connection, head(status: response.status, headers: response.headers,
-                                                           contentLength: length, keepAlive: keepAlive)) else { return false }
             if isHead || length == 0 {
+                guard await ConnectionIO.send(connection, head(status: response.status, headers: response.headers,
+                                                               contentLength: length, keepAlive: keepAlive)) else { return false }
                 finished.call(0, true)
                 return true
             }
+            // 첫 조각을 먼저 읽어 머리와 한 번의 send로 합쳐 보낸다(첫 RTT 왕복 절약). 읽기 실패면 500을 깔끔하게 보낸다.
+            let firstSize = Int(min(UInt64(HTTPConnectionServer.sendChunk), length))
+            guard let firstChunk = try? source.readData(at: offset, count: firstSize) else {
+                transfer?.readFailed()
+                _ = await ConnectionIO.send(connection, head(status: 500, headers: [], contentLength: 0, keepAlive: false))
+                return false
+            }
+            let headBytes = head(status: response.status, headers: response.headers, contentLength: length, keepAlive: keepAlive)
+            var initial = Data(capacity: headBytes.count + firstChunk.count)
+            initial.append(contentsOf: headBytes)
+            initial.append(firstChunk)
             if let transfer { watchdog.watchTransfer(deadline: transfer.deadline(), abort: { !transfer.mayContinue() }) }
             defer { watchdog.watchTransfer(deadline: nil, abort: nil) }
-            var sent: UInt64 = 0
+            watchdog.extend(seconds: progressTimeout)
+            guard await ConnectionIO.send(connection, initial) else {
+                finished.call(0, false)
+                return false
+            }
+            var sent = UInt64(firstSize)
+            transfer?.progress(sent)
             while sent < length {
                 if let transfer, !transfer.mayContinue() {
                     finished.call(sent, false)
@@ -307,7 +347,7 @@ enum ResponseWriter {
                 }
                 watchdog.extend(seconds: progressTimeout)
                 let size = Int(min(UInt64(HTTPConnectionServer.sendChunk), length - sent))
-                guard let chunk = try? source.read(at: offset + sent, count: size) else {
+                guard let chunk = try? source.readData(at: offset + sent, count: size) else {
                     transfer?.readFailed()
                     finished.call(sent, false)
                     return false
@@ -413,12 +453,104 @@ enum ConnectionIO {
 
     /// 보내고 네트워크 스택이 받아 갈 때까지 기다린다. 실패하면 거짓. `final`이면 쓰기 방향을 닫는다.
     static func send(_ connection: NWConnection, _ bytes: [UInt8], final: Bool = false) async -> Bool {
+        await send(connection, bytes.isEmpty ? Data() : Data(bytes), final: final)
+    }
+
+    static func send(_ connection: NWConnection, _ data: Data, final: Bool = false) async -> Bool {
         await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            connection.send(content: bytes.isEmpty ? nil : Data(bytes), contentContext: final ? .finalMessage : .defaultMessage,
+            connection.send(content: data.isEmpty ? nil : data, contentContext: final ? .finalMessage : .defaultMessage,
                             isComplete: true, completion: .contentProcessed { error in
                 continuation.resume(returning: error == nil)
             })
         }
+    }
+}
+
+enum ResponseCompression {
+    static let minimumBytes = 512
+    private static let compressibleExactTypes: Set<String> = [
+        "application/json", "application/xml", "application/javascript", "image/svg+xml",
+    ]
+
+    /// RFC 9110 `Accept-Encoding` 판정: `gzip`(또는 `x-gzip`), 혹은 `gzip;q=0`이 없는 `*`.
+    static func acceptsGzip(_ header: String?) -> Bool {
+        guard let header, !header.isEmpty else { return false }
+        var gzipQuality: Double?
+        var wildcardQuality: Double?
+        for item in header.split(separator: ",") {
+            let parts = item.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            guard let coding = parts.first, !coding.isEmpty else { continue }
+            var quality = 1.0
+            for parameter in parts.dropFirst() where parameter.hasPrefix("q=") {
+                if let parsed = Double(parameter.dropFirst(2)) {
+                    quality = parsed
+                } else {
+                    quality = 0
+                }
+            }
+            if coding == "gzip" || coding == "x-gzip" {
+                gzipQuality = quality
+            } else if coding == "*" {
+                wildcardQuality = quality
+            }
+        }
+        return (gzipQuality ?? wildcardQuality ?? 0) > 0
+    }
+
+    static func isEligible(bytesCount: Int, headers: [(name: String, value: String)]) -> Bool {
+        guard bytesCount >= minimumBytes else { return false }
+        guard !headers.contains(where: { $0.name.lowercased() == "content-encoding" }) else { return false }
+        guard let rawType = headers.first(where: { $0.name.lowercased() == "content-type" })?.value else { return false }
+        let mediaType = rawType.split(separator: ";", maxSplits: 1)[0].trimmingCharacters(in: .whitespaces).lowercased()
+        return mediaType.hasPrefix("text/") || compressibleExactTypes.contains(mediaType)
+    }
+
+    static func addingVaryAcceptEncoding(_ headers: [(name: String, value: String)]) -> [(name: String, value: String)] {
+        var result = headers
+        if let index = result.firstIndex(where: { $0.name.lowercased() == "vary" }) {
+            let values = result[index].value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            if !values.contains("accept-encoding") && !values.contains("*") {
+                result[index].value += ", Accept-Encoding"
+            }
+            return result
+        }
+        result.append(("Vary", "Accept-Encoding"))
+        return result
+    }
+
+    /// RFC 9110 §8.8.3.3: 표현을 압축하면 강한 ETag를 약한 ETag(`W/"..."`)로 바꾼다.
+    static func weakeningStrongETag(_ headers: [(name: String, value: String)]) -> [(name: String, value: String)] {
+        headers.map { header in
+            guard header.name.lowercased() == "etag" else { return header }
+            let value = header.value.trimmingCharacters(in: .whitespaces)
+            guard value.hasPrefix("\"") else { return header }
+            return (header.name, "W/" + value)
+        }
+    }
+
+    static func gzip(_ bytes: [UInt8], level: Int32 = 4) -> Data? {
+        guard !bytes.isEmpty else { return nil }
+        var stream = z_stream()
+        let initStatus = deflateInit2_(
+            &stream, level, Z_DEFLATED, MAX_WBITS + 16, 8, Z_DEFAULT_STRATEGY,
+            ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
+        guard initStatus == Z_OK else { return nil }
+        defer { deflateEnd(&stream) }
+
+        let bound = Int(deflateBound(&stream, uLong(bytes.count)))
+        var output = Data(count: max(64, bound))
+        let status: Int32 = bytes.withUnsafeBytes { inputRaw in
+            output.withUnsafeMutableBytes { outputRaw in
+                stream.next_in = UnsafeMutablePointer(mutating: inputRaw.bindMemory(to: Bytef.self).baseAddress)
+                stream.avail_in = uInt(inputRaw.count)
+                stream.next_out = outputRaw.bindMemory(to: Bytef.self).baseAddress
+                stream.avail_out = uInt(outputRaw.count)
+                return deflate(&stream, Z_FINISH)
+            }
+        }
+        guard status == Z_STREAM_END else { return nil }
+        output.count = Int(stream.total_out)
+        return output
     }
 }
 

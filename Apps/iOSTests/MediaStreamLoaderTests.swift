@@ -63,9 +63,9 @@ struct MediaStreamLoaderTests {
         #expect(past.endOffset(totalLength: 5000) == 20)
     }
 
-    @Test("첫 조각은 256KiB, 이후 512KiB로 끝까지 받고 바이트가 원본과 같다")
+    @Test("첫 조각은 256KiB, 이후 1MiB로 끝까지 받고 바이트가 원본과 같다")
     func pumpChunksWholeFile() async throws {
-        let size = 1_500_000
+        let size = 2_500_000
         let host = FakeHost(size: size)
         let sink = Sink()
         let delivered = try await MediaStreamLoader.pump(from: 0, to: Int64(size), fetch: { try host.fetch($0) }) { data in
@@ -75,7 +75,34 @@ struct MediaStreamLoaderTests {
         #expect(delivered == Int64(size))
         #expect(sink.data == host.bytes)
         let kib: Int64 = 1024
-        #expect(host.ranges == [0..<256 * kib, 256 * kib..<768 * kib, 768 * kib..<1280 * kib, 1280 * kib..<Int64(size)])
+        #expect(host.ranges == [0..<256 * kib, 256 * kib..<1280 * kib, 1280 * kib..<2304 * kib, 2304 * kib..<Int64(size)])
+    }
+
+    @Test("다음 조각을 현재 조각 전달 전에 미리 받아 지연 시간을 겹친다")
+    func pumpPrefetchesNextChunkWhileDelivering() async throws {
+        let kib: Int64 = 1024
+        let size = Int(1500 * kib)
+        let host = FakeHost(size: size)
+        let startedSecond = Mutex(false)
+        let sink = Sink()
+        let delivered = try await MediaStreamLoader.pump(from: 0, to: Int64(size), fetch: { range in
+            if range.lowerBound == 256 * kib {
+                startedSecond.withLock { $0 = true }
+            }
+            return try host.fetch(range)
+        }) { data in
+            if sink.data.isEmpty {
+                let deadline = ContinuousClock.now + .milliseconds(500)
+                while !startedSecond.withLock({ $0 }), ContinuousClock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+                #expect(startedSecond.withLock { $0 })
+            }
+            sink.append(data)
+            return true
+        }
+        #expect(delivered == Int64(size))
+        #expect(sink.data == host.bytes)
     }
 
     @Test("중간에서 시작하는 범위 요청은 그 위치부터 요청한 끝까지만 받는다")
@@ -90,12 +117,12 @@ struct MediaStreamLoaderTests {
         #expect(sink.data == host.bytes.subdata(in: 1_000_000..<1_000_010))
     }
 
-    @Test("받는 쪽이 취소되면 다음 조각을 받지 않는다")
+    @Test("받는 쪽이 취소되면 다음 조각 전달 전에 멈추고 선읽기를 취소한다")
     func pumpStopsWhenDeliverRejects() async throws {
         let host = FakeHost(size: 2_000_000)
         let delivered = try await MediaStreamLoader.pump(from: 0, to: 2_000_000, fetch: { try host.fetch($0) }) { _ in false }
         #expect(delivered == 0)
-        #expect(host.ranges.count == 1)
+        #expect(host.ranges.count <= 2)
     }
 
     @Test("Mac의 파일이 더 짧으면 알려 준 전체 길이에서 멈춘다")

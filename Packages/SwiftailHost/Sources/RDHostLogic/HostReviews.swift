@@ -237,10 +237,10 @@ extension HostLogic {
 
     // MARK: - iPhone 경로
 
-    func listReviews() -> HostResponse {
+    func listReviews(request: HostRequest) -> HostResponse {
         var response = json(ReviewList(reviews: reviews.values.map(\.item).filter { $0.state != .withdrawn }.sorted(by: ReviewItem.inboxOrder)))
         response.headers.append(("Cache-Control", "no-store"))
-        return response
+        return conditionalJSON(response, request: request)
     }
 
     func showReview(_ id: String) throws -> HostResponse {

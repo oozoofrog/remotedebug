@@ -7,7 +7,7 @@ import PackageDescription
 import Foundation
 
 let swiftail: Package.Dependency = ProcessInfo.processInfo.environment["SWIFTAIL_PATH"].map { .package(path: $0) }
-    ?? .package(url: "https://github.com/oozoofrog/Swiftail", exact: "0.1.3")
+    ?? .package(url: "https://github.com/oozoofrog/Swiftail", exact: "0.1.5")
 
 let package = Package(
     name: "SwiftailHost",

@@ -70,7 +70,7 @@ struct MediaStreamTypeTests {
     @Test func chunkRanges() {
         let kib: Int64 = 1024
         #expect(MediaStreamType.nextChunkRange(currentOffset: 0, endOffset: 10_000_000, isInitial: true) == 0..<(256 * kib))
-        #expect(MediaStreamType.nextChunkRange(currentOffset: 256 * kib, endOffset: 10_000_000, isInitial: false) == (256 * kib)..<(768 * kib))
+        #expect(MediaStreamType.nextChunkRange(currentOffset: 256 * kib, endOffset: 10_000_000, isInitial: false) == (256 * kib)..<(1280 * kib))
         #expect(MediaStreamType.nextChunkRange(currentOffset: 100, endOffset: 150, isInitial: true) == 100..<150)
         #expect(MediaStreamType.nextChunkRange(currentOffset: 150, endOffset: 150, isInitial: false).isEmpty)
         #expect(MediaStreamType.nextChunkRange(currentOffset: 200, endOffset: 150, isInitial: false).isEmpty)

@@ -93,6 +93,12 @@ final class RawClient: @unchecked Sendable {
         return Response(status: status, head: head, headers: headers, body: body)
     }
 
+    /// `headOnly: true`로 머리를 읽을 때 같이 읽혀 들어온 본문 앞부분을 꺼낸다.
+    func takeBuffered() -> [UInt8] {
+        defer { buffer.removeAll(keepingCapacity: false) }
+        return buffer
+    }
+
     /// 상대가 닫을 때까지 기다린다. 닫혔으면 참.
     func waitForClose(seconds: Double) async -> Bool {
         await withTaskGroup(of: Bool.self) { group in

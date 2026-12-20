@@ -17,6 +17,50 @@ public struct ClientInfo: Hashable, Sendable {
     var platform: String { "iOS \(osVersion)" }
 }
 
+/// 호스트별 목록 응답(`ETag` + 본문)을 메모리에 두고 다음 요청에 `If-None-Match`를 실어 `304 Not Modified`를 활용한다.
+public final class ConditionalResponseCache: @unchecked Sendable {
+    private struct Entry {
+        var etag: String
+        var data: Data
+        var tick: UInt64
+    }
+
+    private let lock = NSLock()
+    private let limit: Int
+    private var entries: [String: Entry] = [:]
+    private var tick: UInt64 = 0
+
+    public init(limit: Int = 16) {
+        self.limit = max(1, limit)
+    }
+
+    func entry(for key: String) -> (etag: String, data: Data)? {
+        lock.withLock {
+            guard var entry = entries[key] else { return nil }
+            tick &+= 1
+            entry.tick = tick
+            entries[key] = entry
+            return (entry.etag, entry.data)
+        }
+    }
+
+    func store(etag: String, data: Data, for key: String) {
+        lock.withLock {
+            tick &+= 1
+            if entries[key] == nil, entries.count >= limit,
+               let oldest = entries.min(by: { $0.value.tick < $1.value.tick })?.key
+            {
+                entries.removeValue(forKey: oldest)
+            }
+            entries[key] = Entry(etag: etag, data: data, tick: tick)
+        }
+    }
+
+    public func clear() {
+        lock.withLock { entries.removeAll() }
+    }
+}
+
 /// 호스트 한 곳(`https://<host>`)의 REST API(protocol §4). 만들 때 정한 주소로만 요청한다.
 public struct HostAPI: Sendable {
     /// 요청 하나의 제한 시간(초).
@@ -47,6 +91,8 @@ public struct HostAPI: Sendable {
     private let baseURL: URL
     private let transport: any HTTPTransport
     private let client: ClientInfo
+    private let conditionalCache: ConditionalResponseCache?
+    private let cacheScope: String?
     /// 직접 연결(docs/protocol-addenda.md O)의 `Authorization` 값. tailnet 경로에서는 `nil`.
     private let authorization: String?
 
@@ -58,7 +104,8 @@ public struct HostAPI: Sendable {
     /// 직접 연결용: `https://<사설 IP>:<포트>`로 보내고 요청마다 기기 토큰을 싣는다.
     /// `transport`는 인증서의 공개 키를 고정한 전송이어야 한다(`DirectTransportMaking`).
     /// 주소가 사설·링크 로컬 IP가 아니면 `nil`(토큰을 다른 곳으로 보내지 않는다).
-    init?(direct endpoint: DirectEndpoint, authorization: String, transport: any HTTPTransport, client: ClientInfo, timeouts: Timeouts = .standard) {
+    init?(direct endpoint: DirectEndpoint, authorization: String, transport: any HTTPTransport, client: ClientInfo,
+          timeouts: Timeouts = .standard, cache: ConditionalResponseCache? = nil, cacheScope: String? = nil) {
         guard (1...65535).contains(endpoint.port), let authority = Self.directAuthority(endpoint.host),
               Self.isAllowedDirectAuthority(authority, port: endpoint.port),
               let base = URL(string: "https://\(authority):\(endpoint.port)") else { return nil }
@@ -69,6 +116,8 @@ public struct HostAPI: Sendable {
         self.timeouts = timeouts
         self.authorization = authorization
         self.directLink = endpoint.link
+        self.conditionalCache = cache
+        self.cacheScope = cacheScope
     }
 
     private static func isAllowedDirectAuthority(_ authority: String, port: Int) -> Bool {
@@ -102,7 +151,9 @@ public struct HostAPI: Sendable {
         policy: HostPolicy = .tailnetOnly,
         transport: any HTTPTransport,
         client: ClientInfo,
-        timeouts: Timeouts = .standard
+        timeouts: Timeouts = .standard,
+        cache: ConditionalResponseCache? = nil,
+        cacheScope: String? = nil
     ) {
         guard let valid = policy.validatedHost(host) else { return nil }
         let authority = valid.contains(":") ? "[\(valid)]" : valid
@@ -114,6 +165,8 @@ public struct HostAPI: Sendable {
         self.timeouts = timeouts
         self.authorization = nil
         self.directLink = nil
+        self.conditionalCache = cache
+        self.cacheScope = cacheScope
     }
 
     /// 직접 연결에 등록한다(docs/protocol-addenda.md O). tailnet 경로에서만 부른다. 다시 부르면 토큰이 바뀐다.
@@ -154,7 +207,7 @@ public struct HostAPI: Sendable {
     }
 
     public func builds() async throws -> [BuildDescriptor] {
-        try await call("GET", ["v1", "builds"], bodyData: nil, timeout: timeouts.list, expect: BuildsResponse.self).builds
+        try await call("GET", ["v1", "builds"], bodyData: nil, timeout: timeouts.list, expect: BuildsResponse.self, useConditionalCache: true).builds
     }
 
     public func requestPairing(code: PairingCode, deviceName: String) async throws -> PairRequestState {
@@ -214,7 +267,7 @@ public struct HostAPI: Sendable {
 
     /// Mac이 보낸 파일 목록(docs/protocol-addenda.md H).
     public func resources() async throws -> [ResourceDescriptor] {
-        try await call("GET", ["v1", "resources"], bodyData: nil, timeout: timeouts.list, expect: ResourcesResponse.self).resources
+        try await call("GET", ["v1", "resources"], bodyData: nil, timeout: timeouts.list, expect: ResourcesResponse.self, useConditionalCache: true).resources
     }
 
     /// 파일 하나를 임시 파일로 받고 크기와 SHA-256을 목록과 대조한다. 돌려준 파일은 부른 쪽이 옮기거나 지운다.
@@ -289,7 +342,7 @@ public struct HostAPI: Sendable {
 
     /// 검토 항목 목록. 이전 Mac은 404 `not_found`를 준다.
     public func reviews() async throws -> [ReviewItem] {
-        try await call("GET", ["v1", "reviews"], bodyData: nil, timeout: timeouts.list, expect: ReviewList.self).reviews
+        try await call("GET", ["v1", "reviews"], bodyData: nil, timeout: timeouts.list, expect: ReviewList.self, useConditionalCache: true).reviews
     }
 
     public func review(id: String) async throws -> ReviewItem {
@@ -515,7 +568,8 @@ public struct HostAPI: Sendable {
 
     /// `authorization`은 이 요청 하나에만 싣는 `Authorization` 값이다(노드 묶기). 직접 연결의 값이 있으면 그것을 쓴다.
     private func call<T: Decodable>(_ method: String, _ path: [String], bodyData: Data?, timeout: TimeInterval, expect: T.Type,
-                                    authorization requestAuthorization: String? = nil, expectedSuccessStatus: Int? = nil) async throws -> T {
+                                    authorization requestAuthorization: String? = nil, expectedSuccessStatus: Int? = nil,
+                                    useConditionalCache: Bool = false) async throws -> T {
         var url = baseURL
         for component in path { url.append(path: component, directoryHint: .notDirectory) }
         var request = URLRequest(url: url)
@@ -529,16 +583,37 @@ public struct HostAPI: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
 
-        let (data, response) = try await sendChecked(request)
+        let cacheKey = useConditionalCache && method == "GET" && conditionalCache != nil
+            ? "\(cacheScope ?? host)|/\(path.joined(separator: "/"))" : nil
+        var cachedEntry = cacheKey.flatMap { conditionalCache?.entry(for: $0) }
+        if let cachedEntry {
+            request.setValue(cachedEntry.etag, forHTTPHeaderField: "If-None-Match")
+        }
 
-        guard (200..<300).contains(response.statusCode) else {
+        var (data, response) = try await sendChecked(request)
+        if response.statusCode == 304, let cacheKey {
+            if let fallback = cachedEntry ?? conditionalCache?.entry(for: cacheKey) {
+                data = fallback.data
+            } else {
+                request.setValue(nil, forHTTPHeaderField: "If-None-Match")
+                cachedEntry = nil
+                (data, response) = try await sendChecked(request)
+            }
+        }
+
+        guard response.statusCode == 304 || (200..<300).contains(response.statusCode) else {
             if let body = try? RDJSON.decoder().decode(APIErrorBody.self, from: data) {
                 throw HostAPIError(status: response.statusCode, code: body.error.code, message: body.error.message)
             }
             throw HostAPIError.invalidResponse(status: response.statusCode, "undecodable error body")
         }
-        if let expectedSuccessStatus, response.statusCode != expectedSuccessStatus {
+        if response.statusCode != 304, let expectedSuccessStatus, response.statusCode != expectedSuccessStatus {
             throw HostAPIError.invalidResponse(status: response.statusCode, "expected HTTP \(expectedSuccessStatus)")
+        }
+        if response.statusCode == 200, let cacheKey,
+           let eTag = response.value(forHTTPHeaderField: "ETag")?.trimmingCharacters(in: .whitespaces), !eTag.isEmpty
+        {
+            conditionalCache?.store(etag: eTag, data: data, for: cacheKey)
         }
         do {
             return try RDJSON.decoder().decode(T.self, from: data)

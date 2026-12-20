@@ -1,4 +1,5 @@
 import Darwin
+import Foundation
 
 /// 운영자가 정한 파일 하나를 오프셋으로 읽는다. 파일 전체를 메모리에 올리지 않는다.
 ///
@@ -52,6 +53,26 @@ final class FileSource {
             filled += result
         }
         return buffer
+    }
+
+    /// `offset`부터 `count`바이트를 `Data`로 직접 읽는다(`[UInt8]` -> `Data` 이중 복사 방지).
+    func readData(at offset: UInt64, count: Int) throws(Failure) -> Data {
+        guard count > 0 else { return Data() }
+        guard offset <= UInt64(Int64.max) else { throw .readFailed("EINVAL") }
+        var data = Data(count: count)
+        var filled = 0
+        while filled < count {
+            let result = data.withUnsafeMutableBytes { raw in
+                pread(descriptor, raw.baseAddress! + filled, count - filled, off_t(offset) + off_t(filled))
+            }
+            if result < 0 {
+                if errno == EINTR { continue }
+                throw .readFailed(Self.errnoName(errno))
+            }
+            if result == 0 { throw .readFailed("EOF") }
+            filled += result
+        }
+        return data
     }
 
     static func errnoName(_ code: Int32) -> String {

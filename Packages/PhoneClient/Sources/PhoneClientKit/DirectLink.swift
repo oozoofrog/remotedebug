@@ -209,7 +209,8 @@ public final class DirectRoute {
 
     /// 직접 경로의 API. 쓸 수 없으면 `nil`.
     /// 처음이거나 다시 찾을 때가 됐으면 마지막 주소 확인(1초)과 Bonjour 찾기(2초)를 함께 한다.
-    public func api(for host: PairedHost, client: ClientInfo, timeouts: HostAPI.Timeouts) async -> HostAPI? {
+    public func api(for host: PairedHost, client: ClientInfo, timeouts: HostAPI.Timeouts,
+                    cache: ConditionalResponseCache? = nil) async -> HostAPI? {
         guard mayReach(host), let credential else {
             if !hasLocalLink, isDirect { state = .unknown }
             return nil
@@ -232,7 +233,8 @@ public final class DirectRoute {
             }
         }
         guard let endpoint, let current = self.credential else { return nil }
-        return HostAPI(direct: endpoint, authorization: current.authorization, transport: pinned(current.spki), client: client, timeouts: timeouts)
+        return HostAPI(direct: endpoint, authorization: current.authorization, transport: pinned(current.spki),
+                       client: client, timeouts: timeouts, cache: cache, cacheScope: host.hostId)
     }
 
     /// 직접 경로의 요청이 연결 오류로 끝났다. 한 번은 바로 다시 찾고(`final == false`), 또 실패하면 `retryAfter` 동안 쉰다.

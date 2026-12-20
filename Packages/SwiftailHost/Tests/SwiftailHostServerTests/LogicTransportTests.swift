@@ -187,7 +187,7 @@ struct LogicTransportTests {
         #expect(status.state == .downloading)
         #expect(status.bytesServed > 0 && status.bytesServed < Int64(Self.ipaSize))
 
-        var received = 0
+        var received = client.takeBuffered().count
         while received < Self.ipaSize {
             guard case .bytes(let more) = await ConnectionIO.receive(client.connection, maximum: 1 << 20), !more.isEmpty else { break }
             received += more.count

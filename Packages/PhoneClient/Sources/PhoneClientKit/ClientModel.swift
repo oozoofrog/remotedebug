@@ -412,6 +412,8 @@ public final class ClientModel {
     @ObservationIgnored private var activeMediaStreams: Set<UUID> = []
     @ObservationIgnored private var idleTask: Task<Void, Never>?
     @ObservationIgnored private var idleToken: UUID?
+    /// 목록 응답(`ETag` + 본문)의 메모리 캐시. 직접 경로와 tailnet 경로가 공유한다.
+    @ObservationIgnored private let listCache = ConditionalResponseCache()
     /// 직접 경로로 받는 중인 파일. VPN이 필요한 일로 세지 않는다.
     @ObservationIgnored private var directDownloads: Set<String> = []
     /// 이번 실행에서 Mac에 등록을 확인한 값.
@@ -1559,7 +1561,7 @@ public final class ClientModel {
     private func statusAPI(for active: ActiveSession, default api: HostAPI) async -> HostAPI? {
         guard active.cable else { return api }
         guard let current = host else { return nil }
-        if let direct = await direct?.api(for: current, client: client, timeouts: timing.requestTimeouts) { return direct }
+        if let direct = await direct?.api(for: current, client: client, timeouts: timing.requestTimeouts, cache: listCache) { return direct }
         return tunnelController.currentState() == .connected ? makeAPI(current.fqdn) : nil
     }
 
@@ -1801,6 +1803,7 @@ public final class ClientModel {
         resourcesFromCache = false
         filesError = nil
         resourceSnapshots.clear()
+        listCache.clear()
         reviews = []
         reviewsSupported = false
         reviewError = nil
@@ -1835,7 +1838,7 @@ public final class ClientModel {
 
     /// 직접 경로가 있거나 VPN이 연결돼 있다(꺼져 있으면 자동으로 켠다).
     private func reachable(_ current: PairedHost) async -> Bool {
-        if let api = await direct?.api(for: current, client: client, timeouts: timing.requestTimeouts) {
+        if let api = await direct?.api(for: current, client: client, timeouts: timing.requestTimeouts, cache: listCache) {
             directLink = api.directLink ?? .network
             return true
         }
@@ -2492,7 +2495,8 @@ public final class ClientModel {
     // MARK: 도움
 
     private func makeAPI(_ host: String) -> HostAPI? {
-        HostAPI(host: host, policy: policy, transport: transport, client: client, timeouts: timing.requestTimeouts)
+        HostAPI(host: host, policy: policy, transport: transport, client: client, timeouts: timing.requestTimeouts,
+                cache: listCache, cacheScope: self.host?.hostId ?? host)
     }
 
     nonisolated static func message(for error: any Error) -> String {

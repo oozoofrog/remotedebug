@@ -253,12 +253,23 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
         from start: Int64,
         to end: Int64,
         cache: MediaStreamByteCache? = nil,
-        fetch: Fetch,
+        fetch: @escaping Fetch,
         deliver: @Sendable (Data) async -> Bool
     ) async throws -> Int64 {
         var offset = start
         var end = end
         var isInitial = true
+        var prefetched: (range: Range<Int64>, task: Task<MediaStreamChunk, any Error>)?
+        defer { prefetched?.task.cancel() }
+
+        func plannedRange(from currentOffset: Int64, end currentEnd: Int64, isInitial initial: Bool) -> Range<Int64> {
+            var range = MediaStreamType.nextChunkRange(currentOffset: currentOffset, endOffset: currentEnd, isInitial: initial)
+            if let nextCached = cache?.nextCachedStart(after: currentOffset), nextCached > currentOffset, nextCached < range.upperBound {
+                range = currentOffset..<nextCached
+            }
+            return range
+        }
+
         while offset < end {
             try Task.checkCancellation()
             if let cached = cache?.readPrefix(from: offset, upTo: end), !cached.isEmpty {
@@ -267,14 +278,19 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
                 isInitial = false
                 continue
             }
-            var range = MediaStreamType.nextChunkRange(currentOffset: offset, endOffset: end, isInitial: isInitial)
-            if let nextCached = cache?.nextCachedStart(after: offset), nextCached > offset, nextCached < range.upperBound {
-                range = offset..<nextCached
-            }
+            let range = plannedRange(from: offset, end: end, isInitial: isInitial)
             guard !range.isEmpty, range.lowerBound == offset else {
                 throw MediaStreamLoaderError.invalidRange
             }
-            let chunk = try await fetch(range)
+            let chunk: MediaStreamChunk
+            if let current = prefetched, current.range == range {
+                prefetched = nil
+                chunk = try await current.task.value
+            } else {
+                prefetched?.task.cancel()
+                prefetched = nil
+                chunk = try await fetch(range)
+            }
             try Task.checkCancellation()
             cache?.store(start: chunk.startOffset, data: chunk.data)
             if chunk.totalLength > 0 { end = min(end, chunk.totalLength) }
@@ -285,8 +301,16 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
             let from = Int(offset - chunk.startOffset)
             let to = Int(min(chunkEnd, end) - chunk.startOffset)
             let slice = chunk.data.subdata(in: from..<to)
+            let nextOffset = offset + Int64(slice.count)
+            if nextOffset < end, cache?.readPrefix(from: nextOffset, upTo: end) == nil {
+                let nextRange = plannedRange(from: nextOffset, end: end, isInitial: false)
+                if !nextRange.isEmpty, nextRange.lowerBound == nextOffset, prefetched?.range != nextRange {
+                    prefetched?.task.cancel()
+                    prefetched = (nextRange, Task { try await fetch(nextRange) })
+                }
+            }
             guard await deliver(slice) else { return offset - start }
-            offset += Int64(slice.count)
+            offset = nextOffset
             isInitial = false
         }
         return offset - start

@@ -133,7 +133,7 @@ public enum MediaStreamType {
     }
 
     public static let initialChunkSize: Int64 = 256 * 1024
-    public static let chunkSize: Int64 = 512 * 1024
+    public static let chunkSize: Int64 = 1024 * 1024
 
     /// 다음에 받을 범위. 끝이 정해지지 않은 AVPlayer 요청도 한 번에 한 조각만 받아 파일 전체를 메모리에 올리지 않는다.
     /// `currentOffset`이 `endOffset` 이상이면 빈 범위를 돌려준다.

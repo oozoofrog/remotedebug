@@ -15,7 +15,7 @@ extension HostLogic {
                 let a = $0.sortTimestamp ?? hostTimestamp($0.descriptor.publishedAt), b = $1.sortTimestamp ?? hostTimestamp($1.descriptor.publishedAt)
                 return a == b ? $0.descriptor.id < $1.descriptor.id : a > b
             }
-            return object(["builds": try sorted.map { try wireObject($0.wire, fallback: $0.descriptor) }])
+            return conditionalJSON(object(["builds": try sorted.map { try wireObject($0.wire, fallback: $0.descriptor) }]), request: request)
         case "updates":
             // 한 앱(번들 ID)의 가장 최근 게시 빌드 메타데이터만 돌려준다(아이콘 제외). 다른 `/v1/*`처럼 페어링한 기기만 받는다.
             guard FeedbackChecklist.isValidBundleID(route.parameter) else { throw HostErrors.make("bad_request", "bundleId가 올바르지 않습니다.") }
@@ -44,7 +44,7 @@ extension HostLogic {
                 let a = $0.sortTimestamp ?? hostTimestamp($0.descriptor.publishedAt), b = $1.sortTimestamp ?? hostTimestamp($1.descriptor.publishedAt)
                 return a == b ? $0.descriptor.id < $1.descriptor.id : a > b
             }
-            return object(["resources": try sorted.map { try wireObject($0.wire, fallback: $0.descriptor) }])
+            return conditionalJSON(object(["resources": try sorted.map { try wireObject($0.wire, fallback: $0.descriptor) }]), request: request)
         case "resource":
             guard let resource = resources[route.parameter], let file = resource.file, file.unchanged(checkTime: false) else {
                 throw HostErrors.make("resource_not_found")
@@ -53,7 +53,7 @@ extension HostLogic {
                 ("Content-Disposition", Self.contentDisposition(resource.descriptor.name)),
                 ("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store"), ("ETag", "\"" + resource.descriptor.sha256 + "\"")
             ], contentType: Self.streamingContentType(forName: resource.descriptor.name), allowMultipleRanges: false)
-        case "reviews": return listReviews()
+        case "reviews": return listReviews(request: request)
         case "review": return try showReview(route.parameter)
         case "reviewMedia": return try serveReviewMedia(route.parameter, mediaID: route.extra, request: request)
         case "reviewRevisionMedia": return try serveReviewRevisionMedia(route.parameter, revisionText: route.extra, mediaID: route.third, request: request)
