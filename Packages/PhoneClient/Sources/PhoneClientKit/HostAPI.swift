@@ -511,6 +511,99 @@ public struct HostAPI: Sendable {
         return text.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
     }
 
+    // MARK: 속도 측정
+
+    public enum SpeedTestError: LocalizedError, Equatable, Sendable {
+        case unsupportedHost
+        case truncatedDownload(expected: Int, actual: Int)
+        case uploadCountMismatch(expected: Int64, actual: Int64)
+
+        public var errorDescription: String? {
+            switch self {
+            case .unsupportedHost:
+                String(localized: "Mac 앱이 속도 측정을 지원하지 않습니다. Mac 앱을 최신 버전으로 업데이트하세요.")
+            case .truncatedDownload(let expected, let actual):
+                String(localized: "다운로드 측정 응답이 잘렸습니다(\(actual)/\(expected)바이트).")
+            case .uploadCountMismatch(let expected, let actual):
+                String(localized: "업로드 측정 바이트가 일치하지 않습니다(\(actual)/\(expected)바이트).")
+            }
+        }
+    }
+
+    public func speedTestLatency(timeout: TimeInterval = 15) async throws {
+        var components = URLComponents(url: baseURL.appending(path: "v1/speedtest"), resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "bytes", value: "0")]
+        guard let url = components?.url else { throw HostAPIError(status: 0, code: "bad_request", message: "invalid speedtest url") }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        request.setValue(client.headerValue, forHTTPHeaderField: "X-RD-Client")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        if let authorization { request.setValue(authorization, forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await sendChecked(request)
+        if response.statusCode == 404 { throw SpeedTestError.unsupportedHost }
+        guard response.statusCode == 200 else {
+            if let body = try? RDJSON.decoder().decode(APIErrorBody.self, from: data) {
+                throw HostAPIError(status: response.statusCode, code: body.error.code, message: body.error.message)
+            }
+            throw HostAPIError.invalidResponse(status: response.statusCode, "speedtest latency failed")
+        }
+    }
+
+    public func speedTestDownload(bytes: Int, timeout: TimeInterval = 30) async throws -> Data {
+        var components = URLComponents(url: baseURL.appending(path: "v1/speedtest"), resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "bytes", value: String(bytes))]
+        guard let url = components?.url else { throw HostAPIError(status: 0, code: "bad_request", message: "invalid speedtest url") }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        request.setValue(client.headerValue, forHTTPHeaderField: "X-RD-Client")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        if let authorization { request.setValue(authorization, forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await sendChecked(request)
+        if response.statusCode == 404 { throw SpeedTestError.unsupportedHost }
+        guard response.statusCode == 200 else {
+            if let body = try? RDJSON.decoder().decode(APIErrorBody.self, from: data) {
+                throw HostAPIError(status: response.statusCode, code: body.error.code, message: body.error.message)
+            }
+            throw HostAPIError.invalidResponse(status: response.statusCode, "speedtest download failed")
+        }
+        guard data.count == bytes else {
+            throw SpeedTestError.truncatedDownload(expected: bytes, actual: data.count)
+        }
+        return data
+    }
+
+    public func speedTestUpload(_ payload: Data, timeout: TimeInterval = 30) async throws -> Int64 {
+        let url = baseURL.appending(path: "v1/speedtest")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = timeout
+        request.httpBody = payload
+        request.setValue(client.headerValue, forHTTPHeaderField: "X-RD-Client")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        if let authorization { request.setValue(authorization, forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await sendChecked(request)
+        if response.statusCode == 404 { throw SpeedTestError.unsupportedHost }
+        guard response.statusCode == 200 else {
+            if let body = try? RDJSON.decoder().decode(APIErrorBody.self, from: data) {
+                throw HostAPIError(status: response.statusCode, code: body.error.code, message: body.error.message)
+            }
+            throw HostAPIError.invalidResponse(status: response.statusCode, "speedtest upload failed")
+        }
+        struct UploadReply: Decodable { var receivedBytes: Int64 }
+        let reply = try RDJSON.decoder().decode(UploadReply.self, from: data)
+        guard reply.receivedBytes == Int64(payload.count) else {
+            throw SpeedTestError.uploadCountMismatch(expected: Int64(payload.count), actual: reply.receivedBytes)
+        }
+        return reply.receivedBytes
+    }
+
     // MARK: 에이전트 요청(addenda K)
 
     public func agentBoard() async throws -> AgentBoard {

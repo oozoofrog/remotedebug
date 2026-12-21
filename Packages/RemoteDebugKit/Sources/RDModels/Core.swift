@@ -309,6 +309,25 @@ public struct PeerPath: Codable, Sendable, Hashable {
         return isLocalNetwork ? String(localized: "직접 연결(같은 네트워크)") : String(localized: "직접 연결")
     }
 
+    /// 중계 지역 표시 문구(예: 숫자 ID `"26"` → `"지역 26"`, 지역 코드 `"tok"` → `"tok"`).
+    public var relayDisplay: String? {
+        guard let trimmed = relay?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        if trimmed.allSatisfy(\.isASCII), trimmed.allSatisfy(\.isNumber) {
+            return String(localized: "지역 \(trimmed)")
+        }
+        return trimmed
+    }
+
+    /// 경로 종류와 세부 정보(직접 UDP 주소 또는 중계 지역)를 함께 묶은 표시 문구.
+    public var detailLabel: String {
+        if direct {
+            guard let addr, !addr.isEmpty else { return label }
+            return "\(label) · \(addr)"
+        }
+        guard let relayDisplay else { return label }
+        return "\(label) · \(relayDisplay)"
+    }
+
     /// `주소:포트`의 주소가 사설(10/8, 172.16/12, 192.168/16)·링크 로컬(169.254/16, fe80::/10)·고유 로컬(fc00::/7)인가.
     public static func isPrivateEndpoint(_ endpoint: String) -> Bool {
         var host = endpoint

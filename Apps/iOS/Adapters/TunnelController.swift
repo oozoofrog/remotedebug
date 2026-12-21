@@ -573,6 +573,11 @@ final class TunnelController: TunnelControlling {
         }
     }
 
+    /// 확장의 최신 상태(`peerPath`·릴레이 지역 포함)를 지금 한 번 즉시 다시 읽는다.
+    func refreshStatusNow() async {
+        await pollOnce()
+    }
+
     private func pollOnce() async {
         guard let session = manager?.connection as? NETunnelProviderSession,
               TunnelStateMapping.shouldPoll(session.status),

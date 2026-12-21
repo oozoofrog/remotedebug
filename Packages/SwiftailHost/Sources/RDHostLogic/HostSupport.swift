@@ -75,6 +75,7 @@ public enum HostErrors {
         case "build_changed", "cable_required", "cable_device_mismatch", "cable_busy",
              "review_changed", "review_closed", "verification_incomplete", "draft_conflict", "conflict": 409
         case "session_expired", "expired": 410
+        case "payload_too_large": 413
         case "not_debug_build": 422
         case "too_many_attempts": 429
         default: 500

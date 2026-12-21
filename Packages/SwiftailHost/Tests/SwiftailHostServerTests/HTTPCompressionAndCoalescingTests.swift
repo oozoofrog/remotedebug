@@ -96,6 +96,32 @@ struct HTTPCompressionAndCoalescingTests {
         #expect(reply.body == content)
     }
 
+    @Test func speedTestOverHTTPListenerSkipsGzipAndCountsUploadBytes() async throws {
+        let harness = try LogicHarness()
+        try harness.pair(testPeer)
+        let server = try await startPlain(harness.logic)
+        defer { server.close() }
+
+        let client = try await RawClient(port: server.port)
+        await client.send("GET /v1/speedtest?bytes=65536 HTTP/1.1\r\nHost: \(LogicHarness.fqdn)\r\nAccept-Encoding: gzip\r\n\r\n")
+        let down = try #require(await client.response())
+        #expect(down.status == 200)
+        #expect(down.headers["content-encoding"] == nil)
+        #expect(down.headers["content-type"] == "application/octet-stream")
+        #expect(down.headers["cache-control"] == "no-store")
+        #expect(down.body.count == 65_536)
+
+        let payload = [UInt8](repeating: 0x5A, count: 32_768)
+        await client.send("POST /v1/speedtest HTTP/1.1\r\nHost: \(LogicHarness.fqdn)\r\nContent-Type: application/octet-stream\r\nContent-Length: \(payload.count)\r\n\r\n")
+        await client.send(payload)
+        let up = try #require(await client.response())
+        #expect(up.status == 200)
+        #expect(up.headers["cache-control"] == "no-store")
+        struct UploadReply: Decodable { let receivedBytes: Int64 }
+        let decoded = try JSONDecoder().decode(UploadReply.self, from: Data(up.body))
+        #expect(decoded.receivedBytes == 32_768)
+    }
+
     private static func gunzip(_ compressed: [UInt8]) throws -> [UInt8] {
         var stream = z_stream()
         #expect(inflateInit2_(&stream, MAX_WBITS + 16, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK)

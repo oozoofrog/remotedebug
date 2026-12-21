@@ -414,6 +414,9 @@ public final class ClientModel {
     @ObservationIgnored private var idleToken: UUID?
     /// 목록 응답(`ETag` + 본문)의 메모리 캐시. 직접 경로와 tailnet 경로가 공유한다.
     @ObservationIgnored private let listCache = ConditionalResponseCache()
+    /// 설정 화면의 VPN/릴레이 속도 측정 상태.
+    public private(set) var speedTestPhase: SpeedTestPhase = .idle
+    @ObservationIgnored private var speedTestTask: Task<SpeedTestResult?, Never>?
     /// 직접 경로로 받는 중인 파일. VPN이 필요한 일로 세지 않는다.
     @ObservationIgnored private var directDownloads: Set<String> = []
     /// 이번 실행에서 Mac에 등록을 확인한 값.
@@ -1804,6 +1807,9 @@ public final class ClientModel {
         filesError = nil
         resourceSnapshots.clear()
         listCache.clear()
+        speedTestTask?.cancel()
+        speedTestTask = nil
+        speedTestPhase = .idle
         reviews = []
         reviewsSupported = false
         reviewError = nil
@@ -2490,6 +2496,153 @@ public final class ClientModel {
             agentError = Self.message(for: error)
         }
         await refreshAgent()
+    }
+
+    // MARK: 속도 측정
+
+    /// 페어링한 Mac까지의 왕복 지연·다운로드·업로드 속도를 측정한다.
+    /// `preferVPN`이 `true`면 같은 Wi-Fi 직접 연결로 우회하지 않고 VPN(tailnet) 경로를 우선 측정하며,
+    /// VPN을 쓸 수 없을 때만 직접 연결로 내려간다. 실제 측정한 경로는 결과의 `route`에 기록한다.
+    @discardableResult
+    public func runSpeedTest(
+        configuration: SpeedTestConfiguration = .standard,
+        preferVPN: Bool = true,
+        currentPeerPath: (@MainActor () async -> PeerPath?)? = nil
+    ) async -> SpeedTestResult? {
+        speedTestTask?.cancel()
+        guard let current = host else {
+            speedTestPhase = .failed(String(localized: "페어링한 Mac이 없습니다."))
+            return nil
+        }
+        let generation = hostGeneration
+        let task = Task<SpeedTestResult?, Never> { [weak self] in
+            guard let self else { return nil }
+            let resolved = await self.resolveSpeedTestAPI(for: current, preferVPN: preferVPN)
+            guard !Task.isCancelled, self.hostGeneration == generation else {
+                if self.hostGeneration == generation { self.speedTestPhase = .idle }
+                return nil
+            }
+            guard let (api, usedDirect) = resolved else {
+                self.speedTestPhase = .failed(String(localized: "Mac에 연결할 수 없습니다. VPN 연결 상태를 확인하세요."))
+                return nil
+            }
+            let mono = ContinuousClock()
+            do {
+                self.speedTestPhase = .measuringLatency
+                for _ in 0..<configuration.latencyWarmupCount {
+                    try Task.checkCancellation()
+                    try await api.speedTestLatency(timeout: min(15, configuration.timeoutSeconds))
+                }
+                var samplesMs: [Double] = []
+                samplesMs.reserveCapacity(configuration.latencySampleCount)
+                for _ in 0..<configuration.latencySampleCount {
+                    try Task.checkCancellation()
+                    let t0 = mono.now
+                    try await api.speedTestLatency(timeout: min(15, configuration.timeoutSeconds))
+                    let elapsed = t0.duration(to: mono.now)
+                    samplesMs.append(Self.milliseconds(elapsed))
+                }
+                let latency = SpeedTestLatency(samplesMs: samplesMs)
+
+                try Task.checkCancellation()
+                self.speedTestPhase = .measuringDownload
+                let dlStart = mono.now
+                let downloaded = try await api.speedTestDownload(bytes: configuration.downloadBytes, timeout: configuration.timeoutSeconds)
+                let dlSeconds = Self.seconds(dlStart.duration(to: mono.now))
+                let download = SpeedTestTransfer(bytes: Int64(downloaded.count), durationSeconds: dlSeconds)
+
+                try Task.checkCancellation()
+                self.speedTestPhase = .measuringUpload
+                let uploadPayload = SpeedTestPayload.bytes(count: configuration.uploadBytes)
+                let ulStart = mono.now
+                let uploadedBytes = try await api.speedTestUpload(uploadPayload, timeout: configuration.timeoutSeconds)
+                let ulSeconds = Self.seconds(ulStart.duration(to: mono.now))
+                let upload = SpeedTestTransfer(bytes: uploadedBytes, durationSeconds: ulSeconds)
+
+                try Task.checkCancellation()
+                let route: SpeedTestRoute
+                if let usedDirect {
+                    route = .direct(usedDirect)
+                } else {
+                    let latestPath = await currentPeerPath?()
+                    route = .vpn(latestPath)
+                }
+                guard !Task.isCancelled, self.hostGeneration == generation else {
+                    if self.hostGeneration == generation { self.speedTestPhase = .idle }
+                    return nil
+                }
+                let result = SpeedTestResult(
+                    measuredAt: self.clock.now,
+                    route: route,
+                    latency: latency,
+                    download: download,
+                    upload: upload
+                )
+                self.speedTestPhase = .completed(result)
+                self.log(.info, "speedtest", result.logSummary)
+                return result
+            } catch is CancellationError {
+                if self.hostGeneration == generation { self.speedTestPhase = .idle }
+                return nil
+            } catch {
+                guard !Task.isCancelled else {
+                    if self.hostGeneration == generation { self.speedTestPhase = .idle }
+                    return nil
+                }
+                let text = (error as? HostAPI.SpeedTestError)?.errorDescription ?? Self.message(for: error)
+                if self.hostGeneration == generation {
+                    self.speedTestPhase = .failed(text)
+                    self.log(.warning, "speedtest", "속도 측정 실패: \(text)")
+                }
+                return nil
+            }
+        }
+        speedTestTask = task
+        let value = await task.value
+        if speedTestTask == task { speedTestTask = nil }
+        return value
+    }
+
+    /// 진행 중인 속도 측정을 취소하고 대기 상태로 돌린다.
+    public func cancelSpeedTest() {
+        speedTestTask?.cancel()
+        speedTestTask = nil
+        if speedTestPhase.isRunning {
+            speedTestPhase = .idle
+        }
+    }
+
+    private func resolveSpeedTestAPI(for current: PairedHost, preferVPN: Bool) async -> (HostAPI, DirectLinkKind?)? {
+        if preferVPN {
+            if await connectedForTransfer(), let api = makeAPI(current.fqdn) {
+                return (api, nil)
+            }
+            if let directAPI = await direct?.api(for: current, client: client, timeouts: timing.requestTimeouts, cache: listCache) {
+                let kind = directAPI.directLink ?? .network
+                directLink = kind
+                return (directAPI, kind)
+            }
+            return nil
+        } else {
+            if let directAPI = await direct?.api(for: current, client: client, timeouts: timing.requestTimeouts, cache: listCache) {
+                let kind = directAPI.directLink ?? .network
+                directLink = kind
+                return (directAPI, kind)
+            }
+            directLink = nil
+            if await connectedForTransfer(), let api = makeAPI(current.fqdn) {
+                return (api, nil)
+            }
+            return nil
+        }
+    }
+
+    private static func seconds(_ duration: Duration) -> Double {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+    }
+
+    private static func milliseconds(_ duration: Duration) -> Double {
+        seconds(duration) * 1_000
     }
 
     // MARK: 도움

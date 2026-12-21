@@ -54,6 +54,7 @@ extension HostLogic {
                 ("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store"), ("ETag", "\"" + resource.descriptor.sha256 + "\"")
             ], contentType: Self.streamingContentType(forName: resource.descriptor.name), allowMultipleRanges: false)
         case "reviews": return listReviews(request: request)
+        case "speedtest": return try speedTestDownload(request: request)
         case "review": return try showReview(route.parameter)
         case "reviewMedia": return try serveReviewMedia(route.parameter, mediaID: route.extra, request: request)
         case "reviewRevisionMedia": return try serveReviewRevisionMedia(route.parameter, revisionText: route.extra, mediaID: route.third, request: request)
@@ -262,5 +263,84 @@ extension HostLogic {
             emit(.deviceUpdated(device))
         }
         return object(["registered": registration != nil])
+    }
+
+    static let speedTestDefaultBytes = 2 << 20
+    static let speedTestMaxBytes = 8 << 20
+
+    func speedTestDownload(request: HostRequest) throws -> HostResponse {
+        var count = Self.speedTestDefaultBytes
+        if let queryIndex = request.target.firstIndex(of: "?") {
+            let query = String(request.target[request.target.index(after: queryIndex)...])
+            for pair in query.split(separator: "&", omittingEmptySubsequences: true) {
+                let kv = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                guard kv.first == "bytes" else { continue }
+                let raw = kv.count > 1 ? String(kv[1]) : ""
+                guard let parsed = Int(raw), parsed >= 0, parsed <= Self.speedTestMaxBytes else {
+                    throw HostErrors.make("bad_request", "bytes는 0에서 \(Self.speedTestMaxBytes) 사이의 정수여야 합니다.")
+                }
+                count = parsed
+            }
+        }
+        let headers: [(String, String)] = [
+            ("Content-Type", "application/octet-stream"),
+            ("Cache-Control", "no-store"),
+        ]
+        if count == 0 {
+            return HostResponse(status: 200, headers: headers, body: .none)
+        }
+        return HostResponse(status: 200, headers: headers, body: .bytes(Self.speedTestPayload(count: count)))
+    }
+
+    func handleSpeedTestUpload(_ request: HostRequest, limit: Int) async -> HostResponse {
+        guard request.contentLength <= UInt64(limit) else {
+            return failure(HostErrors.make("payload_too_large", "속도 측정 업로드 크기가 한도(\(limit)바이트)를 넘었습니다."))
+        }
+        if request.contentLength == 0 {
+            return object(["receivedBytes": 0])
+        }
+        guard let reader = request.body else {
+            return failure(HostErrors.make("bad_request", "업로드 본문이 비어 있습니다."))
+        }
+        var received: UInt64 = 0
+        var remaining = request.contentLength
+        do {
+            while remaining > 0 {
+                let ask = Int(min(remaining, 65_536))
+                guard let chunk = try await reader.read(upTo: ask), !chunk.isEmpty else { break }
+                received += UInt64(chunk.count)
+                if received > UInt64(limit) {
+                    return failure(HostErrors.make("payload_too_large", "속도 측정 업로드 크기가 한도(\(limit)바이트)를 넘었습니다."))
+                }
+                remaining = remaining >= UInt64(chunk.count) ? remaining - UInt64(chunk.count) : 0
+            }
+        } catch {
+            return failure(HostErrors.make("bad_request", "업로드 본문을 읽지 못했습니다."))
+        }
+        guard received == request.contentLength else {
+            return failure(HostErrors.make("bad_request", "업로드 본문이 중간에 끊겼습니다."))
+        }
+        return object(["receivedBytes": Int64(received)])
+    }
+
+    /// 비압축성 의사난수 바이트(XorShift64). 전송 계층/프록시의 우연한 압축으로 속도가 과대 측정되는 것을 막는다.
+    static func speedTestPayload(count: Int) -> [UInt8] {
+        guard count > 0 else { return [] }
+        return [UInt8](unsafeUninitializedCapacity: count) { buffer, initializedCount in
+            var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+            var offset = 0
+            while offset < count {
+                state ^= state << 13
+                state ^= state >> 7
+                state ^= state << 17
+                var word = state.littleEndian
+                let n = min(8, count - offset)
+                withUnsafeBytes(of: &word) { raw in
+                    for i in 0..<n { buffer[offset + i] = raw[i] }
+                }
+                offset += n
+            }
+            initializedCount = count
+        }
     }
 }

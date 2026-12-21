@@ -283,6 +283,14 @@ struct SettingsViewState {
     var pushEnabled = false
     /// 알림 등록 상태. `nil`이면 알림 칸을 보이지 않는다.
     var pushStatus: PushStatus?
+    /// 현재 활성 직접 연결(같은 Wi-Fi 또는 USB 케이블). 없으면 `nil`.
+    var directLink: DirectLinkKind?
+    /// 지금 시스템 VPN을 켠 쪽(이 앱 / RD 업데이트 / 다른 앱 / 없음).
+    var vpnOwner: VPNHolder = .none
+    /// 설정 화면의 속도 측정 상태.
+    var speedTest: SpeedTestPhase = .idle
+    /// Mac과 페어링돼 있고 연결(VPN 또는 직접 연결)이 가능해 속도 측정을 실행할 수 있는지.
+    var canRunSpeedTest = false
 }
 
 @MainActor
@@ -310,4 +318,8 @@ struct SettingsActions {
     var pushDenied: @MainActor @Sendable () async -> Bool = { false }
     /// iOS 설정 앱의 이 앱 알림 화면을 연다.
     var openNotificationSettings: () -> Void = {}
+    /// 페어링한 Mac과의 지연·다운로드·업로드 속도를 측정한다.
+    var runSpeedTest: @MainActor @Sendable () async -> Void = {}
+    /// 진행 중인 속도 측정을 중지한다.
+    var cancelSpeedTest: () -> Void = {}
 }

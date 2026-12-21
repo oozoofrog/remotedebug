@@ -141,7 +141,7 @@ struct PadSettingsView: View {
             }
         case .diagnosticsLogs:
             Form {
-                diagnosticsSection
+                VPNDiagnosticsSection(state: state, actions: actions)
                 logSection
             }
         case .crashFeedback:
@@ -277,55 +277,6 @@ struct PadSettingsView: View {
             } else {
                 Text("이 앱의 VPN을 한 번 켠 뒤에 설정할 수 있습니다. 꺼 두어도 이 앱을 쓰는 동안에는 Mac이 필요할 때 VPN을 자동으로 켜고, 쓰지 않으면 30초 뒤에 끕니다. 이 설정을 켜면 iOS가 페어링한 Mac 주소로 가는 연결을 볼 때 VPN을 켭니다. 그래서 VPN을 직접 꺼도 iOS가 다시 켭니다. 실기기에서 확인하지 않은 기능입니다.")
             }
-        }
-    }
-
-    @ViewBuilder
-    private var diagnosticsSection: some View {
-        Section {
-            LabeledContent("이 기기의 tailnet 이름") {
-                Text(state.nodeHostname).textSelection(.enabled)
-            }
-            LabeledContent("VPN", value: state.vpnStatusLabel)
-            if let reply = state.reply {
-                if let status = reply.status {
-                    LabeledContent("tailnet 상태", value: status.backendState.rawValue)
-                    if !status.tailscaleIPs.isEmpty {
-                        LabeledContent("tailnet 주소") {
-                            Text(status.tailscaleIPs.joined(separator: "\n"))
-                                .multilineTextAlignment(.trailing)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    if let path = status.peerPath {
-                        LabeledContent("Mac까지의 경로") {
-                            Text(path.direct ? [path.label, path.addr].compactMap { $0 }.joined(separator: "\n") : path.label)
-                                .multilineTextAlignment(.trailing)
-                        }
-                    }
-                    if let tunnel = status.tunnel {
-                        LabeledContent("피어", value: String(localized: "\(String(tunnel.peerCount))개"))
-                        LabeledContent("경로", value: String(localized: "\(String(tunnel.routes.count))개"))
-                        LabeledContent("MTU", value: "\(tunnel.mtu)")
-                    }
-                }
-                if let footprint = reply.physFootprintMiB {
-                    LabeledContent("확장 메모리(phys_footprint)", value: SettingsView.mib(footprint))
-                }
-                LabeledContent("확장 단계", value: SettingsView.phaseLabel(reply.phase))
-            } else {
-                Text("VPN이 켜져 있을 때 확장 상태를 표시합니다.")
-                    .foregroundStyle(.secondary)
-            }
-            if let error = state.reply?.lastError ?? state.disconnectMessage {
-                LabeledContent("마지막 오류") {
-                    Text(error)
-                        .multilineTextAlignment(.trailing)
-                        .textSelection(.enabled)
-                }
-            }
-        } header: {
-            Text("VPN 진단")
         }
     }
 

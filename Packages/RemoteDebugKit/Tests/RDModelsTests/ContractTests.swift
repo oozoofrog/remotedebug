@@ -181,6 +181,14 @@ private func expectRoundTrip<T: Codable>(_ type: T.Type, _ json: String) throws 
 
     @Test func peerPathLabels() {
         #expect(PeerPath(direct: false, relay: "tok").label == "중계 서버 경유")
+        #expect(PeerPath(direct: false, relay: "26").relayDisplay == "지역 26")
+        #expect(PeerPath(direct: false, relay: "tok").relayDisplay == "tok")
+        #expect(PeerPath(direct: false, relay: "  ").relayDisplay == nil)
+        #expect(PeerPath(direct: false, relay: nil).relayDisplay == nil)
+        #expect(PeerPath(direct: false, relay: "26").detailLabel == "중계 서버 경유 · 지역 26")
+        #expect(PeerPath(direct: false, relay: "tok").detailLabel == "중계 서버 경유 · tok")
+        #expect(PeerPath(direct: false, relay: nil).detailLabel == "중계 서버 경유")
+        #expect(PeerPath(direct: true, addr: "192.168.0.10:41641", relay: "26").relayDisplay == "지역 26")
         #expect(PeerPath(direct: true, addr: "203.0.113.7:41641").label == "직접 연결")
         #expect(PeerPath(direct: true).label == "직접 연결")
         for local in ["10.0.0.5:41641", "172.16.4.2:1", "172.31.255.1:1", "192.168.1.20:41641", "169.254.10.1:1", "[fe80::1c2b:3aff:fe4d:5e6f]:41641", "[fd12:3456:789a::1]:41641"] {

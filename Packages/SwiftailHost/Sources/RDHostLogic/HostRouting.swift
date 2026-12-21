@@ -24,6 +24,7 @@ extension HostLogic {
             case "pairOffers": 4 << 10
             case "reviewDecision": 128 << 10
             case "reviewDraft": 128 << 10
+            case "speedtest": 8 << 20
             default: 0
             }
         }
@@ -45,6 +46,7 @@ extension HostLogic {
         case ["v1", "agent", "requests"]: name = "agentRequest"; methods = ["POST"]
         case ["v1", "resources"]: name = "resources"
         case ["v1", "reviews"]: name = "reviews"
+        case ["v1", "speedtest"]: name = "speedtest"; methods = ["GET", "POST"]
         case ["v1", "pair-requests"]: name = "pairRequests"
         case ["v1", "pair-offers"]: name = "pairOffers"; methods = ["POST"]
         case ["v1", "devices", "self", "push-token"]: name = "push"; methods = ["PUT", "DELETE"]
@@ -151,9 +153,13 @@ extension HostLogic {
         }
         if let early { return withProtocol(isDelegatedPairing ? withNoStore(early) : early) }
         guard let route, let peer else { return withProtocol(failure(HostErrors.make("internal"))) }
+        if route.name == "speedtest" && request.method == "POST" {
+            let result = await handleSpeedTestUpload(request, limit: route.bodyLimit)
+            return withProtocol(withNoStore(result))
+        }
         var body: HostJSON?
         var rawBody = Data()
-        if route.bodyLimit > 0 && !(route.name == "push" && request.method == "DELETE")
+        if route.bodyLimit > 0 && route.name != "speedtest" && !(route.name == "push" && request.method == "DELETE")
             && !(route.name == "pairOffers" && request.contentLength == 0) {
             do {
                 let parsed = try await readJSONWithRaw(request, limit: route.bodyLimit, singleValue: route.name == "push")
@@ -204,7 +210,15 @@ extension HostLogic {
         if isMutation && request.contentLength > 0 {
             let mediaType = (request.header("content-type") ?? "").split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)[0]
                 .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard mediaType == "application/json" else { return failure(HostErrors.make("unsupported_media_type", "요청 본문은 application/json이어야 합니다.")) }
+            if route?.name == "speedtest" {
+                guard mediaType == "application/octet-stream" else {
+                    return failure(HostErrors.make("unsupported_media_type", "요청 본문은 application/octet-stream이어야 합니다."))
+                }
+            } else {
+                guard mediaType == "application/json" else {
+                    return failure(HostErrors.make("unsupported_media_type", "요청 본문은 application/json이어야 합니다."))
+                }
+            }
         }
         if request.header("sec-fetch-site")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "cross-site" {
             return failure(HostErrors.make("origin_not_allowed", "같은 출처의 요청만 받습니다."))

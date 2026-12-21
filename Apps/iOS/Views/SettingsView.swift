@@ -43,7 +43,7 @@ struct SettingsView: View {
                     pushSection(status)
                 }
                 onDemandSection
-                diagnosticsSection
+                VPNDiagnosticsSection(state: state, actions: actions)
                 logSection
                 CrashSection(state: state, actions: actions)
                 advancedSection
@@ -266,57 +266,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: 진단
-
-    @ViewBuilder
-    private var diagnosticsSection: some View {
-        Section {
-            LabeledContent("이 기기의 tailnet 이름") {
-                Text(state.nodeHostname).textSelection(.enabled)
-            }
-            LabeledContent("VPN", value: state.vpnStatusLabel)
-            if let reply = state.reply {
-                if let status = reply.status {
-                    LabeledContent("tailnet 상태", value: status.backendState.rawValue)
-                    if !status.tailscaleIPs.isEmpty {
-                        LabeledContent("tailnet 주소") {
-                            Text(status.tailscaleIPs.joined(separator: "\n"))
-                                .multilineTextAlignment(.trailing)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    if let path = status.peerPath {
-                        LabeledContent("Mac까지의 경로") {
-                            Text(path.direct ? [path.label, path.addr].compactMap { $0 }.joined(separator: "\n") : path.label)
-                                .multilineTextAlignment(.trailing)
-                        }
-                    }
-                    if let tunnel = status.tunnel {
-                        LabeledContent("피어", value: String(localized: "\(String(tunnel.peerCount))개"))
-                        LabeledContent("경로", value: String(localized: "\(String(tunnel.routes.count))개"))
-                        LabeledContent("MTU", value: "\(tunnel.mtu)")
-                    }
-                }
-                if let footprint = reply.physFootprintMiB {
-                    LabeledContent("확장 메모리(phys_footprint)", value: Self.mib(footprint))
-                }
-                LabeledContent("확장 단계", value: Self.phaseLabel(reply.phase))
-            } else {
-                Text("VPN이 켜져 있을 때 확장 상태를 표시합니다.")
-                    .foregroundStyle(.secondary)
-            }
-            if let error = state.reply?.lastError ?? state.disconnectMessage {
-                LabeledContent("마지막 오류") {
-                    Text(error)
-                        .multilineTextAlignment(.trailing)
-                        .textSelection(.enabled)
-                }
-            }
-        } header: {
-            Text("VPN 진단")
-        }
-    }
-
     // MARK: 고급
 
     @ViewBuilder
@@ -367,6 +316,198 @@ struct SettingsView: View {
         case .stopping: String(localized: "멈추는 중")
         case .failed: String(localized: "실패")
         }
+    }
+}
+
+/// iPhone·iPad 설정 화면이 공유하는 VPN·릴레이 접속 정보 및 속도 측정 구역.
+struct VPNDiagnosticsSection: View {
+    var state: SettingsViewState
+    var actions: SettingsActions
+
+    var body: some View {
+        relaySection
+        speedTestSection
+    }
+
+    private var relaySection: some View {
+        Section {
+            LabeledContent("이 기기의 tailnet 이름") {
+                Text(state.nodeHostname).textSelection(.enabled)
+            }
+            LabeledContent("VPN", value: state.vpnStatusLabel)
+            if let ownerLabel = Self.vpnOwnerLabel(state.vpnOwner) {
+                LabeledContent("VPN 제어", value: ownerLabel)
+            }
+            if let direct = state.directLink {
+                LabeledContent("직접 연결", value: Self.directLinkLabel(direct))
+            }
+            if let reply = state.reply {
+                if let status = reply.status {
+                    LabeledContent("tailnet 상태", value: status.backendState.rawValue)
+                    if !status.tailscaleIPs.isEmpty {
+                        LabeledContent("tailnet 주소") {
+                            Text(status.tailscaleIPs.joined(separator: "\n"))
+                                .multilineTextAlignment(.trailing)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    if let path = status.peerPath {
+                        LabeledContent("Mac까지의 경로", value: path.label)
+                        if path.direct {
+                            if let addr = path.addr, !addr.isEmpty {
+                                LabeledContent("직접 UDP 주소") {
+                                    Text(addr)
+                                        .multilineTextAlignment(.trailing)
+                                        .textSelection(.enabled)
+                                }
+                            }
+                            if let relay = path.relayDisplay {
+                                LabeledContent("기본 릴레이(DERP)", value: relay)
+                            }
+                        } else {
+                            LabeledContent("릴레이(DERP)") {
+                                Text(path.relayDisplay ?? String(localized: "확인 중"))
+                                    .multilineTextAlignment(.trailing)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    } else if state.host != nil {
+                        LabeledContent("Mac까지의 경로") {
+                            Text("최근 통신 후 표시")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if let tunnel = status.tunnel {
+                        LabeledContent("피어", value: String(localized: "\(String(tunnel.peerCount))개"))
+                        LabeledContent("경로", value: String(localized: "\(String(tunnel.routes.count))개"))
+                        LabeledContent("MTU", value: "\(tunnel.mtu)")
+                    }
+                }
+                if let footprint = reply.physFootprintMiB {
+                    LabeledContent("확장 메모리(phys_footprint)", value: SettingsView.mib(footprint))
+                }
+                LabeledContent("확장 단계", value: SettingsView.phaseLabel(reply.phase))
+            } else {
+                Text("VPN이 켜져 있을 때 릴레이와 확장 상태를 표시합니다.")
+                    .foregroundStyle(.secondary)
+            }
+            if let error = state.reply?.lastError ?? state.disconnectMessage {
+                LabeledContent("마지막 오류") {
+                    Text(error)
+                        .multilineTextAlignment(.trailing)
+                        .textSelection(.enabled)
+                }
+            }
+        } header: {
+            Text("VPN · 릴레이 접속 정보")
+        }
+    }
+
+    private var speedTestSection: some View {
+        Section {
+            if state.speedTest.isRunning {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(Self.runningLabel(state.speedTest))
+                    Spacer()
+                    Button("중지", role: .cancel) {
+                        actions.cancelSpeedTest()
+                    }
+                }
+            } else {
+                Button {
+                    Task { await actions.runSpeedTest() }
+                } label: {
+                    Label(Self.buttonLabel(state.speedTest), systemImage: "speedometer")
+                }
+                .disabled(!state.canRunSpeedTest)
+            }
+
+            if case .completed(let result) = state.speedTest {
+                LabeledContent("측정 경로") {
+                    Text(result.route.displayLabel)
+                        .multilineTextAlignment(.trailing)
+                }
+                LabeledContent("왕복 지연(RTT)") {
+                    Text(Self.latencyText(result.latency))
+                        .monospacedDigit()
+                        .multilineTextAlignment(.trailing)
+                }
+                LabeledContent("다운로드") {
+                    Text(Self.transferText(result.download))
+                        .monospacedDigit()
+                        .multilineTextAlignment(.trailing)
+                }
+                LabeledContent("업로드") {
+                    Text(Self.transferText(result.upload))
+                        .monospacedDigit()
+                        .multilineTextAlignment(.trailing)
+                }
+                LabeledContent("측정 시각", value: result.measuredAt.formatted(date: .omitted, time: .standard))
+            }
+
+            if case .failed(let message) = state.speedTest {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+        } header: {
+            Text("연결 속도 측정")
+        } footer: {
+            Text(state.canRunSpeedTest
+                 ? "페어링한 Mac과 비압축 데이터(다운로드 2 MiB · 업로드 1 MiB)를 주고받아 VPN 경로의 왕복 지연과 전송 속도를 측정합니다."
+                 : "Mac과 페어링하고 VPN 또는 직접 연결이 가능할 때 측정할 수 있습니다.")
+        }
+        .onDisappear {
+            if state.speedTest.isRunning {
+                actions.cancelSpeedTest()
+            }
+        }
+    }
+
+    static func vpnOwnerLabel(_ holder: VPNHolder) -> String? {
+        switch holder {
+        case .none: nil
+        case .thisApp: String(localized: "이 앱의 VPN")
+        case .pairedApp: String(localized: "RD 업데이트의 VPN")
+        case .other: String(localized: "다른 앱의 VPN")
+        }
+    }
+
+    static func directLinkLabel(_ link: DirectLinkKind) -> String {
+        switch link {
+        case .network: String(localized: "같은 Wi-Fi 직접 연결")
+        case .cable: String(localized: "USB 케이블")
+        }
+    }
+
+    static func runningLabel(_ phase: SpeedTestPhase) -> String {
+        switch phase {
+        case .measuringLatency: String(localized: "왕복 지연 측정 중…")
+        case .measuringDownload: String(localized: "다운로드 측정 중…")
+        case .measuringUpload: String(localized: "업로드 측정 중…")
+        default: String(localized: "측정 중…")
+        }
+    }
+
+    static func buttonLabel(_ phase: SpeedTestPhase) -> String {
+        if case .completed = phase {
+            return String(localized: "다시 측정")
+        }
+        return String(localized: "속도 측정")
+    }
+
+    static func latencyText(_ latency: SpeedTestLatency) -> String {
+        let med = latency.medianMs.formatted(.number.precision(.fractionLength(1)))
+        let low = latency.minMs.formatted(.number.precision(.fractionLength(1)))
+        let high = latency.maxMs.formatted(.number.precision(.fractionLength(1)))
+        return String(localized: "\(med) ms (\(low)–\(high) ms · \(latency.samples)회)")
+    }
+
+    static func transferText(_ transfer: SpeedTestTransfer) -> String {
+        let mbps = transfer.megabitsPerSecond.formatted(.number.precision(.fractionLength(1)))
+        let mib = transfer.mebibytesPerSecond.formatted(.number.precision(.fractionLength(2)))
+        return "\(mbps) Mbps (\(mib) MiB/s)"
     }
 }
 

@@ -579,7 +579,11 @@ struct RootView: View {
             crashes: model.crashBook.items,
             crashSendError: model.crashSendError,
             pushEnabled: model.pushEnabled,
-            pushStatus: model.isPushAvailable ? model.pushStatus : nil
+            pushStatus: model.isPushAvailable ? model.pushStatus : nil,
+            directLink: model.directLink,
+            vpnOwner: tunnel.vpnHolder,
+            speedTest: model.speedTestPhase,
+            canRunSpeedTest: model.host != nil && model.canReachHost
         )
     }
 
@@ -631,6 +635,15 @@ struct RootView: View {
             openNotificationSettings: {
                 guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
                 UIApplication.shared.open(url)
+            },
+            runSpeedTest: {
+                _ = await model.runSpeedTest(preferVPN: true) {
+                    await tunnel.refreshStatusNow()
+                    return tunnel.peerPath
+                }
+            },
+            cancelSpeedTest: {
+                model.cancelSpeedTest()
             }
         )
     }
