@@ -137,4 +137,31 @@ struct OfficialTailscaleRouteTests {
         #expect(statusReqs[1].url?.host == "mac.example.ts.net" && statusReqs[1].url?.port == 53443)
         #expect(statusReqs[2].url?.host == hostFQDN)
     }
+
+    @Test func webInstallURLPrefersUpdatePageThenTailscaleHostThenFQDN() throws {
+        let explicit = try #require(URL(string: "https://mac.example.ts.net/remotedebug-update-secret/"))
+        let withExplicit = PairedHost(
+            hostId: "h_1", hostName: "Mac", fqdn: "rd-mac-1.example.ts.net",
+            pairedAt: t0, updatePage: explicit, tailscaleHost: "mac.example.ts.net:53443"
+        )
+        #expect(withExplicit.webInstallURL == explicit)
+
+        let withTSHost = PairedHost(
+            hostId: "h_1", hostName: "Mac", fqdn: "rd-mac-1.example.ts.net",
+            pairedAt: t0, updatePage: nil, tailscaleHost: "mac.example.ts.net:53443"
+        )
+        #expect(withTSHost.webInstallURL?.absoluteString == "https://mac.example.ts.net:53443/update/")
+
+        let withFQDNOnly = PairedHost(
+            hostId: "h_1", hostName: "Mac", fqdn: "rd-mac-1.example.ts.net",
+            pairedAt: t0, updatePage: nil, tailscaleHost: nil
+        )
+        #expect(withFQDNOnly.webInstallURL?.absoluteString == "https://rd-mac-1.example.ts.net/update/")
+
+        let nonTailnet = PairedHost(
+            hostId: "h_1", hostName: "Mac", fqdn: "127.0.0.1",
+            pairedAt: t0, updatePage: nil, tailscaleHost: nil
+        )
+        #expect(nonTailnet.webInstallURL == nil)
+    }
 }

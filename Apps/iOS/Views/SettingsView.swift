@@ -39,6 +39,7 @@ struct SettingsView: View {
             Form {
                 macSection
                 pairRequestsSection
+                WebInstallLinkSection(url: state.host?.webInstallURL, showQR: true)
                 if let status = state.pushStatus {
                     pushSection(status)
                 }

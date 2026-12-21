@@ -23,6 +23,16 @@ public struct PairedHost: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey { case hostId, hostName, fqdn, pairedAt, updatePage, tailscaleHost }
 
+    /// 다른 기기에 전달할 Tailscale용 웹 RemoteDebug 설치 페이지 주소.
+    /// Mac이 알려 준 업데이트 페이지(`updatePage`: 공식 Tailscale 공개 경로 또는 내장 Swiftail `/update/`)를 우선 쓰고,
+    /// 아직 받지 못했으면 공식 Tailscale 호스트(`https://<tailscaleHost>/update/`)나 내장 주소(`https://<fqdn>/update/`)를 돌려준다.
+    public var webInstallURL: URL? {
+        if let updatePage { return updatePage }
+        if let tailscaleHost, let url = URL(string: "https://\(tailscaleHost)/update/") { return url }
+        guard let validFQDN = HostPolicy.tailnetOnly.validatedHost(fqdn) else { return nil }
+        return URL(string: "https://\(validFQDN)/update/")
+    }
+
     /// https 주소만 받는다.
     public static func validUpdatePage(_ text: String?) -> URL? {
         guard let text, let url = URL(string: text), url.scheme == "https", url.host?.isEmpty == false else { return nil }

@@ -50,6 +50,7 @@ struct InviteDeviceSheet: View {
                 Section {
                     offerContent
                 }
+                WebInstallLinkSection(url: model.host?.webInstallURL, showQR: true)
                 if model.canApprovePairing {
                     ForEach(model.pendingPairRequests) { request in
                         PendingPairRequestRow(
@@ -392,5 +393,66 @@ private struct ApprovedBanner: View {
         .padding(.vertical, 4)
         .background(Color.green.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// 다른 iPhone·iPad에 전달할 Tailscale용 웹 RemoteDebug 설치 링크 구역.
+/// 설정(iPhone·iPad)과 새 기기 초대 시트에서 함께 쓴다.
+struct WebInstallLinkSection: View {
+    var url: URL?
+    var showQR: Bool = true
+
+    @State private var copied = false
+    @State private var expandsQR = false
+
+    var body: some View {
+        if let url {
+            Section {
+                Text(url.absoluteString)
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+
+                ShareLink(item: url) {
+                    Label("웹 설치 링크 공유", systemImage: "square.and.arrow.up")
+                }
+
+                Button {
+                    UIPasteboard.general.string = url.absoluteString
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        copied = false
+                    }
+                } label: {
+                    Label(copied ? "복사됨" : "웹 설치 링크 복사", systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
+
+                if showQR {
+                    DisclosureGroup("설치 페이지 QR 보기", isExpanded: $expandsQR) {
+                        if let qrImage = PairingQRCode.makeImage(from: url.absoluteString) {
+                            Image(decorative: qrImage, scale: 1)
+                                .interpolation(.none)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: 200, maxHeight: 200)
+                                .padding(12)
+                                .background(.white, in: RoundedRectangle(cornerRadius: 14))
+                                .accessibilityElement()
+                                .accessibilityLabel("웹 설치 페이지 QR 코드")
+                                .accessibilityAddTraits(.isImage)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                    }
+                }
+            } header: {
+                Text("다른 기기용 웹 설치 링크")
+            } footer: {
+                Text("다른 iPhone·iPad에서 Tailscale을 켠 Safari로 이 링크를 열면 RemoteDebug 앱을 설치할 수 있습니다.")
+            }
+        }
     }
 }

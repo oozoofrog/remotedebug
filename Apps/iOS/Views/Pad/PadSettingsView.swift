@@ -131,6 +131,7 @@ struct PadSettingsView: View {
             Form {
                 macSection
                 pairRequestsSection
+                WebInstallLinkSection(url: state.host?.webInstallURL, showQR: true)
             }
         case .notificationsVPN:
             Form {
