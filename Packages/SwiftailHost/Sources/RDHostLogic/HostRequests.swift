@@ -61,7 +61,9 @@ extension HostLogic {
         case "speedtest": return try speedTestDownload(request: request)
         case "review": return try showReview(route.parameter)
         case "reviewMedia": return try serveReviewMedia(route.parameter, mediaID: route.extra, request: request)
+        case "reviewMediaStream": return try serveReviewMediaStream(route.parameter, mediaID: route.extra, asset: route.third, request: request)
         case "reviewRevisionMedia": return try serveReviewRevisionMedia(route.parameter, revisionText: route.extra, mediaID: route.third, request: request)
+        case "reviewRevisionMediaStream": return try serveReviewRevisionMediaStream(route.parameter, revisionText: route.extra, mediaID: route.third, asset: route.fourth, request: request)
         case "reviewDraft": return try saveReviewDraft(route.parameter, rawBody: rawBody, peer: peer, path: path)
         case "reviewDecision": return try decideReview(route.parameter, rawBody: rawBody, peer: peer, path: path)
         case "agent":

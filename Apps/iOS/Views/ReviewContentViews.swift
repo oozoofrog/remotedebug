@@ -660,7 +660,8 @@ private struct ReviewPlayableSection: View {
                 draft.loopPlaybackOverride = enabled
                 playbackStore.setLoopAll(enabled)
             },
-            force: force
+            force: force,
+            adaptiveVideo: media.kind == .video ? MediaPlayback.AdaptiveReviewContext(model: model, reviewID: item.id, revision: apiRevision, media: media) : nil
         ) {
             let target = MediaStreamTarget.reviewMedia(reviewID: item.id, revision: apiRevision, media: media)
             return MediaStreamLoader.make(model: model, target: target)
@@ -1414,6 +1415,15 @@ struct ReviewFullScreenGallery: View {
 
             Spacer(minLength: 8)
 
+            if let media = currentMedia, media.kind == .video,
+               let session = playbackStore.existingSession(for: media.id),
+               session.playback.source == .streaming,
+               let adaptive = session.playback.adaptiveState,
+               adaptive.hasVariants || adaptive.isPreparingAdaptive {
+                MediaStreamQualityBadge(playback: session.playback, source: .streaming, style: .overlay)
+                    .fixedSize()
+            }
+
             if let media = currentMedia, isAvailableInSelectedRevision(media) {
                 Button {
                     Task {
@@ -1752,7 +1762,8 @@ private struct ReviewFullScreenVideoPage: View {
                 draft.loopPlaybackOverride = enabled
                 playbackStore.setLoopAll(enabled)
             },
-            force: force
+            force: force,
+            adaptiveVideo: media.kind == .video ? MediaPlayback.AdaptiveReviewContext(model: model, reviewID: item.id, revision: apiRevision, media: media) : nil
         ) {
             let target = MediaStreamTarget.reviewMedia(reviewID: item.id, revision: apiRevision, media: media)
             return MediaStreamLoader.make(model: model, target: target)

@@ -270,6 +270,50 @@ extension HostLogic {
         return serveReviewMediaSnapshot(media: media, file: file, request: request)
     }
 
+    func serveReviewMediaStream(_ id: String, mediaID: String, asset: String, request: HostRequest) throws -> HostResponse {
+        guard let review = reviews[id], review.item.state != .withdrawn,
+              let media = review.item.media.first(where: { $0.id == mediaID }),
+              let file = review.files[mediaID], file.unchanged(checkTime: false) else {
+            throw HostErrors.make("review_not_found")
+        }
+        return try serveReviewStreamAsset(media: media, sourceFile: file, asset: asset, request: request)
+    }
+
+    func serveReviewRevisionMediaStream(_ id: String, revisionText: String, mediaID: String, asset: String, request: HostRequest) throws -> HostResponse {
+        guard let revision = Int(revisionText), revision >= 1,
+              let review = reviews[id], review.item.state != .withdrawn,
+              let revSnap = review.item.revisions.first(where: { $0.revision == revision }),
+              let media = revSnap.media.first(where: { $0.id == mediaID }),
+              let file = review.revisionFiles[revision]?[mediaID], file.unchanged(checkTime: false) else {
+            throw HostErrors.make("review_not_found")
+        }
+        return try serveReviewStreamAsset(media: media, sourceFile: file, asset: asset, request: request)
+    }
+
+    private func serveReviewStreamAsset(media: ReviewMedia, sourceFile: Snapshot, asset: String, request: HostRequest) throws -> HostResponse {
+        guard media.kind == .video, ReviewStreamAsset.isValid(asset) else {
+            throw HostErrors.make("stream_unavailable")
+        }
+        switch options.reviewStreamAsset(media.sha256, asset, sourceFile.path) {
+        case .ready(let assetPath, let contentType):
+            guard let snap = try? Snapshot(path: assetPath), snap.unchanged(checkTime: false) else {
+                throw HostErrors.make("stream_unavailable")
+            }
+            return serveFile(snap, request: request, headers: [
+                ("X-Content-Type-Options", "nosniff"),
+                ("Cache-Control", "no-store"),
+                ("ETag", "\"\(media.sha256)-\(asset)\"")
+            ], contentType: contentType, allowMultipleRanges: false)
+        case .preparing:
+            var response = object(["status": "preparing"], status: 202)
+            response.headers.append(("Retry-After", "2"))
+            response.headers.append(("Cache-Control", "no-store"))
+            return response
+        case .unavailable:
+            throw HostErrors.make("stream_unavailable")
+        }
+    }
+
     private func serveReviewMediaSnapshot(media: ReviewMedia, file: Snapshot, request: HostRequest) -> HostResponse {
         var response = serveFile(file, request: request, headers: [
             ("Content-Disposition", Self.contentDisposition(media.name)),

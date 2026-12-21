@@ -49,6 +49,8 @@ public struct HostPaths: Sendable, Hashable {
     public var reviewsFile: URL { root.appendingPathComponent("reviews.json") }
     /// 검토 미디어의 사본(`<reviewId>/<mediaId>.<확장자>`). 코어가 읽을 수 있게 게시 폴더 안에 둔다.
     public var reviewsDir: URL { publishedDir.appendingPathComponent("Reviews", isDirectory: true) }
+    /// 검토 동영상의 적응형(ABR) HLS 캐시(`<sha256>/master.m3u8`, `v_<tier>.m3u8`, `v_<tier>.mp4`).
+    public var reviewStreamsDir: URL { publishedDir.appendingPathComponent("ReviewStreams", isDirectory: true) }
     /// 검토 상태·결정 스냅샷 폴더(`review-wait` kqueue 감시 및 에이전트 상세 읽기용, 0700).
     public var reviewDecisionsDir: URL { root.appendingPathComponent("agent/review-decisions", isDirectory: true) }
 

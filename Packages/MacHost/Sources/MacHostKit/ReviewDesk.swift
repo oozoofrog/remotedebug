@@ -140,6 +140,7 @@ public final class ReviewDesk {
 
     @ObservationIgnored private let paths: HostPaths
     @ObservationIgnored private let core: any HostCore
+    @ObservationIgnored public let streamStore: ReviewStreamStore
     @ObservationIgnored private let tokens: any ReviewTokenStoring
     @ObservationIgnored private let transport: any ReviewWebhookTransport
     @ObservationIgnored private let notifier: any ReviewNotifyTransport
@@ -165,10 +166,12 @@ public final class ReviewDesk {
                 transport: any ReviewWebhookTransport = URLSessionReviewWebhookTransport(),
                 notifier: any ReviewNotifyTransport = ProcessReviewNotifyTransport(),
                 localDeviceName: String = "Mac",
+                streamStore: ReviewStreamStore? = nil,
                 now: @escaping @Sendable () -> Date = { Date() },
                 sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
         self.paths = paths
         self.core = core
+        self.streamStore = streamStore ?? ReviewStreamStore.shared(forStreamsDirectory: paths.reviewStreamsDir)
         self.tokens = tokens
         self.transport = transport
         self.notifier = notifier
@@ -207,7 +210,11 @@ public final class ReviewDesk {
         var failed: [String] = []
         for stored in reviews where stored.item.state != .withdrawn {
             do { try await core.publishReview(request(stored)) } catch { failed.append(stored.id) }
+            if stored.item.state.isOpen {
+                enqueueVideoStreams(for: stored)
+            }
         }
+        pruneStreamCache()
         return failed
     }
 
@@ -336,6 +343,8 @@ public final class ReviewDesk {
         reviews.insert(stored, at: 0)
         writeCanonicalSnapshot(item: item)
         save()
+        enqueueVideoStreams(for: stored)
+        pruneStreamCache()
         onNotify?(item)
         return stored
     }
@@ -350,6 +359,7 @@ public final class ReviewDesk {
         reviews[index].item.updatedAt = RDTimestamp.string(now())
         writeCanonicalSnapshot(item: reviews[index].item)
         save()
+        pruneStreamCache()
         await republish(reviews[index])
     }
 
@@ -878,6 +888,33 @@ public final class ReviewDesk {
         }
         reviews.removeAll { remove.contains($0.id) }
         save()
+        pruneStreamCache()
+    }
+
+    private func enqueueVideoStreams(for stored: StoredReview) {
+        let fm = FileManager.default
+        for media in stored.item.media where media.kind == .video {
+            let url = mediaURL(for: stored, media: media)
+            if fm.fileExists(atPath: url.path) {
+                streamStore.enqueue(sha256: media.sha256, sourcePath: url.path, highPriority: false)
+            }
+        }
+    }
+
+    private func pruneStreamCache() {
+        var retained: Set<String> = []
+        for stored in reviews where stored.item.state != .withdrawn {
+            for media in stored.item.media where media.kind == .video {
+                retained.insert(media.sha256)
+            }
+            for snap in stored.item.revisions {
+                let available = Set(snap.availableMediaIds)
+                for media in snap.media where media.kind == .video && available.contains(media.id) {
+                    retained.insert(media.sha256)
+                }
+            }
+        }
+        streamStore.prune(retainingSHA256: retained)
     }
 
     // MARK: 도움

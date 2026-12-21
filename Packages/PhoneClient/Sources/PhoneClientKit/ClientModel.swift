@@ -3336,6 +3336,63 @@ extension ClientModel {
         }
     }
 
+    /// 검토 동영상의 적응형(ABR) HLS 자산(`master.m3u8`, `v_<tier>.m3u8`, `v_<tier>.mp4`)을 받는다.
+    /// 다른 요청과 같은 경로 규칙(직접 연결 → 공식 Tailscale → 내장 Swiftail)을 쓴다.
+    public func fetchReviewStreamAsset(
+        reviewID: String,
+        revision: Int?,
+        media: ReviewMedia,
+        asset: String,
+        range: Range<Int64>? = nil
+    ) async throws -> ReviewStreamFetchResult {
+        try Task.checkCancellation()
+        guard let current = host else { throw MediaStreamError.notConnected }
+        let generation = hostGeneration
+        try Task.checkCancellation()
+        do {
+            let result = try await viaHost(current, tunnel: { [self] in await connectedForTransfer() }) { api in
+                try await api.fetchReviewStreamAsset(
+                    reviewID: reviewID,
+                    revision: revision,
+                    mediaID: media.id,
+                    asset: asset,
+                    range: range
+                )
+            }
+            guard generation == hostGeneration else { throw MediaStreamError.notConnected }
+            return result
+        } catch is VPNNotConnected {
+            throw MediaStreamError.notConnected
+        }
+    }
+
+    /// 현재 Mac 연결 경로와 최근 속도 측정 결과를 바탕으로 스트림 초기 대역폭 힌트를 만든다.
+    public func currentStreamNetworkHint(isExpensive: Bool = false, isConstrained: Bool = false) -> StreamNetworkHint {
+        let route: StreamNetworkHint.RouteKind
+        if isDirectConnected {
+            route = .directLAN
+        } else if let current = host, makeOfficialTailscaleAPI(for: current) != nil {
+            route = .officialTailscale
+        } else if host != nil {
+            route = .builtinSwiftail
+        } else {
+            route = .unknown
+        }
+        var recentBps: Double?
+        if case .completed(let result) = speedTestPhase,
+           Date().timeIntervalSince(result.measuredAt) <= 600,
+           result.download.bytesPerSecond.isFinite,
+           result.download.bytesPerSecond > 0 {
+            recentBps = result.download.bytesPerSecond * 8.0
+        }
+        return StreamNetworkHint(
+            route: route,
+            isExpensive: isExpensive,
+            isConstrained: isConstrained,
+            recentMeasuredDownloadBps: recentBps
+        )
+    }
+
     public func reviewMediaState(for item: ReviewItem, media: ReviewMedia, revision: Int? = nil) -> ReviewMediaState? {
         let targetRev = revision ?? item.revision
         return reviewMedia[ReviewMediaState.key(reviewID: item.id, mediaID: media.id, sha256: media.sha256, revision: targetRev)]

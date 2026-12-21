@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Network
 import Observation
 import PhoneClientKit
 import RDModels
@@ -658,9 +659,29 @@ final class MediaPlayback {
     private(set) var isLooping = false
     private(set) var isMuted = false
     private(set) var failure: String?
+    /// 검토 동영상 적응형(ABR) 스트리밍 상태. 적응형 스트림이 아니면 nil.
+    private(set) var adaptiveState: StreamAdaptiveState?
+
+    struct AdaptiveReviewContext {
+        let model: ClientModel
+        let reviewID: String
+        let revision: Int?
+        let media: ReviewMedia
+    }
 
     @ObservationIgnored var onUserToggleLoop: ((Bool) -> Void)?
     @ObservationIgnored private var loader: MediaStreamLoader?
+    @ObservationIgnored private var adaptiveContext: AdaptiveReviewContext?
+    @ObservationIgnored private var adaptiveLease: MediaStreamLease?
+    @ObservationIgnored private var adaptiveProxyToken: String?
+    @ObservationIgnored private var adaptiveMasterData: Data?
+    @ObservationIgnored private var adaptiveEstimator: StreamBandwidthEstimator?
+    @ObservationIgnored private var adaptiveProbeTask: Task<Void, Never>?
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var isPathExpensive = false
+    @ObservationIgnored private var isPathConstrained = false
+    @ObservationIgnored private var accessLogObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var stallObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
     /// 플레이어 수준 KVO(`timeControlStatus`). 항목 교체 시 유지된다.
@@ -706,6 +727,136 @@ final class MediaPlayback {
         stream(makeLoader(), targetKey: targetKey)
     }
 
+    /// 검토 동영상을 통신 상태 대응 적응형(ABR) HLS로 준비한다.
+    /// Mac이 인코딩 중(`202`)이거나 미지원(`404`)이면 즉시 원본 스트림으로 시작해 첫 프레임 지연을 없애고,
+    /// `202`인 경우 백그라운드 준비 완료 시 현재 재생 위치에서 끊김 없이 ABR로 승격한다.
+    func ensureAdaptiveReviewStream(
+        context: AdaptiveReviewContext,
+        targetKey: String,
+        force: Bool = false,
+        makeFallbackLoader: @escaping () -> MediaStreamLoader
+    ) {
+        if !force, self.targetKey == targetKey, source == .streaming, player != nil, failure == nil {
+            return
+        }
+        if !force, self.targetKey == targetKey, source == .streaming, adaptiveProbeTask != nil {
+            return
+        }
+        stop()
+        self.targetKey = targetKey
+        self.source = .streaming
+        self.adaptiveContext = context
+        startPathMonitoring()
+
+        adaptiveProbeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.adaptiveProbeTask = nil }
+            do {
+                let first = try await context.model.fetchReviewStreamAsset(
+                    reviewID: context.reviewID,
+                    revision: context.revision,
+                    media: context.media,
+                    asset: ReviewStreamAsset.masterPlaylistName
+                )
+                guard !Task.isCancelled, self.targetKey == targetKey, self.source == .streaming else { return }
+                switch first {
+                case .data(let masterData, _, _, _, _):
+                    let variants = ReviewStreamPlaylist.parseMasterPlaylist(String(decoding: masterData, as: UTF8.self))
+                    if variants.count >= 2 {
+                        try await self.startAdaptiveHLS(
+                            context: context,
+                            targetKey: targetKey,
+                            masterData: masterData,
+                            variants: variants,
+                            selection: .auto,
+                            preserveCurrentPosition: false
+                        )
+                        return
+                    }
+                    let fallback = makeFallbackLoader()
+                    self.install(AVPlayer(playerItem: fallback.makePlayerItem()), source: .streaming, loader: fallback, targetKey: targetKey)
+                case .preparing(let retryAfter):
+                    let fallback = makeFallbackLoader()
+                    self.install(AVPlayer(playerItem: fallback.makePlayerItem()), source: .streaming, loader: fallback, targetKey: targetKey, keepAdaptiveContext: true)
+                    self.adaptiveEstimator = StreamBandwidthEstimator(
+                        variants: [],
+                        selection: .auto,
+                        hint: context.model.currentStreamNetworkHint(isExpensive: self.isPathExpensive, isConstrained: self.isPathConstrained),
+                        isPreparingAdaptive: true
+                    )
+                    self.adaptiveState = self.adaptiveEstimator?.snapshot
+                    await self.pollAndUpgradeAdaptiveHLS(
+                        context: context,
+                        targetKey: targetKey,
+                        initialDelaySeconds: retryAfter
+                    )
+                case .unavailable:
+                    let fallback = makeFallbackLoader()
+                    self.install(AVPlayer(playerItem: fallback.makePlayerItem()), source: .streaming, loader: fallback, targetKey: targetKey)
+                }
+            } catch {
+                guard !Task.isCancelled, self.targetKey == targetKey, self.source == .streaming else { return }
+                let fallback = makeFallbackLoader()
+                self.install(AVPlayer(playerItem: fallback.makePlayerItem()), source: .streaming, loader: fallback, targetKey: targetKey)
+            }
+        }
+    }
+
+    /// 사용자가 화질 선택(자동 / 특정 해상도 / 원본 파일 그대로)을 바꿨을 때 적용한다.
+    func selectStreamQuality(_ selection: StreamQualitySelection) {
+        guard source == .streaming, let context = adaptiveContext else { return }
+        if selection == .original {
+            adaptiveProbeTask?.cancel()
+            adaptiveProbeTask = nil
+            if var est = adaptiveEstimator {
+                _ = est.setSelection(.original)
+                adaptiveEstimator = est
+                adaptiveState = est.snapshot
+            }
+            if adaptiveProxyToken != nil {
+                let target = MediaStreamTarget.reviewMedia(reviewID: context.reviewID, revision: context.revision, media: context.media)
+                let fallback = MediaStreamLoader.make(model: context.model, target: target)
+                swapCurrentItemPreservingPosition(
+                    nextItem: fallback.makePlayerItem(),
+                    nextLoader: fallback,
+                    keepAdaptiveProxy: false
+                )
+            }
+            return
+        }
+
+        // 자동 또는 특정 단계 선택. 이미 HLS 재생 중이면 즉시 preferredPeakBitRate·해상도만 바꾼다.
+        if adaptiveProxyToken != nil, var est = adaptiveEstimator {
+            let applied = est.setSelection(selection)
+            adaptiveEstimator = est
+            adaptiveState = est.snapshot
+            if let item = player?.currentItem {
+                item.preferredPeakBitRate = applied.peakBitRate
+                item.preferredMaximumResolution = applied.maxResolution
+            }
+            return
+        }
+
+        // 원본으로 보고 있다가 자동/단계로 돌아오면 캐시된 master.m3u8로 끊김 없이 HLS로 전환한다.
+        guard let masterData = adaptiveMasterData,
+              let targetKey,
+              let variants = adaptiveEstimator?.variants,
+              variants.count >= 2 else { return }
+        adaptiveProbeTask?.cancel()
+        adaptiveProbeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.adaptiveProbeTask = nil }
+            try? await self.startAdaptiveHLS(
+                context: context,
+                targetKey: targetKey,
+                masterData: masterData,
+                variants: variants,
+                selection: selection,
+                preserveCurrentPosition: true
+            )
+        }
+    }
+
     /// 스트리밍하던 것을 저장한 파일로 바꾼다. 같은 `AVPlayer`에서 항목만 교체해 깜빡임 없이 위치·상태를 이어 가고 스트림 임대를 놓는다.
     func switchToLocal(_ url: URL, targetKey: String? = nil) {
         guard source == .streaming, let player else { return }
@@ -716,6 +867,11 @@ final class MediaPlayback {
         detachItemObservers()
         (player.currentItem?.asset as? AVURLAsset)?.cancelLoading()
         releaseStream()
+        stopPathMonitoring()
+        adaptiveContext = nil
+        adaptiveMasterData = nil
+        adaptiveEstimator = nil
+        adaptiveState = nil
 
         // 탐색이 끝나기 전에 0초 프레임이 잠깐 재생되지 않도록 준비될 때까지 멈춰 둔다.
         if savedSeconds > 0, wasPlaying {
@@ -822,6 +978,7 @@ final class MediaPlayback {
         isItemReady = false
         pendingSeek = nil
         failure = nil
+        adaptiveState = nil
     }
 
     /// 관찰을 끊고, 재생을 멈추고, 스트림 로더(받기 작업과 VPN 임대)를 놓는다. 관찰되는 값은 바꾸지 않는다.
@@ -832,6 +989,10 @@ final class MediaPlayback {
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
         releaseStream()
+        stopPathMonitoring()
+        adaptiveContext = nil
+        adaptiveMasterData = nil
+        adaptiveEstimator = nil
         if usesAudioSession {
             usesAudioSession = false
             MediaAudioSession.shared.endPlayback()
@@ -849,16 +1010,61 @@ final class MediaPlayback {
             NotificationCenter.default.removeObserver(endObserver)
             self.endObserver = nil
         }
+        if let accessLogObserver {
+            NotificationCenter.default.removeObserver(accessLogObserver)
+            self.accessLogObserver = nil
+        }
+        if let stallObserver {
+            NotificationCenter.default.removeObserver(stallObserver)
+            self.stallObserver = nil
+        }
     }
 
-    private func releaseStream() {
+    private func releaseStream(keepAdaptiveProxy: Bool = false) {
+        adaptiveProbeTask?.cancel()
+        adaptiveProbeTask = nil
         loader?.lease?.invalidate()
         loader?.invalidate()
         loader = nil
+        if !keepAdaptiveProxy {
+            if let token = adaptiveProxyToken {
+                adaptiveProxyToken = nil
+                ReviewHLSProxyServer.shared.unregisterSession(token: token)
+            }
+            adaptiveLease?.invalidate()
+            adaptiveLease = nil
+        }
     }
 
-    private func install(_ next: AVPlayer, source: Source, loader: MediaStreamLoader?, targetKey: String?) {
-        stop()
+    private func install(_ next: AVPlayer, source: Source, loader: MediaStreamLoader?, targetKey: String?, keepAdaptiveContext: Bool = false) {
+        let savedContext = keepAdaptiveContext ? adaptiveContext : nil
+        let savedMaster = keepAdaptiveContext ? adaptiveMasterData : nil
+        let savedEstimator = keepAdaptiveContext ? adaptiveEstimator : nil
+        let savedProxyToken = keepAdaptiveContext ? adaptiveProxyToken : nil
+        let savedAdaptiveLease = keepAdaptiveContext ? adaptiveLease : nil
+        let keepProxy = keepAdaptiveContext && savedProxyToken != nil
+
+        detachItemObservers()
+        playerObservations.forEach { $0.invalidate() }
+        playerObservations = []
+        if let timeObserver, let existingPlayer = player { existingPlayer.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        releaseStream(keepAdaptiveProxy: keepProxy)
+        if !keepAdaptiveContext {
+            stopPathMonitoring()
+            adaptiveState = nil
+        }
+        if let existingPlayer = player {
+            existingPlayer.pause()
+            (existingPlayer.currentItem?.asset as? AVURLAsset)?.cancelLoading()
+            existingPlayer.replaceCurrentItem(with: nil)
+        }
+        adaptiveContext = savedContext
+        adaptiveMasterData = savedMaster
+        adaptiveEstimator = savedEstimator
+        adaptiveProxyToken = savedProxyToken
+        adaptiveLease = savedAdaptiveLease
+
         MediaAudioSession.shared.prepare()
         next.automaticallyWaitsToMinimizeStalling = true
         next.isMuted = isMuted
@@ -866,6 +1072,9 @@ final class MediaPlayback {
         self.source = source
         self.loader = loader
         self.targetKey = targetKey
+        self.failure = nil
+        self.isItemReady = false
+        self.pendingSeek = nil
         timeObserver = next.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
                 guard let self, self.pendingSeek == nil, time.seconds.isFinite else { return }
@@ -882,6 +1091,238 @@ final class MediaPlayback {
         })
         if let item = next.currentItem {
             attachItemObservers(item, for: next)
+        }
+    }
+
+    private func pollAndUpgradeAdaptiveHLS(
+        context: AdaptiveReviewContext,
+        targetKey: String,
+        initialDelaySeconds: TimeInterval
+    ) async {
+        var delay = initialDelaySeconds
+        for _ in 0..<6 {
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled,
+                  self.targetKey == targetKey,
+                  self.source == .streaming,
+                  self.adaptiveEstimator?.selection != .original else { return }
+            do {
+                let result = try await context.model.fetchReviewStreamAsset(
+                    reviewID: context.reviewID,
+                    revision: context.revision,
+                    media: context.media,
+                    asset: ReviewStreamAsset.masterPlaylistName
+                )
+                guard !Task.isCancelled, self.targetKey == targetKey, self.source == .streaming else { return }
+                switch result {
+                case .data(let masterData, _, _, _, _):
+                    let variants = ReviewStreamPlaylist.parseMasterPlaylist(String(decoding: masterData, as: UTF8.self))
+                    guard variants.count >= 2 else {
+                        adaptiveEstimator?.setPreparingAdaptive(false)
+                        adaptiveState = nil
+                        return
+                    }
+                    try await startAdaptiveHLS(
+                        context: context,
+                        targetKey: targetKey,
+                        masterData: masterData,
+                        variants: variants,
+                        selection: .auto,
+                        preserveCurrentPosition: true
+                    )
+                    return
+                case .preparing(let nextRetry):
+                    delay = max(1.5, min(nextRetry, 5.0))
+                case .unavailable:
+                    adaptiveEstimator?.setPreparingAdaptive(false)
+                    adaptiveState = nil
+                    return
+                }
+            } catch {
+                return
+            }
+        }
+        if self.targetKey == targetKey, self.adaptiveEstimator?.variants.isEmpty == true {
+            adaptiveEstimator?.setPreparingAdaptive(false)
+            adaptiveState = nil
+        }
+    }
+
+    private func startAdaptiveHLS(
+        context: AdaptiveReviewContext,
+        targetKey: String,
+        masterData: Data,
+        variants: [ReviewStreamVariant],
+        selection: StreamQualitySelection,
+        preserveCurrentPosition: Bool
+    ) async throws {
+        let lease = MediaStreamLease(
+            begin: { [weak model = context.model] in model?.beginMediaStream() ?? UUID() },
+            end: { [weak model = context.model] id in model?.endMediaStream(id) }
+        )
+        let registered = try await ReviewHLSProxyServer.shared.registerSession(
+            initialMasterData: masterData,
+            fetcher: { [weak model = context.model] asset, range in
+                guard let model else { throw MediaStreamError.notConnected }
+                return try await model.fetchReviewStreamAsset(
+                    reviewID: context.reviewID,
+                    revision: context.revision,
+                    media: context.media,
+                    asset: asset,
+                    range: range
+                )
+            },
+            onActivity: { busy, generation in
+                Task { @MainActor in lease.setLoading(busy, generation: generation) }
+            },
+            onTransfer: { [weak self] bytes, duration in
+                Task { @MainActor [weak self] in
+                    self?.handleAdaptiveTransfer(bytes: bytes, durationSeconds: duration)
+                }
+            },
+            onRetryableError: { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.handleAdaptiveStall()
+                }
+            }
+        )
+        guard !Task.isCancelled, self.targetKey == targetKey, self.source == .streaming else {
+            ReviewHLSProxyServer.shared.unregisterSession(token: registered.token)
+            lease.invalidate()
+            return
+        }
+
+        if let oldToken = adaptiveProxyToken {
+            ReviewHLSProxyServer.shared.unregisterSession(token: oldToken)
+        }
+        adaptiveLease?.invalidate()
+        adaptiveProxyToken = registered.token
+        adaptiveLease = lease
+        adaptiveMasterData = masterData
+
+        let hint = context.model.currentStreamNetworkHint(
+            isExpensive: isPathExpensive,
+            isConstrained: isPathConstrained
+        )
+        let estimator = StreamBandwidthEstimator(
+            variants: variants,
+            selection: selection,
+            hint: hint,
+            isPreparingAdaptive: false
+        )
+        adaptiveEstimator = estimator
+        adaptiveState = estimator.snapshot
+
+        let item = AVPlayerItem(url: registered.masterURL)
+        item.preferredPeakBitRate = estimator.targetPeakBitRateBps
+        item.preferredMaximumResolution = estimator.targetMaxResolution
+
+        if preserveCurrentPosition, player != nil {
+            swapCurrentItemPreservingPosition(nextItem: item, nextLoader: nil, keepAdaptiveProxy: true)
+        } else {
+            install(AVPlayer(playerItem: item), source: .streaming, loader: nil, targetKey: targetKey, keepAdaptiveContext: true)
+        }
+    }
+
+    private func swapCurrentItemPreservingPosition(
+        nextItem: AVPlayerItem,
+        nextLoader: MediaStreamLoader?,
+        keepAdaptiveProxy: Bool
+    ) {
+        guard let player else { return }
+        let rawSeconds = player.currentTime().seconds
+        let savedSeconds = (rawSeconds.isFinite && rawSeconds > 0) ? rawSeconds : (pendingSeek?.seconds ?? (current > 0 ? current : 0))
+        let wasPlaying = player.timeControlStatus != .paused || (pendingSeek?.resumePlaying == true)
+
+        detachItemObservers()
+        (player.currentItem?.asset as? AVURLAsset)?.cancelLoading()
+        releaseStream(keepAdaptiveProxy: keepAdaptiveProxy)
+        loader = nextLoader
+
+        if savedSeconds > 0, wasPlaying {
+            player.pause()
+        }
+        failure = nil
+        isBuffering = false
+        isItemReady = false
+        if savedSeconds > 0 {
+            current = savedSeconds
+            pendingSeek = PendingSeek(seconds: savedSeconds, precise: true, resumePlaying: wasPlaying)
+        } else {
+            pendingSeek = nil
+        }
+
+        attachItemObservers(nextItem, for: player)
+        player.replaceCurrentItem(with: nextItem)
+        if savedSeconds <= 0, wasPlaying {
+            player.play()
+        }
+    }
+
+    private func startPathMonitoring() {
+        stopPathMonitoring()
+        let monitor = NWPathMonitor()
+        let queue = DispatchQueue(label: "com.oozoofrog.remotedebug.stream-path")
+        monitor.pathUpdateHandler = { [weak self] path in
+            let expensive = path.isExpensive
+            let constrained = path.isConstrained
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isPathExpensive = expensive
+                self.isPathConstrained = constrained
+                guard let context = self.adaptiveContext, var est = self.adaptiveEstimator else { return }
+                let hint = context.model.currentStreamNetworkHint(isExpensive: expensive, isConstrained: constrained)
+                let newPeak = est.updateNetworkHint(hint)
+                self.adaptiveEstimator = est
+                self.adaptiveState = est.snapshot
+                if self.adaptiveProxyToken != nil, let item = self.player?.currentItem {
+                    item.preferredPeakBitRate = newPeak
+                }
+            }
+        }
+        monitor.start(queue: queue)
+        pathMonitor = monitor
+    }
+
+    private func stopPathMonitoring() {
+        pathMonitor?.cancel()
+        pathMonitor = nil
+    }
+
+    private func handleAdaptiveTransfer(bytes: Int64, durationSeconds: Double) {
+        guard var est = adaptiveEstimator else { return }
+        let newPeak = est.recordTransfer(bytes: bytes, durationSeconds: durationSeconds)
+        adaptiveEstimator = est
+        adaptiveState = est.snapshot
+        if adaptiveProxyToken != nil, let item = player?.currentItem {
+            item.preferredPeakBitRate = newPeak
+        }
+    }
+
+    private func handleAdaptiveStall() {
+        guard var est = adaptiveEstimator else { return }
+        let newPeak = est.recordStall()
+        adaptiveEstimator = est
+        adaptiveState = est.snapshot
+        if adaptiveProxyToken != nil, let item = player?.currentItem {
+            item.preferredPeakBitRate = newPeak
+        }
+    }
+
+    private func handleAccessLogUpdate(for item: AVPlayerItem) {
+        guard var est = adaptiveEstimator else { return }
+        let last = item.accessLog()?.events.last
+        let indicated = last?.indicatedBitrate ?? 0
+        let observed = last?.observedBitrate ?? 0
+        est.recordAccessLog(
+            indicatedBitrate: indicated,
+            observedBitrate: observed,
+            presentationSize: item.presentationSize
+        )
+        adaptiveEstimator = est
+        adaptiveState = est.snapshot
+        if adaptiveProxyToken != nil, est.selection == .auto {
+            item.preferredPeakBitRate = est.targetPeakBitRateBps
         }
     }
 
@@ -915,6 +1356,38 @@ final class MediaPlayback {
                 }
             }
         }
+        accessLogObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemNewAccessLogEntry,
+            object: item,
+            queue: .main
+        ) { [weak self, weak item] _ in
+            MainActor.assumeIsolated {
+                guard let self, let item,
+                      self.player.map(ObjectIdentifier.init) == playerToken,
+                      self.player?.currentItem.map(ObjectIdentifier.init) == itemToken else { return }
+                self.handleAccessLogUpdate(for: item)
+            }
+        }
+        stallObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemPlaybackStalled,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self,
+                      self.player.map(ObjectIdentifier.init) == playerToken,
+                      self.player?.currentItem.map(ObjectIdentifier.init) == itemToken else { return }
+                self.handleAdaptiveStall()
+            }
+        }
+        itemObservations.append(item.observe(\.presentationSize, options: [.new]) { @Sendable [weak self] item, _ in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.player.map(ObjectIdentifier.init) == playerToken,
+                      self.player?.currentItem.map(ObjectIdentifier.init) == itemToken else { return }
+                self.handleAccessLogUpdate(for: item)
+            }
+        })
         itemObservations.append(item.observe(\.status, options: [.initial, .new]) { @Sendable [weak self] item, _ in
             let status = item.status
             let seconds = item.duration.seconds
@@ -961,6 +1434,7 @@ final class MediaPlayback {
         isPlaying = status != .paused
         isBuffering = status == .waitingToPlayAtSpecifiedRate
         loader?.lease?.setPlaying(status != .paused)
+        adaptiveLease?.setPlaying(status != .paused)
         if status == .playing, !usesAudioSession {
             usesAudioSession = true
             MediaAudioSession.shared.beginPlayback()
@@ -1067,12 +1541,20 @@ final class ReviewPlaybackStore {
         looping: Bool,
         onToggleLoop: @escaping (Bool) -> Void,
         force: Bool = false,
-        makeStreamLoader: () -> MediaStreamLoader
+        adaptiveVideo: MediaPlayback.AdaptiveReviewContext? = nil,
+        makeStreamLoader: @escaping () -> MediaStreamLoader
     ) {
         session.playback.setLooping(looping)
         session.playback.onUserToggleLoop = onToggleLoop
         if let localURL {
             session.playback.ensureLocal(localURL, targetKey: targetKey, force: force)
+        } else if let adaptiveVideo, adaptiveVideo.media.kind == .video {
+            session.playback.ensureAdaptiveReviewStream(
+                context: adaptiveVideo,
+                targetKey: targetKey,
+                force: force,
+                makeFallbackLoader: makeStreamLoader
+            )
         } else {
             session.playback.ensureStream(targetKey: targetKey, force: force, makeLoader: makeStreamLoader)
         }

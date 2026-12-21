@@ -463,7 +463,7 @@ private struct PadCompareCandidateCard: View {
         }
         .overlay(alignment: .topLeading) {
             if media.kind == .video {
-                MediaSourceBadge(source: isSaved ? .local : .streaming, style: .overlay)
+                MediaStreamQualityBadge(playback: playback, source: isSaved ? .local : .streaming, style: .overlay)
                     .padding(8)
             }
         }
@@ -566,7 +566,8 @@ private struct PadCompareCandidateCard: View {
                     draft.loopPlaybackOverride = enabled
                     playbackStore.setLoopAll(enabled)
                 },
-                force: force
+                force: force,
+                adaptiveVideo: MediaPlayback.AdaptiveReviewContext(model: model, reviewID: item.id, revision: apiRevision, media: media)
             ) {
                 let target = MediaStreamTarget.reviewMedia(reviewID: item.id, revision: apiRevision, media: media)
                 return MediaStreamLoader.make(model: model, target: target)

@@ -578,7 +578,7 @@ struct InlineVideoOverlayPlayer<SaveControl: View>: View {
 
     private var topBar: some View {
         HStack(spacing: 0) {
-            MediaSourceBadge(source: source, style: .overlay)
+            MediaStreamQualityBadge(playback: playback, source: source, style: .overlay)
                 .padding(.leading, 10)
             Spacer(minLength: 8)
             saveControl
@@ -767,7 +767,7 @@ struct MediaFullScreenPlayer<SaveControl: View>: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .shadow(color: .black.opacity(0.5), radius: 2)
-            MediaSourceBadge(source: source, style: .overlay)
+            MediaStreamQualityBadge(playback: playback, source: source, style: .overlay)
                 .fixedSize()
             Spacer(minLength: 8)
             saveControl

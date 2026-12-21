@@ -8,8 +8,10 @@ extension HostLogic {
         let methods: [String]
         /// 둘째 경로 값(검토 미디어의 미디어 id 또는 이전 수정본 번호).
         var extra = ""
-        /// 셋째 경로 값(이전 수정본 미디어의 미디어 id).
+        /// 셋째 경로 값(이전 수정본 미디어의 미디어 id 또는 스트림 자산 이름).
         var third = ""
+        /// 넷째 경로 값(이전 수정본 미디어의 스트림 자산 이름).
+        var fourth = ""
         var isPairing: Bool { name == "pair" || name == "pairStatus" || name == "pairAccount" }
         /// 허용 목록에 없는 노드도 부를 수 있는 경로: 페어링, 계정 연결(addenda W. 처리기가 계정을 본다), 노드 묶기(addenda S. 처리기가 토큰을 본다).
         var acceptsUnknownNode: Bool { isPairing || name == "linkNode" }
@@ -67,8 +69,12 @@ extension HostLogic {
                 name = "reviewDraft"; parameter = path[2]; methods = ["PUT"]
             } else if path.count == 5 && path[0] == "v1" && path[1] == "reviews" && path[3] == "media" {
                 return Route(name: "reviewMedia", parameter: path[2], methods: ["GET"], extra: path[4])
+            } else if path.count == 7 && path[0] == "v1" && path[1] == "reviews" && path[3] == "media" && path[5] == "stream" {
+                return Route(name: "reviewMediaStream", parameter: path[2], methods: ["GET"], extra: path[4], third: path[6])
             } else if path.count == 7 && path[0] == "v1" && path[1] == "reviews" && path[3] == "revisions" && path[5] == "media" {
                 return Route(name: "reviewRevisionMedia", parameter: path[2], methods: ["GET"], extra: path[4], third: path[6])
+            } else if path.count == 9 && path[0] == "v1" && path[1] == "reviews" && path[3] == "revisions" && path[5] == "media" && path[7] == "stream" {
+                return Route(name: "reviewRevisionMediaStream", parameter: path[2], methods: ["GET"], extra: path[4], third: path[6], fourth: path[8])
             }
             // 진행 확인은 두 리스너 모두 받는다. 직접 연결에서는 케이블 설치(addenda R)의 세션을 본다.
             else if path.count == 3 && path[0] == "v1" && path[1] == "sessions" { name = "sessionStatus"; parameter = path[2] }

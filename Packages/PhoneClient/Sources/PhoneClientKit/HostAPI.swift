@@ -457,6 +457,75 @@ public struct HostAPI: Sendable {
         try await fetchRange(path: ["v1", "resources", try Self.checkedID(id)], range: range, expectedSHA256: expectedSHA256)
     }
 
+    /// 검토 동영상의 적응형(ABR) HLS 자산(`master.m3u8`, `v_<tier>.m3u8`, `v_<tier>.mp4`)을 받는다.
+    public func fetchReviewStreamAsset(
+        reviewID: String,
+        revision: Int?,
+        mediaID: String,
+        asset: String,
+        range: Range<Int64>? = nil
+    ) async throws -> ReviewStreamFetchResult {
+        guard ReviewStreamAsset.isValid(asset) else { return .unavailable }
+        let checkedReview = try Self.checkedID(reviewID)
+        let checkedMedia = try Self.checkedID(mediaID)
+        let path = revision.map { ["v1", "reviews", checkedReview, "revisions", String($0), "media", checkedMedia, "stream", asset] }
+            ?? ["v1", "reviews", checkedReview, "media", checkedMedia, "stream", asset]
+        var url = baseURL
+        for component in path { url.append(path: component, directoryHint: .notDirectory) }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeouts.streamChunk
+        request.setValue(client.headerValue, forHTTPHeaderField: "X-RD-Client")
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        if let range {
+            guard range.lowerBound >= 0, range.lowerBound < range.upperBound else { throw MediaStreamError.invalidRange }
+            request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
+        }
+        if let authorization { request.setValue(authorization, forHTTPHeaderField: "Authorization") }
+
+        let (data, response) = try await sendChecked(request)
+        if response.statusCode == 202 {
+            let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 2.0
+            return .preparing(retryAfterSeconds: max(0.5, min(retryAfter, 10.0)))
+        }
+        if response.statusCode == 404 {
+            return .unavailable
+        }
+        if response.statusCode == 416 {
+            throw MediaStreamError.rangeNotSatisfiable(totalLength: Self.unsatisfiedTotal(response.value(forHTTPHeaderField: "Content-Range")))
+        }
+        guard (200..<300).contains(response.statusCode) else {
+            if let body = try? RDJSON.decoder().decode(APIErrorBody.self, from: data) {
+                throw HostAPIError(status: response.statusCode, code: body.error.code, message: body.error.message)
+            }
+            throw HostAPIError.invalidResponse(status: response.statusCode, "undecodable stream error body")
+        }
+        let contentType = response.value(forHTTPHeaderField: "Content-Type")
+            ?? ReviewStreamAsset.contentType(for: asset)
+            ?? "application/octet-stream"
+        switch response.statusCode {
+        case 206:
+            guard let range,
+                  let part = Self.parseContentRange(response.value(forHTTPHeaderField: "Content-Range")),
+                  let total = part.total, part.first == range.lowerBound, part.last >= part.first, part.last < total,
+                  part.last < range.upperBound, Int64(data.count) == part.last - part.first + 1 else {
+                throw MediaStreamError.invalidResponse
+            }
+            return .data(data, contentType: contentType, startOffset: part.first, totalLength: total, statusCode: 206)
+        case 200:
+            if let range {
+                let total = Int64(data.count)
+                guard range.lowerBound < total else { throw MediaStreamError.rangeNotSatisfiable(totalLength: total) }
+                let end = min(range.upperBound, total)
+                let slice = Data(data[(data.startIndex + Int(range.lowerBound))..<(data.startIndex + Int(end))])
+                return .data(slice, contentType: contentType, startOffset: range.lowerBound, totalLength: total, statusCode: 206)
+            }
+            return .data(data, contentType: contentType, startOffset: 0, totalLength: Int64(data.count), statusCode: 200)
+        default:
+            throw MediaStreamError.invalidResponse
+        }
+    }
+
     private func fetchRange(path: [String], range: Range<Int64>, expectedSHA256: String?) async throws -> MediaStreamChunk {
         guard range.lowerBound >= 0, range.lowerBound < range.upperBound else { throw MediaStreamError.invalidRange }
         var url = baseURL

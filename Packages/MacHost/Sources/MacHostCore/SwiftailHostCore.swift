@@ -217,7 +217,14 @@ public final class SwiftailHostCore: HostCore, Sendable {
                     try? Data(contentsOf: FeedbackChecklist.file(bundleId: bundleId, publishDirectory: config.publishDir))
                 },
                 selfLoginName: { [infoBox] in infoBox.loginName },
-                officialTailscaleHost: { OfficialTailscaleServer.shared.publicHost }
+                officialTailscaleHost: { OfficialTailscaleServer.shared.publicHost },
+                reviewStreamAsset: { [streamStore = ReviewStreamStore.shared(forPublishDirectory: config.publishDir)] sha256, asset, sourcePath in
+                    switch streamStore.lookup(sha256: sha256, asset: asset, sourcePath: sourcePath) {
+                    case .ready(let path, let contentType): .ready(path: path, contentType: contentType)
+                    case .preparing: .preparing
+                    case .unavailable: .unavailable
+                    }
+                }
             ))
         } catch let error as APIErrorBody {
             throw error

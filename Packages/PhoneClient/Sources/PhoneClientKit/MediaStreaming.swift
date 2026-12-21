@@ -71,6 +71,13 @@ public struct MediaStreamChunk: Sendable, Hashable {
     }
 }
 
+/// 검토 동영상의 적응형(ABR) HLS 자산(`/stream/{asset}`) 응답.
+public enum ReviewStreamFetchResult: Sendable, Equatable {
+    case data(Data, contentType: String, startOffset: Int64, totalLength: Int64, statusCode: Int)
+    case preparing(retryAfterSeconds: TimeInterval)
+    case unavailable
+}
+
 public enum MediaStreamError: Error, LocalizedError, Sendable, Equatable {
     /// 요청한 범위가 비었거나 음수다.
     case invalidRange

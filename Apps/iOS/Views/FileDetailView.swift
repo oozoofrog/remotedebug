@@ -851,6 +851,129 @@ struct MediaSourceBadge: View {
     }
 }
 
+/// 스트리밍 출처 및 적응형 대역폭(화질) 선택 배지.
+/// 저장됨 또는 일반 스트림이면 기존 `MediaSourceBadge`와 동일하게 보이고,
+/// 검토 동영상 ABR 스트림이면 현재 자동 해상도 표시와 수동 전환 메뉴를 제공한다.
+struct MediaStreamQualityBadge: View {
+    let playback: MediaPlayback
+    let source: MediaPlayback.Source
+    var style: MediaSourceBadge.Style = .overlay
+
+    var body: some View {
+        if source == .streaming, let adaptive = playback.adaptiveState, adaptive.hasVariants || adaptive.isPreparingAdaptive {
+            if adaptive.hasVariants {
+                Menu {
+                    Section {
+                        Text(statusSummary(adaptive))
+                    }
+                    Button {
+                        playback.selectStreamQuality(.auto)
+                    } label: {
+                        if adaptive.selection == .auto {
+                            Label("자동 (통신 상태 맞춤)", systemImage: "checkmark")
+                        } else {
+                            Text("자동 (통신 상태 맞춤)")
+                        }
+                    }
+                    Divider()
+                    ForEach(adaptive.variants.reversed()) { variant in
+                        Button {
+                            playback.selectStreamQuality(.tier(variant.id))
+                        } label: {
+                            let title = "\(variant.label) · \(variant.formattedBandwidth)"
+                            if adaptive.selection == .tier(variant.id) {
+                                Label(title, systemImage: "checkmark")
+                            } else {
+                                Text(title)
+                            }
+                        }
+                    }
+                    Divider()
+                    Button {
+                        playback.selectStreamQuality(.original)
+                    } label: {
+                        if adaptive.selection == .original {
+                            Label("원본 파일 그대로", systemImage: "checkmark")
+                        } else {
+                            Text("원본 파일 그대로")
+                        }
+                    }
+                } label: {
+                    pillLabel(title: pillTitle(adaptive), interactive: true)
+                }
+                .accessibilityIdentifier("review.stream.quality")
+                .accessibilityLabel(Text("스트림 화질 선택"))
+            } else {
+                pillLabel(title: String(localized: "스트리밍 · 자동 준비 중"), interactive: false)
+            }
+        } else {
+            MediaSourceBadge(source: source, style: style)
+        }
+    }
+
+    private func pillTitle(_ adaptive: StreamAdaptiveState) -> String {
+        switch adaptive.selection {
+        case .auto:
+            if let active = adaptive.activeVariant {
+                return String(localized: "자동 · \(active.label)")
+            }
+            return String(localized: "자동")
+        case .original:
+            return String(localized: "원본")
+        case .tier(let id):
+            let label = adaptive.variants.first(where: { $0.id == id })?.label ?? id.rawValue
+            return label
+        }
+    }
+
+    private func statusSummary(_ adaptive: StreamAdaptiveState) -> String {
+        var parts: [String] = []
+        if let active = adaptive.activeVariant {
+            parts.append(String(localized: "현재 \(active.label)"))
+        }
+        if let bps = adaptive.estimatedBandwidthBps, bps > 0 {
+            parts.append(ReviewStreamVariant.formatBitrate(bps))
+        }
+        if parts.isEmpty {
+            return String(localized: "통신 상태에 맞춰 화질 자동 조절")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func pillLabel(title: String, interactive: Bool) -> some View {
+        let content = HStack(spacing: 4) {
+            Image(systemName: "dot.radiowaves.left.and.right")
+            Text(title)
+            if interactive {
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .opacity(0.85)
+            }
+        }
+        .font(.caption.weight(.medium))
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+
+        switch style {
+        case .standard:
+            content
+                .foregroundStyle(PhoneTheme.tint)
+                .lineLimit(1)
+                .fixedSize()
+                .background(PhoneTheme.tint.opacity(0.12), in: Capsule())
+        case .overlay:
+            content
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .fixedSize()
+                .background(.black.opacity(0.55), in: Capsule())
+        }
+    }
+}
+
 /// 오디오 재생 단추, 위치 막대, 현재 시각과 전체 길이.
 struct MediaTransportControls: View {
     let playback: MediaPlayback

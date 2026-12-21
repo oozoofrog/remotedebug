@@ -1230,6 +1230,18 @@ iPhone에는 받을 곳(`callbackUrl`, 토큰, `decisionFile`)과 원본 경로�
 
 미디어 파일과 보관된 이전 수정본(`revisions`) 미디어 파일. `Content-Type`은 항목의 `contentType`, `Content-Disposition: attachment; filename*=…`, `ETag: "<sha256>"`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`. `Range`와 `HEAD`를 받는다. 범위는 하나만 처리한다(범위가 둘 이상이면 `multipart/byteranges` 대신 파일 전체를 200으로 보낸다). `If-Match: "<sha256>"`가 현재 파일과 다르면 본문 없이 412 `Precondition Failed`를 보낸다. 없으면 404 `review_not_found`.
 
+#### U.4.1 적응형(ABR) 동영상 스트림: `GET /v1/reviews/{id}/media/{mediaId}/stream/{asset}`, `GET /v1/reviews/{id}/revisions/{rev}/media/{mediaId}/stream/{asset}`
+
+검토 동영상(`kind == "video"`)을 통신 상태에 맞춰 자동 대역폭 변경(HLS v7 바이트 범위 CMAF fMP4)으로 재생하기 위한 읽기 전용 경로다. 세 리스너(내장 Swiftail tailnet, LAN/USB 직접 연결, 공식 Tailscale `:53443`) 모두 같은 인증 규칙으로 받는다.
+
+- 허용 `{asset}` 이름(고정 허용 목록, 경로 탈출 금지): `master.m3u8`, `v_<tier>.m3u8`(`application/vnd.apple.mpegurl`), `v_<tier>.mp4`(`video/mp4`). `<tier>`는 `low`(360p), `medium`(480p), `high`(720p), `source`(원본 해상도·최대 1080p 단변)만 허용한다.
+- Mac 앱은 검토 등록·활성화 뒤 백그라운드(동시성 1)로 SHA-256 기준 캐시(`Published/ReviewStreams/<sha256>/`)에 2초 세그먼트 단위의 변형 계단을 생성한다. 길이가 4초 미만이거나 비트레이트가 이미 750 kbps 이하인 짧은·저용량 영상은 계단을 만들지 않는다.
+- 응답 코드:
+  - `200` / `206`: 자산이 준비되어 응답(`v_<tier>.mp4`는 단일 `Range`·`HEAD`·`Accept-Ranges: bytes` 지원). `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`.
+  - `202` (`{"status":"preparing"}`, `Retry-After: 2`): Mac이 백그라운드에서 ABR 계단을 생성 중이다. iPhone은 대기하지 않고 기존 원본 파일 스트림(`U.4`)으로 즉시 재생을 시작한 뒤, 준비가 끝나면 현재 위치에서 끊김 없이 ABR HLS로 승격한다.
+  - `404` (`stream_unavailable` 또는 이전 Mac의 `not_found`): ABR 미지원 미디어·짧은 영상·이전 Mac. iPhone은 기존 원본 파일 스트림으로 폴백한다.
+- **저장·공유·파일 탭 보관**은 항상 `U.4`의 원본 파일과 원본 SHA-256을 그대로 쓴다.
+
 ### U.5 `PUT /v1/reviews/{id}/draft` 및 `POST /v1/reviews/{id}/decision`
 
 1. `PUT /v1/reviews/{id}/draft` (본문 128KiB까지, JSON·같은 출처): 현재 수정본에 대한 체크리스트 결과(`checklist`), 앵커 주석(`annotations`: `timecode`, `line`, `page`, `point`, `media`, `general`), 첨부별 판정(`mediaDecisions`), 후보 선택(`selections`), 임시 메모(`note`)를 저장하고 `200 {"review": ReviewItem}`을 돌려준다. `baseVersion`이 서버 `draft.version`과 다르면 409 `draft_conflict`다.

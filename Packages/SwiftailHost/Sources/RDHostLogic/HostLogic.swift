@@ -48,6 +48,12 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
         }
     }
 
+    public enum ReviewStreamAssetLookup: Sendable, Equatable {
+        case ready(path: String, contentType: String)
+        case preparing
+        case unavailable
+    }
+
     public struct Options: Sendable {
         public var now: @Sendable () -> Date
         public var publishDirectory: String
@@ -66,6 +72,8 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
         public var selfLoginName: @Sendable () -> String = { "" }
         /// Mac의 공식 Tailscale HTTPS 호스트(`<MagicDNS>:<포트>`). 비어 있으면 `/v1/info`에 싣지 않는다.
         public var officialTailscaleHost: @Sendable () -> String = { "" }
+        /// 검토 동영상의 적응형(ABR) HLS 자산 조회(`sha256`, `asset`, `sourcePath`).
+        public var reviewStreamAsset: @Sendable (_ sha256: String, _ asset: String, _ sourcePath: String) -> ReviewStreamAssetLookup = { _, _, _ in .unavailable }
         public init(publishDirectory: String, info: @escaping @Sendable () -> Info,
                     baseURL: @escaping @Sendable () -> String, now: @escaping @Sendable () -> Date = { Date() },
                     limits: Limits = Limits(), direct: @escaping @Sendable () -> DirectInfo? = { nil },
@@ -75,10 +83,12 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
                     cableInstaller: (any HostCableInstalling)? = nil,
                     feedbackChecklist: @escaping @Sendable (String) -> Data? = { _ in nil },
                     selfLoginName: @escaping @Sendable () -> String = { "" },
-                    officialTailscaleHost: @escaping @Sendable () -> String = { "" }) {
+                    officialTailscaleHost: @escaping @Sendable () -> String = { "" },
+                    reviewStreamAsset: @escaping @Sendable (_ sha256: String, _ asset: String, _ sourcePath: String) -> ReviewStreamAssetLookup = { _, _, _ in .unavailable }) {
             self.feedbackChecklist = feedbackChecklist
             self.selfLoginName = selfLoginName
             self.officialTailscaleHost = officialTailscaleHost
+            self.reviewStreamAsset = reviewStreamAsset
             self.publishDirectory = publishDirectory
             self.info = info
             self.baseURL = baseURL

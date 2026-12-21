@@ -56430,1042 +56430,1274 @@
         }
       }
     },
-    "%@ ms (%@–%@ ms · %lld회)" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ ms (%@–%@ ms · %lld runs)"
+    "%@ ms (%@–%@ ms · %lld회)": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ms (%@–%@ ms · %lld runs)"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ ms（%@–%@ ms・%lld回）"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ms（%@–%@ ms・%lld回）"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ ms（%@–%@ ms · %lld 次）"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ms（%@–%@ ms · %lld 次）"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ ms（%@–%@ ms · %lld 次）"
-          }
-        }
-      }
-    },
-    "Mac 앱이 속도 측정을 지원하지 않습니다. Mac 앱을 최신 버전으로 업데이트하세요." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The Mac app does not support speed tests yet. Update the Mac app to the latest version."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Macアプリは速度測定に対応していません。Macアプリを最新バージョンにアップデートしてください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac 应用尚不支持速度测试。请将 Mac 应用更新到最新版本。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac App 尚未支援速度測試。請將 Mac App 更新至最新版本。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ms（%@–%@ ms · %lld 次）"
           }
         }
       }
     },
-    "Mac과 페어링하고 VPN 또는 직접 연결이 가능할 때 측정할 수 있습니다." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Available when paired with a Mac over VPN or a direct connection."
+    "Mac 앱이 속도 측정을 지원하지 않습니다. Mac 앱을 최신 버전으로 업데이트하세요.": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac app does not support speed tests yet. Update the Mac app to the latest version."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Macとペアリングし、VPNまたは直接接続が利用できるときに測定できます。"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macアプリは速度測定に対応していません。Macアプリを最新バージョンにアップデートしてください。"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "与 Mac 配对且可通过 VPN 或直接连接通信时即可测量。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 应用尚不支持速度测试。请将 Mac 应用更新到最新版本。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "與 Mac 配對且可透過 VPN 或直接連線通訊時即可測量。"
-          }
-        }
-      }
-    },
-    "Mac에 연결할 수 없습니다. VPN 연결 상태를 확인하세요." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cannot reach Mac. Check the VPN connection."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Macに接続できません。VPN接続状態を確認してください。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法连接到 Mac。请检查 VPN 连接状态。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法連線至 Mac。請檢查 VPN 連線狀態。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac App 尚未支援速度測試。請將 Mac App 更新至最新版本。"
           }
         }
       }
     },
-    "RD 업데이트의 VPN" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "RD Updater's VPN"
+    "Mac과 페어링하고 VPN 또는 직접 연결이 가능할 때 측정할 수 있습니다.": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Available when paired with a Mac over VPN or a direct connection."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "RDアップデータのVPN"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macとペアリングし、VPNまたは直接接続が利用できるときに測定できます。"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "RD 更新器的 VPN"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与 Mac 配对且可通过 VPN 或直接连接通信时即可测量。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "RD 更新器的 VPN"
-          }
-        }
-      }
-    },
-    "USB 케이블" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "USB cable"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "USBケーブル"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "USB 线缆"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "USB 連接線"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "與 Mac 配對且可透過 VPN 或直接連線通訊時即可測量。"
           }
         }
       }
     },
-    "VPN · %@" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN · %@"
+    "Mac에 연결할 수 없습니다. VPN 연결 상태를 확인하세요.": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot reach Mac. Check the VPN connection."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN · %@"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macに接続できません。VPN接続状態を確認してください。"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN · %@"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接到 Mac。请检查 VPN 连接状态。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN · %@"
-          }
-        }
-      }
-    },
-    "VPN · 릴레이 접속 정보" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN & Relay Connection"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN・リレー接続情報"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN 与中继连接信息"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN 與中繼連線資訊"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法連線至 Mac。請檢查 VPN 連線狀態。"
           }
         }
       }
     },
-    "VPN 제어" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN owner"
+    "RD 업데이트의 VPN": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RD Updater's VPN"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN管理"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RDアップデータのVPN"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN 控制"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RD 更新器的 VPN"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN 控制"
-          }
-        }
-      }
-    },
-    "VPN이 켜져 있을 때 릴레이와 확장 상태를 표시합니다." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Relay and extension status appear while VPN is on."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPNがオンのときにリレーと拡張機能の状態を表示します。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN 开启时显示中继与扩展状态。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "VPN 開啟時會顯示中繼與延伸功能狀態。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RD 更新器的 VPN"
           }
         }
       }
     },
-    "같은 Wi-Fi 직접 연결" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Same Wi-Fi direct"
+    "USB 케이블": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "USB cable"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "同一Wi-Fi直接接続"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "USBケーブル"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "同一 Wi-Fi 直接连接"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "USB 线缆"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "相同 Wi-Fi 直接連線"
-          }
-        }
-      }
-    },
-    "기본 릴레이(DERP)" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Default relay (DERP)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "既定リレー（DERP）"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "默认中继（DERP）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "預設中繼（DERP）"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "USB 連接線"
           }
         }
       }
     },
-    "다른 앱의 VPN" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Another app's VPN"
+    "VPN · %@": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPN · %@"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "他のアプリのVPN"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPN · %@"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他应用的 VPN"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPN · %@"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他 App 的 VPN"
-          }
-        }
-      }
-    },
-    "다시 측정" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Run again"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "もう一度測定"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重新测量"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重新測量"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPN · %@"
           }
         }
       }
     },
-    "다운로드" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Download"
+    "VPN · 릴레이 접속 정보": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPN & Relay Connection"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ダウンロード"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPN・リレー接続情報"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下载"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPN 与中继连接信息"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下載"
-          }
-        }
-      }
-    },
-    "다운로드 측정 응답이 잘렸습니다(%lld/%lld바이트)." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Download speed test response was truncated (%lld/%lld bytes)."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ダウンロード測定の応答が途中で切れました（%lld/%lldバイト）。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下载测速响应被截断（%lld/%lld 字节）。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下載測速回應遭截斷（%lld/%lld 位元組）。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPN 與中繼連線資訊"
           }
         }
       }
     },
-    "다운로드 측정 중…" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Measuring download…"
+    "VPN 제어": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPN owner"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ダウンロードを測定中…"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPN管理"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在测量下载速度…"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPN 控制"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在測量下載速度…"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPN 控制"
           }
         }
       }
     },
-    "릴레이(DERP)" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Relay (DERP)"
+    "VPN이 켜져 있을 때 릴레이와 확장 상태를 표시합니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relay and extension status appear while VPN is on."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "リレー（DERP）"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPNがオンのときにリレーと拡張機能の状態を表示します。"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中继（DERP）"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPN 开启时显示中继与扩展状态。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中繼（DERP）"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VPN 開啟時會顯示中繼與延伸功能狀態。"
           }
         }
       }
     },
-    "속도 측정" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Measure speed"
+    "같은 Wi-Fi 직접 연결": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Same Wi-Fi direct"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "速度を測定"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一Wi-Fi直接接続"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "测量速度"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一 Wi-Fi 直接连接"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "測量速度"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相同 Wi-Fi 直接連線"
           }
         }
       }
     },
-    "업로드" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Upload"
+    "기본 릴레이(DERP)": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default relay (DERP)"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "アップロード"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "既定リレー（DERP）"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "上传"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认中继（DERP）"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "上傳"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設中繼（DERP）"
           }
         }
       }
     },
-    "업로드 측정 바이트가 일치하지 않습니다(%lld/%lld바이트)." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Upload speed test byte count mismatch (%lld/%lld bytes)."
+    "다른 앱의 VPN": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another app's VPN"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "アップロード測定のバイト数が一致しません（%lld/%lldバイト）。"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "他のアプリのVPN"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "上传测速字节数不一致（%lld/%lld 字节）。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他应用的 VPN"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "上傳測速位元組數不符（%lld/%lld 位元組）。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他 App 的 VPN"
           }
         }
       }
     },
-    "업로드 측정 중…" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Measuring upload…"
+    "다시 측정": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run again"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "アップロードを測定中…"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一度測定"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在测量上传速度…"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新测量"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在測量上傳速度…"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新測量"
           }
         }
       }
     },
-    "연결 속도 측정" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connection Speed Test"
+    "다운로드": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "接続速度測定"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロード"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "连接速度测试"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "連線速度測試"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下載"
           }
         }
       }
     },
-    "왕복 지연 측정 중…" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Measuring latency…"
+    "다운로드 측정 응답이 잘렸습니다(%lld/%lld바이트).": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download speed test response was truncated (%lld/%lld bytes)."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "往復遅延を測定中…"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロード測定の応答が途中で切れました（%lld/%lldバイト）。"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在测量往返延迟…"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载测速响应被截断（%lld/%lld 字节）。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在測量往返延遲…"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下載測速回應遭截斷（%lld/%lld 位元組）。"
           }
         }
       }
     },
-    "왕복 지연(RTT)" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Latency (RTT)"
+    "다운로드 측정 중…": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Measuring download…"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "往復遅延（RTT）"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロードを測定中…"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "往返延迟（RTT）"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在测量下载速度…"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "往返延遲（RTT）"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在測量下載速度…"
           }
         }
       }
     },
-    "이 앱의 VPN" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This app's VPN"
+    "릴레이(DERP)": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relay (DERP)"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このアプリのVPN"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リレー（DERP）"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此应用的 VPN"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中继（DERP）"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此 App 的 VPN"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中繼（DERP）"
           }
         }
       }
     },
-    "중지" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stop"
+    "속도 측정": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Measure speed"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "停止"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "速度を測定"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "停止"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测量速度"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "停止"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測量速度"
           }
         }
       }
     },
-    "지역 %@" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Region %@"
+    "업로드": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "リージョン %@"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アップロード"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "区域 %@"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上传"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "區域 %@"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上傳"
           }
         }
       }
     },
-    "직접 UDP 주소" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Direct UDP address"
+    "업로드 측정 바이트가 일치하지 않습니다(%lld/%lld바이트).": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload speed test byte count mismatch (%lld/%lld bytes)."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "直接UDPアドレス"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アップロード測定のバイト数が一致しません（%lld/%lldバイト）。"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "直接 UDP 地址"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上传测速字节数不一致（%lld/%lld 字节）。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "直接 UDP 位址"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上傳測速位元組數不符（%lld/%lld 位元組）。"
           }
         }
       }
     },
-    "직접 연결(USB 케이블)" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Direct (USB cable)"
+    "업로드 측정 중…": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Measuring upload…"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "直接接続（USBケーブル）"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アップロードを測定中…"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "直接连接（USB 线缆）"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在测量上传速度…"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "直接連線（USB 連接線）"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在測量上傳速度…"
           }
         }
       }
     },
-    "최근 통신 후 표시" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Shown after recent traffic"
+    "연결 속도 측정": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection Speed Test"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "通信後に表示"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続速度測定"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "通信后显示"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接速度测试"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "通訊後顯示"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連線速度測試"
           }
         }
       }
     },
-    "측정 경로" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Measured route"
+    "왕복 지연 측정 중…": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Measuring latency…"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "測定経路"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "往復遅延を測定中…"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "测量路径"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在测量往返延迟…"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "測量路徑"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在測量往返延遲…"
           }
         }
       }
     },
-    "측정 시각" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Measured at"
+    "왕복 지연(RTT)": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latency (RTT)"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "測定時刻"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "往復遅延（RTT）"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "测量时间"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "往返延迟（RTT）"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "測量時間"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "往返延遲（RTT）"
           }
         }
       }
     },
-    "측정 중…" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Measuring…"
+    "이 앱의 VPN": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This app's VPN"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "測定中…"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアプリのVPN"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在测量…"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此应用的 VPN"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在測量…"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 App 的 VPN"
           }
         }
       }
     },
-    "페어링한 Mac과 비압축 데이터(다운로드 2 MiB · 업로드 1 MiB)를 주고받아 VPN 경로의 왕복 지연과 전송 속도를 측정합니다." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Exchanges incompressible data (2 MiB download, 1 MiB upload) with the paired Mac to measure round-trip latency and throughput over VPN."
+    "중지": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ペアリングしたMacと非圧縮データ（ダウンロード2 MiB・アップロード1 MiB）を送受信し、VPN経路の往復遅延と転送速度を測定します。"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "与已配对的 Mac 收发不可压缩数据（下载 2 MiB、上传 1 MiB），测量 VPN 路径的往返延迟和传输速度。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "與已配對的 Mac 收發不可壓縮資料（下載 2 MiB、上傳 1 MiB），測量 VPN 路徑的往返延遲與傳輸速度。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止"
           }
         }
       }
     },
-    "확인 중" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Checking"
+    "지역 %@": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Region %@"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "確認中"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リージョン %@"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "检查中"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "区域 %@"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "檢查中"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "區域 %@"
+          }
+        }
+      }
+    },
+    "직접 UDP 주소": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct UDP address"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接UDPアドレス"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接 UDP 地址"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接 UDP 位址"
+          }
+        }
+      }
+    },
+    "직접 연결(USB 케이블)": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct (USB cable)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接接続（USBケーブル）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接连接（USB 线缆）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接連線（USB 連接線）"
+          }
+        }
+      }
+    },
+    "최근 통신 후 표시": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shown after recent traffic"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通信後に表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通信后显示"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通訊後顯示"
+          }
+        }
+      }
+    },
+    "측정 경로": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Measured route"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測定経路"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测量路径"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測量路徑"
+          }
+        }
+      }
+    },
+    "측정 시각": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Measured at"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測定時刻"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "测量时间"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測量時間"
+          }
+        }
+      }
+    },
+    "측정 중…": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Measuring…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測定中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在测量…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在測量…"
+          }
+        }
+      }
+    },
+    "페어링한 Mac과 비압축 데이터(다운로드 2 MiB · 업로드 1 MiB)를 주고받아 VPN 경로의 왕복 지연과 전송 속도를 측정합니다.": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exchanges incompressible data (2 MiB download, 1 MiB upload) with the paired Mac to measure round-trip latency and throughput over VPN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリングしたMacと非圧縮データ（ダウンロード2 MiB・アップロード1 MiB）を送受信し、VPN経路の往復遅延と転送速度を測定します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与已配对的 Mac 收发不可压缩数据（下载 2 MiB、上传 1 MiB），测量 VPN 路径的往返延迟和传输速度。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "與已配對的 Mac 收發不可壓縮資料（下載 2 MiB、上傳 1 MiB），測量 VPN 路徑的往返延遲與傳輸速度。"
+          }
+        }
+      }
+    },
+    "확인 중": {
+      "extractionState": "stale",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检查中"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檢查中"
+          }
+        }
+      }
+    },
+    "자동 (통신 상태 맞춤)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto (Adjust to Network)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動（通信状況に合わせる）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动（按网络调整）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動（依網路調整）"
+          }
+        }
+      }
+    },
+    "원본 파일 그대로": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original File"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元のファイルそのまま"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原始文件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原始檔案"
+          }
+        }
+      }
+    },
+    "스트림 화질 선택": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Stream Quality"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ストリーム画質を選択"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择串流画质"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇串流画質"
+          }
+        }
+      }
+    },
+    "스트리밍 · 자동 준비 중": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Streaming · Preparing Auto"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ストリーミング・自動準備中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "串流中 · 正在准备自动画质"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "串流中 · 正在準備自動畫質"
+          }
+        }
+      }
+    },
+    "자동 · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto · %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動・%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动 · %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動 · %@"
+          }
+        }
+      }
+    },
+    "자동": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動"
+          }
+        }
+      }
+    },
+    "현재 %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在 %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前 %@"
+          }
+        }
+      }
+    },
+    "통신 상태에 맞춰 화질 자동 조절": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically adjusts quality to network speed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通信速度に合わせて画質を自動調整します"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "根据网络速度自动调整画质"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "根據網路速度自動調整畫質"
           }
         }
       }
