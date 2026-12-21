@@ -238,6 +238,12 @@ struct PhoneActions {
     var downloadFile: (ResourceDescriptor) -> Void = { _ in }
     var cancelDownload: (_ resourceID: String) -> Void = { _ in }
     var deleteReceivedFile: (_ name: String) -> Void = { _ in }
+    /// Mac 공유 목록에서 파일·링크를 삭제한다. 실패하면 안내 문구를 돌려준다.
+    var deleteSharedResource: @MainActor @Sendable (_ id: String) async -> String? = { _ in nil }
+    /// Mac 게시 목록에서 빌드 하나를 삭제한다. 실패하면 안내 문구를 돌려준다.
+    var deleteBuild: @MainActor @Sendable (_ id: String) async -> String? = { _ in nil }
+    /// Mac 게시 목록에서 한 앱의 모든 버전을 삭제한다. 실패하면 안내 문구를 돌려준다.
+    var deleteApp: @MainActor @Sendable (_ bundleID: String) async -> String? = { _ in nil }
     var refreshAgent: @MainActor @Sendable () async -> Void = {}
     /// 요청을 Mac의 에이전트에 보낸다. 실패하면 안내 문구를 돌려준다.
     var sendAgentRequest: @MainActor @Sendable (AgentSubmission) async -> String? = { _ in nil }
@@ -291,6 +297,8 @@ struct SettingsViewState {
     var speedTest: SpeedTestPhase = .idle
     /// Mac과 페어링돼 있고 연결(VPN 또는 직접 연결)이 가능해 속도 측정을 실행할 수 있는지.
     var canRunSpeedTest = false
+    /// Mac에 연결된 Xcode 프로젝트 목록.
+    var remoteProjects: [RemoteProjectSummary] = []
 }
 
 @MainActor
@@ -322,4 +330,8 @@ struct SettingsActions {
     var runSpeedTest: @MainActor @Sendable () async -> Void = {}
     /// 진행 중인 속도 측정을 중지한다.
     var cancelSpeedTest: () -> Void = {}
+    /// Mac에 연결된 프로젝트 목록을 새로 받는다. 실패하면 안내 문구를 돌려준다.
+    var refreshRemoteProjects: @MainActor @Sendable () async -> String? = { nil }
+    /// Mac의 프로젝트 목록에서 프로젝트 하나를 삭제한다. 실패하면 안내 문구를 돌려준다.
+    var deleteRemoteProject: @MainActor @Sendable (_ id: String) async -> String? = { _ in nil }
 }

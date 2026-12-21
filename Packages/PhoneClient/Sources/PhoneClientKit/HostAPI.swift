@@ -385,6 +385,44 @@ public struct HostAPI: Sendable {
         try await call("PUT", ["v1", "reviews", Self.checkedID(reviewID), "draft"], body: draft, expect: ReviewEnvelope.self).review
     }
 
+    /// 검토 요청을 취소(철회)한다(`POST /v1/reviews/{id}/withdraw`).
+    public func withdrawReview(id: String) async throws {
+        _ = try await call("POST", ["v1", "reviews", Self.checkedID(id), "withdraw"], bodyData: nil, timeout: timeouts.request, expect: DeleteItemResponse.self)
+    }
+
+    /// Mac의 공유 목록에서 파일·링크 하나를 삭제한다(`DELETE /v1/resources/{id}`).
+    public func deleteResource(id: String) async throws {
+        _ = try await call("DELETE", ["v1", "resources", Self.checkedID(id)], bodyData: nil, timeout: timeouts.request, expect: DeleteItemResponse.self)
+    }
+
+    /// Mac의 게시 목록에서 빌드 하나를 삭제한다(`DELETE /v1/builds/{id}`).
+    public func deleteBuild(id: String) async throws {
+        _ = try await call("DELETE", ["v1", "builds", Self.checkedID(id)], bodyData: nil, timeout: timeouts.request, expect: DeleteItemResponse.self)
+    }
+
+    /// Mac의 게시 목록에서 한 앱(번들 ID)의 모든 버전을 삭제한다(`DELETE /v1/apps/{bundleId}`).
+    @discardableResult
+    public func deleteApp(bundleID: String) async throws -> [String] {
+        guard FeedbackChecklist.isValidBundleID(bundleID) else {
+            throw HostAPIError(status: 0, code: "bad_request", message: "invalid bundleId")
+        }
+        return try await call("DELETE", ["v1", "apps", bundleID], bodyData: nil, timeout: timeouts.request, expect: DeleteAppResponse.self).deletedBuildIds
+    }
+
+    /// Mac에 연결된 Xcode 프로젝트 목록(`GET /v1/projects`).
+    public func projects() async throws -> [RemoteProjectSummary] {
+        try await call("GET", ["v1", "projects"], bodyData: nil, timeout: timeouts.list, expect: RemoteProjectsResponse.self).projects
+    }
+
+    /// Mac의 RemoteDebug 프로젝트 목록에서 프로젝트 하나를 삭제한다(`DELETE /v1/projects/{id}`).
+    public func deleteProject(id: String) async throws {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= 128, !trimmed.contains("/"), !trimmed.contains("\\") else {
+            throw HostAPIError(status: 0, code: "bad_request", message: "invalid project id")
+        }
+        _ = try await call("DELETE", ["v1", "projects", trimmed], bodyData: nil, timeout: timeouts.request, expect: DeleteItemResponse.self)
+    }
+
     /// 검토 미디어 하나를 임시 파일로 받고 크기와 SHA-256을 대조한다. 돌려준 파일은 부른 쪽이 옮기거나 지운다.
     public func downloadReviewMedia(
         reviewID: String,

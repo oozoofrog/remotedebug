@@ -22,6 +22,9 @@ struct PadBuildsWorkspace: View {
     @State private var showsConnectionSheet = false
     @State private var showsInspector = false
     @State private var showsAppCrashes: BuildDescriptor?
+    @State private var deleteBuildTarget: BuildDescriptor?
+    @State private var deleteAppTarget: AppBuildGroup<BuildDescriptor>?
+    @State private var deleteError: String?
     @State private var updaterOpenFailed = false
     @State private var reloginBusy = false
     @State private var vpnBusy = false
@@ -207,6 +210,46 @@ struct PadBuildsWorkspace: View {
                 if let crashPanel {
                     AppCrashSheet(app: build, panel: crashPanel)
                 }
+            }
+            .confirmationDialog(
+                "이 버전을 Mac에서 삭제할까요?",
+                isPresented: Binding(get: { deleteBuildTarget != nil }, set: { if !$0 { deleteBuildTarget = nil } }),
+                titleVisibility: .visible,
+                presenting: deleteBuildTarget
+            ) { build in
+                Button("이 버전 삭제", role: .destructive) {
+                    Task {
+                        if let message = await actions.deleteBuild(build.id) {
+                            deleteError = message
+                        }
+                    }
+                }
+                Button("취소", role: .cancel) {}
+            } message: { build in
+                Text("\(build.displayName) \(build.version) (\(build.buildNumber))의 배포용 IPA를 Mac에서 삭제합니다. 이 기기에 설치된 앱은 유지됩니다.")
+            }
+            .confirmationDialog(
+                "앱과 모든 버전을 Mac에서 삭제할까요?",
+                isPresented: Binding(get: { deleteAppTarget != nil }, set: { if !$0 { deleteAppTarget = nil } }),
+                titleVisibility: .visible,
+                presenting: deleteAppTarget
+            ) { group in
+                Button("모든 버전 삭제", role: .destructive) {
+                    Task {
+                        if let message = await actions.deleteApp(group.bundleId) {
+                            deleteError = message
+                        }
+                    }
+                }
+                Button("취소", role: .cancel) {}
+            } message: { group in
+                let count = 1 + group.older.count
+                Text("\(group.latest.displayName)의 배포된 모든 버전 \(String(count))개(IPA)를 Mac에서 삭제합니다. 연결된 프로젝트와 이 기기에 설치된 앱은 유지됩니다.")
+            }
+            .alert("빌드 삭제", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text(deleteError ?? "")
             }
             .sheet(isPresented: Binding(
                 get: { presentsSettingsSheetLocally && settingsPresented.wrappedValue },
@@ -782,6 +825,18 @@ struct PadBuildsWorkspace: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
         }
+        .contextMenu {
+            Button(role: .destructive) {
+                deleteBuildTarget = build
+            } label: {
+                Label("이 버전 삭제", systemImage: "trash")
+            }
+            Button(role: .destructive) {
+                deleteAppTarget = group
+            } label: {
+                Label("앱과 모든 버전 삭제 (\(String(1 + group.older.count))개)", systemImage: "trash.slash")
+            }
+        }
     }
 
     // MARK: - 우측 빌드 인스펙터
@@ -824,14 +879,23 @@ struct PadBuildsWorkspace: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("이전 빌드 (\(String(group.older.count))개)").font(.headline)
                             ForEach(group.older) { old in
-                                BuildRow(
-                                    build: old,
-                                    install: state.installs[old.id],
-                                    actions: actions.installActions,
-                                    isOlder: true,
-                                    installed: state.installedApps[old.bundleId],
-                                    preparation: state.installPreparations[old.id]
-                                )
+                                VStack(alignment: .leading, spacing: 6) {
+                                    BuildRow(
+                                        build: old,
+                                        install: state.installs[old.id],
+                                        actions: actions.installActions,
+                                        isOlder: true,
+                                        installed: state.installedApps[old.bundleId],
+                                        preparation: state.installPreparations[old.id]
+                                    )
+                                    Button(role: .destructive) {
+                                        deleteBuildTarget = old
+                                    } label: {
+                                        Label("이 버전 삭제", systemImage: "trash")
+                                            .font(.caption)
+                                    }
+                                    .buttonStyle(.borderless)
+                                }
                                 .padding(10)
                                 .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
                             }
@@ -843,6 +907,26 @@ struct PadBuildsWorkspace: View {
                             showsAppCrashes = latest
                         } label: {
                             Label("크래시 기록 보기", systemImage: "waveform.path.ecg")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    Divider()
+
+                    VStack(spacing: 8) {
+                        Button(role: .destructive) {
+                            deleteBuildTarget = latest
+                        } label: {
+                            Label("최신 버전 삭제", systemImage: "trash")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button(role: .destructive) {
+                            deleteAppTarget = group
+                        } label: {
+                            Label("앱과 모든 버전 삭제 (\(String(1 + group.older.count))개)", systemImage: "trash.slash")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)

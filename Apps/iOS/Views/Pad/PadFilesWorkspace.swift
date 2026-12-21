@@ -20,6 +20,8 @@ struct PadFilesWorkspace: View {
     @State private var workspaceWidth: CGFloat = 0
     @State private var quickLookURL: URL?
     @State private var deleteRequest: FileDeleteRequest?
+    @State private var remoteDeleteRequest: [ResourceDescriptor] = []
+    @State private var remoteDeleteError: String?
     @State private var linkOpenFailed = false
 
     private var listing: FilesListing { FilesListing(state: state, browser: browser) }
@@ -50,6 +52,9 @@ struct PadFilesWorkspace: View {
             requestDelete: { items in
                 let deletable = items.filter { $0.received != nil }
                 if !deletable.isEmpty { deleteRequest = FileDeleteRequest(items: deletable) }
+            },
+            requestRemoteDelete: { resources in
+                if !resources.isEmpty { remoteDeleteRequest = resources }
             },
             openLink: { url in
                 openURL(url) { accepted in
@@ -182,6 +187,9 @@ struct PadFilesWorkspace: View {
         .quickLookPreview($quickLookURL, in: listing.quickLookURLs)
         .fileDeleteConfirmation($deleteRequest, listKnown: state.resourcesLoadedAt != nil) { request in
             request.fileNames.forEach(actions.deleteReceivedFile)
+            browser.endSelecting()
+        }
+        .remoteResourceDeleteDialogs(items: $remoteDeleteRequest, error: $remoteDeleteError, actions: actions) {
             browser.endSelecting()
         }
         .linkOpenFailureAlert($linkOpenFailed)
@@ -451,6 +459,14 @@ struct PadFilesWorkspace: View {
                                     }
                                     .buttonStyle(.bordered)
                                 }
+                                if let resource = item.resource {
+                                    Button(role: .destructive) {
+                                        interaction.requestRemoteDelete([resource])
+                                    } label: {
+                                        Label("Mac에서 삭제", systemImage: "trash.slash").frame(maxWidth: .infinity)
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
                             }
                         }
 
@@ -497,6 +513,12 @@ struct PadFilesWorkspace: View {
                                 Label("상세 보기", systemImage: "info.circle").frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.bordered)
+                            Button(role: .destructive) {
+                                interaction.requestRemoteDelete([link])
+                            } label: {
+                                Label("Mac에서 삭제", systemImage: "trash").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
                         }
                     }
                 }
@@ -535,7 +557,7 @@ struct PadFilesWorkspace: View {
             }
         case .link(let id):
             if let link = state.resources.first(where: { $0.id == id }) {
-                PadLinkCanvasView(resource: link)
+                PadLinkCanvasView(resource: link, deleteFromMac: { await actions.deleteSharedResource(link.id) })
             } else {
                 ContentUnavailableView("링크가 목록에서 빠졌습니다", systemImage: "link")
             }

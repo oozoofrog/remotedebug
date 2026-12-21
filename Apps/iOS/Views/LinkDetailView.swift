@@ -5,9 +5,13 @@ import UIKit
 /// Mac이 보낸 링크 하나: 열기, 공유, 복사. 주소를 이루는 부분(스킴·호스트·경로·쿼리)은 "자세한 정보"에 접어 둔다.
 struct LinkDetailView: View {
     var resource: ResourceDescriptor
+    var deleteFromMac: (@MainActor @Sendable () async -> String?)? = nil
     @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
     @State private var openFailed = false
     @State private var copied: String?
+    @State private var confirmsRemoteDelete = false
+    @State private var remoteDeleteError: String?
 
     private var url: URL? { resource.link.flatMap(URL.init(string:)) }
     private var components: URLComponents? { url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) } }
@@ -52,6 +56,13 @@ struct LinkDetailView: View {
                 } label: {
                     Label(copied == "주소" ? "복사함" : "주소 복사", systemImage: copied == "주소" ? "checkmark" : "doc.on.doc")
                 }
+                if deleteFromMac != nil {
+                    Button(role: .destructive) {
+                        confirmsRemoteDelete = true
+                    } label: {
+                        Label("Mac에서 삭제", systemImage: "trash")
+                    }
+                }
                 if openFailed {
                     Label("이 링크를 열 수 있는 앱이 없습니다. 이 링크를 지원하는 앱이 설치돼 있는지 확인하세요.", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
@@ -92,6 +103,26 @@ struct LinkDetailView: View {
         .navigationTitle(resource.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .confirmationDialog("Mac 공유 목록에서 삭제할까요?", isPresented: $confirmsRemoteDelete, titleVisibility: .visible) {
+            Button("Mac에서 삭제", role: .destructive) {
+                guard let deleteFromMac else { return }
+                Task {
+                    if let message = await deleteFromMac() {
+                        remoteDeleteError = message
+                    } else {
+                        dismiss()
+                    }
+                }
+            }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("'\(resource.name)' 링크를 Mac의 공유 목록에서 삭제합니다.")
+        }
+        .alert("파일 삭제", isPresented: Binding(get: { remoteDeleteError != nil }, set: { if !$0 { remoteDeleteError = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(remoteDeleteError ?? "")
+        }
     }
 
     @ViewBuilder

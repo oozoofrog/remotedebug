@@ -25,6 +25,8 @@ struct FileDetailView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var quickLook: URL?
     @State private var confirmsDelete = false
+    @State private var confirmsRemoteDelete = false
+    @State private var remoteDeleteError: String?
     @State private var copied: String?
     /// 오디오·동영상 재생(스트리밍 또는 받은 파일). 지연 생성되는 List 칸이 아니라 이 화면이 들고 있어
     /// 칸이 화면 밖으로 스크롤돼도 이어진다.
@@ -161,6 +163,26 @@ struct FileDetailView: View {
             Button("확인", role: .cancel) {}
         } message: {
             Text(photoNotice ?? "")
+        }
+        .confirmationDialog("Mac 공유 목록에서 삭제할까요?", isPresented: $confirmsRemoteDelete, titleVisibility: .visible) {
+            Button("Mac에서 삭제", role: .destructive) {
+                guard let resource = item.resource else { return }
+                Task {
+                    if let message = await actions.deleteSharedResource(resource.id) {
+                        remoteDeleteError = message
+                    } else if item.received == nil {
+                        dismiss()
+                    }
+                }
+            }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("'\(item.name)' 항목을 Mac의 공유 목록에서 삭제합니다. Mac의 원본 파일과 이 기기에 이미 받아 둔 사본은 유지됩니다.")
+        }
+        .alert("파일 삭제", isPresented: Binding(get: { remoteDeleteError != nil }, set: { if !$0 { remoteDeleteError = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(remoteDeleteError ?? "")
         }
         .task(id: mediaKey) {
             // 전체 화면에서 돌아올 때는 재생을 그대로 이어 간다. 받기를 마쳤거나 파일이 바뀌면 멈추거나 새로 연결한다.
@@ -371,6 +393,19 @@ struct FileDetailView: View {
                 confirmsDelete = true
             } label: {
                 Label("이 기기에서 지우기", systemImage: "trash")
+            }
+            if item.resource != nil {
+                Button(role: .destructive) {
+                    confirmsRemoteDelete = true
+                } label: {
+                    Label("Mac에서 삭제", systemImage: "trash.slash")
+                }
+            }
+        } else if item.resource != nil {
+            Button(role: .destructive) {
+                confirmsRemoteDelete = true
+            } label: {
+                Label("Mac에서 삭제", systemImage: "trash.slash")
             }
         }
     }

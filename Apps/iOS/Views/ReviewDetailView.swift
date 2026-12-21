@@ -17,6 +17,7 @@ struct ReviewDetailView: View {
     @State private var showsInspector = true
     @State private var showsRevise = false
     @State private var sending = false
+    @State private var confirmsWithdraw = false
     @State private var notice: String?
 
     private var item: ReviewItem? { model.reviews.first { $0.id == reviewID } }
@@ -162,62 +163,97 @@ struct ReviewDetailView: View {
         } message: {
             Text(notice ?? "")
         }
+        .confirmationDialog(
+            "이 검토 요청을 취소할까요?",
+            isPresented: $confirmsWithdraw,
+            titleVisibility: .visible
+        ) {
+            Button("검토 취소", role: .destructive) {
+                guard let current = item else { return }
+                Task {
+                    if let message = await model.withdrawReview(current.id) {
+                        notice = message
+                    }
+                }
+            }
+            Button("돌아가기", role: .cancel) {}
+        } message: {
+            if let item {
+                Text("'\(item.title)' 요청을 취소합니다. 목록에서 제거되고 더 이상 답을 받지 않습니다.")
+            }
+        }
     }
 
     @ToolbarContentBuilder
     private var detailToolbar: some ToolbarContent {
-        if let item, !inspectableMedia.isEmpty {
+        if let item {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu {
-                    if let media = activeMedia {
-                        Button {
-                            Task {
-                                await share.shareSingle(
-                                    model: model,
-                                    item: item,
-                                    media: media,
-                                    revision: draft.selectedRevision,
-                                    anchor: .detailToolbar
-                                )
+                if !inspectableMedia.isEmpty {
+                    Menu {
+                        if let media = activeMedia {
+                            Button {
+                                Task {
+                                    await share.shareSingle(
+                                        model: model,
+                                        item: item,
+                                        media: media,
+                                        revision: draft.selectedRevision,
+                                        anchor: .detailToolbar
+                                    )
+                                }
+                            } label: {
+                                Label("현재 첨부 공유", systemImage: "square.and.arrow.up")
                             }
-                        } label: {
-                            Label("현재 첨부 공유", systemImage: "square.and.arrow.up")
-                        }
-                        Button {
-                            Task {
-                                await share.saveToFiles(
-                                    model: model,
-                                    item: item,
-                                    media: media,
-                                    revision: draft.selectedRevision
-                                )
+                            Button {
+                                Task {
+                                    await share.saveToFiles(
+                                        model: model,
+                                        item: item,
+                                        media: media,
+                                        revision: draft.selectedRevision
+                                    )
+                                }
+                            } label: {
+                                Label("현재 첨부를 파일 탭에 보관", systemImage: "folder.badge.plus")
                             }
-                        } label: {
-                            Label("현재 첨부를 파일 탭에 보관", systemImage: "folder.badge.plus")
                         }
+                        if inspectableMedia.count > 1 {
+                            Divider()
+                            Button {
+                                Task {
+                                    await share.shareAll(
+                                        model: model,
+                                        item: item,
+                                        mediaList: inspectableMedia,
+                                        revision: draft.selectedRevision,
+                                        anchor: .detailToolbar
+                                    )
+                                }
+                            } label: {
+                                Label("모든 첨부 공유 (\(String(inspectableMedia.count))개)", systemImage: "square.and.arrow.up.on.square")
+                            }
+                        }
+                        if item.state != .withdrawn {
+                            Divider()
+                            Button(role: .destructive) {
+                                confirmsWithdraw = true
+                            } label: {
+                                Label("검토 취소", systemImage: "xmark.circle")
+                            }
+                        }
+                    } label: {
+                        Label("더 보기", systemImage: "ellipsis.circle")
                     }
-                    if inspectableMedia.count > 1 {
-                        Divider()
-                        Button {
-                            Task {
-                                await share.shareAll(
-                                    model: model,
-                                    item: item,
-                                    mediaList: inspectableMedia,
-                                    revision: draft.selectedRevision,
-                                    anchor: .detailToolbar
-                                )
-                            }
-                        } label: {
-                            Label("모든 첨부 공유 (\(String(inspectableMedia.count))개)", systemImage: "square.and.arrow.up.on.square")
-                        }
+                    .disabled(share.isBusy)
+                } else if item.state != .withdrawn {
+                    Button(role: .destructive) {
+                        confirmsWithdraw = true
+                    } label: {
+                        Label("검토 취소", systemImage: "xmark.circle")
                     }
-                } label: {
-                    Label("공유", systemImage: "square.and.arrow.up")
                 }
-                .disabled(share.isBusy)
 
-                if usesSideInspector {
+                if usesSideInspector && !inspectableMedia.isEmpty {
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             showsInspector.toggle()

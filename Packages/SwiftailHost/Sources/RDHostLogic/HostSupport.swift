@@ -70,7 +70,7 @@ public enum HostErrors {
         case "not_paired", "pair_code_invalid", "token_invalid", "agent_disabled", "origin_not_allowed", "node_login_mismatch", "forbidden",
              "account_join_off", "account_join_blocked", "account_mismatch": 403
         case "unsupported_media_type": 415
-        case "not_found", "build_not_found", "resource_not_found", "direct_off", "review_not_found", "stream_unavailable": 404
+        case "not_found", "build_not_found", "resource_not_found", "direct_off", "review_not_found", "stream_unavailable", "project_not_found": 404
         case "method_not_allowed": 405
         case "build_changed", "cable_required", "cable_device_mismatch", "cable_busy",
              "review_changed", "review_closed", "verification_incomplete", "draft_conflict", "conflict": 409
@@ -102,6 +102,7 @@ public enum HostErrors {
         "cable_device_mismatch": "이 기기의 USB 케이블 설치는 처음 설치한 iPhone에 묶여 있는데, 지금 케이블에는 다른 iPhone이 꽂혀 있습니다. iPhone을 바꿨다면 Mac 앱의 기기 목록에서 이 기기를 빼고 다시 페어링하세요.",
         "cable_busy": "이 iPhone에는 USB 케이블 설치가 이미 진행 중입니다. 끝난 뒤에 다시 설치하세요.",
         "review_not_found": "검토 항목이 없습니다.",
+        "project_not_found": "프로젝트를 찾을 수 없습니다.",
         "stream_unavailable": "적응형 스트림을 사용할 수 없는 미디어입니다.",
         "review_changed": "검토 항목이 바뀌었습니다. 새 수정본을 확인하고 다시 답하세요.",
         "review_closed": "이미 승인했거나 수정을 요청한 검토입니다.",

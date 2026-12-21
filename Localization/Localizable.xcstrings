@@ -57869,6 +57869,1070 @@
           }
         }
       }
+    },
+    "Mac 앱이 이 기능을 지원하지 않습니다. Mac 앱을 최신 버전으로 업데이트하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac app does not support this feature. Update the Mac app to the latest version."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macアプリはこの機能に対応していません。Macアプリを最新バージョンにアップデートしてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac App 不支持此功能。请将 Mac App 更新至最新版本。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac App 不支援此功能。請將 Mac App 更新至最新版本。"
+          }
+        }
+      }
+    },
+    "일부 빌드를 삭제하지 못했습니다: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not delete some builds: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部のビルドを削除できませんでした: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法删除部分构建：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法刪除部分建置：%@"
+          }
+        }
+      }
+    },
+    "앱과 모든 버전을 삭제할까요?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete app and all versions?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリとすべてのバージョンを削除しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要删除 App 及所有版本吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要刪除 App 及所有版本嗎？"
+          }
+        }
+      }
+    },
+    "모든 버전 삭제": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete All Versions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのバージョンを削除"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除所有版本"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除所有版本"
+          }
+        }
+      }
+    },
+    "%@의 배포된 모든 버전 %lld개(IPA)를 Mac에서 삭제합니다. 연결된 프로젝트와 원본 파일, iPhone에 설치된 앱은 유지됩니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deletes all %2$lld published versions (IPAs) of %1$@ from your Mac. The connected project, original files, and apps installed on iPhone are kept."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@の公開済み全%2$lldバージョン（IPA）をMacから削除します。接続済みプロジェクト、元のファイル、iPhoneにインストール済みのアプリは保持されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将从 Mac 删除 %1$@ 已发布的全部 %2$lld 个版本（IPA）。已连接的项目、原始文件以及 iPhone 上已安装的 App 将保留。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將從 Mac 刪除 %1$@ 已發布的全部 %2$lld 個版本（IPA）。已連接的專案、原始檔案以及 iPhone 上已安裝的 App 將保留。"
+          }
+        }
+      }
+    },
+    "이 앱을 받는 중인 iPhone의 전송이 중단됩니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Any in-progress transfer of this app to iPhone will be interrupted."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアプリを受信中のiPhoneへの転送は中断されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在向 iPhone 传输此 App 的任务将被中断。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在向 iPhone 傳輸此 App 的任務將會中斷。"
+          }
+        }
+      }
+    },
+    "프로젝트를 삭제할까요?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete project?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロジェクトを削除しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要删除项目吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要刪除專案嗎？"
+          }
+        }
+      }
+    },
+    "프로젝트 삭제": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Project"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロジェクトを削除"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除项目"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除專案"
+          }
+        }
+      }
+    },
+    "프로젝트 삭제…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Project…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロジェクトを削除…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除项目…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除專案…"
+          }
+        }
+      }
+    },
+    "%@: RemoteDebug 프로젝트 목록에서 삭제하고 Xcode 빌드를 더 가져오지 않습니다. 이미 게시된 빌드와 디스크의 프로젝트 파일은 그대로 둡니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: Removes this project from RemoteDebug and stops importing Xcode builds. Already published builds and project files on disk are kept."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@：RemoteDebugのプロジェクト一覧から削除し、Xcodeビルドの取り込みを停止します。公開済みビルドとディスク上のプロジェクトファイルはそのまま残ります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@：将从 RemoteDebug 项目列表中移除，并停止导入 Xcode 构建。已发布的构建和磁盘上的项目文件保持不变。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@：將從 RemoteDebug 專案列表中移除，並停止匯入 Xcode 建置。已發布的建置和磁碟上的專案檔案維持不變。"
+          }
+        }
+      }
+    },
+    "앱과 모든 버전 삭제(%lld개)…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete App & All Versions (%lld)…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリと全バージョンを削除（%lld件）…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除 App 及所有版本（%lld个）…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除 App 及所有版本（%lld個）…"
+          }
+        }
+      }
+    },
+    "이 검토 요청을 취소할까요?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel this review request?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このレビューリクエストをキャンセルしますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要取消此审核请求吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要取消此審核請求嗎？"
+          }
+        }
+      }
+    },
+    "검토 취소": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel Review"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "レビューをキャンセル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消审核"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消審核"
+          }
+        }
+      }
+    },
+    "검토 취소…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel Review…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "レビューをキャンセル…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消审核…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消審核…"
+          }
+        }
+      }
+    },
+    "'%@' 요청을 취소합니다. iPhone·iPad 목록에서 제거되고 더 이상 답을 받지 않습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancels '%@'. It will be removed from iPhone and iPad lists and will no longer accept responses."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」をキャンセルします。iPhone・iPadの一覧から削除され、回答を受け付けなくなります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将取消“%@”。该请求会从 iPhone 和 iPad 列表中移除，且不再接收回复。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將取消「%@」。該請求會從 iPhone 與 iPad 列表中移除，且不再接收回覆。"
+          }
+        }
+      }
+    },
+    "'%@' 요청을 취소합니다. 목록에서 제거되고 더 이상 답을 받지 않습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancels '%@'. It will be removed from the list and will no longer accept responses."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」をキャンセルします。一覧から削除され、回答を受け付けなくなります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将取消“%@”。该请求会从列表中移除，且不再接收回复。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將取消「%@」。該請求會從列表中移除，且不再接收回覆。"
+          }
+        }
+      }
+    },
+    "iPhone·iPad 목록에서 빼고 답을 받지 않습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removes from iPhone and iPad lists and stops accepting responses."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone・iPadの一覧から外し、回答を受け付けないようにします。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 iPhone 和 iPad 列表中移除并停止接收回复。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從 iPhone 與 iPad 列表中移除並停止接收回覆。"
+          }
+        }
+      }
+    },
+    "이 버전 삭제": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete This Version"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このバージョンを削除"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除此版本"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除此版本"
+          }
+        }
+      }
+    },
+    "최신 버전 삭제": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Latest Version"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最新バージョンを削除"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除最新版本"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除最新版本"
+          }
+        }
+      }
+    },
+    "앱과 모든 버전 삭제 (%@개)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete App & All Versions (%@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリと全バージョンを削除（%@件）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除 App 及所有版本（%@个）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除 App 及所有版本（%@個）"
+          }
+        }
+      }
+    },
+    "이 버전을 Mac에서 삭제할까요?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this version from Mac?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このバージョンをMacから削除しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要从 Mac 删除此版本吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要從 Mac 刪除此版本嗎？"
+          }
+        }
+      }
+    },
+    "앱과 모든 버전을 Mac에서 삭제할까요?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete app and all versions from Mac?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリとすべてのバージョンをMacから削除しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要从 Mac 删除 App 及所有版本吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要從 Mac 刪除 App 及所有版本嗎？"
+          }
+        }
+      }
+    },
+    "%@ %@ (%@)의 배포용 IPA를 Mac에서 삭제합니다. 이 기기에 설치된 앱은 유지됩니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deletes the published IPA for %@ %@ (%@) from Mac. The app installed on this device is kept."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %@（%@）の配布用IPAをMacから削除します。このデバイスにインストール済みのアプリは保持されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将从 Mac 删除 %@ %@（%@）的分发 IPA。此设备上已安装的 App 将保留。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將從 Mac 刪除 %@ %@（%@）的分發 IPA。此裝置上已安裝的 App 將保留。"
+          }
+        }
+      }
+    },
+    "%@의 배포된 모든 버전 %@개(IPA)를 Mac에서 삭제합니다. 연결된 프로젝트와 이 기기에 설치된 앱은 유지됩니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deletes all %2$@ published versions (IPAs) of %1$@ from Mac. The connected project and the app installed on this device are kept."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@の公開済み全%2$@バージョン（IPA）をMacから削除します。接続済みプロジェクトとこのデバイスにインストール済みのアプリは保持されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将从 Mac 删除 %1$@ 已发布的全部 %2$@ 个版本（IPA）。已连接的项目和此设备上已安装的 App 将保留。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將從 Mac 刪除 %1$@ 已發布的全部 %2$@ 個版本（IPA）。已連接的專案與此裝置上已安裝的 App 將保留。"
+          }
+        }
+      }
+    },
+    "빌드 삭제": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Build"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ビルドを削除"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除构建"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除建置"
+          }
+        }
+      }
+    },
+    "Mac에서 삭제": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete from Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macから削除"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 Mac 删除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從 Mac 刪除"
+          }
+        }
+      }
+    },
+    "Mac 공유 목록에서 삭제할까요?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete from Mac shared list?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macの共有リストから削除しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要从 Mac 共享列表中删除吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要從 Mac 共享列表中刪除嗎？"
+          }
+        }
+      }
+    },
+    "항목 %@개를 Mac 공유 목록에서 삭제할까요?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete %@ items from Mac shared list?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@件の項目をMacの共有リストから削除しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要从 Mac 共享列表中删除 %@ 个项目吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要從 Mac 共享列表中刪除 %@ 個項目嗎？"
+          }
+        }
+      }
+    },
+    "'%@' 항목을 Mac의 공유 목록에서 삭제합니다. Mac의 원본 파일과 이 기기에 이미 받아 둔 사본은 유지됩니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removes '%@' from your Mac's shared list. The original file on Mac and any copy already downloaded to this device are kept."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」をMacの共有リストから削除します。Mac上の元のファイルと、このデバイスに保存済みのコピーは保持されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将从 Mac 共享列表中移除“%@”。Mac 上的原始文件和此设备上已下载的副本将保留。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將從 Mac 共享列表中移除「%@」。Mac 上的原始檔案與此裝置上已下載的副本將保留。"
+          }
+        }
+      }
+    },
+    "선택한 %@개 항목을 Mac의 공유 목록에서 삭제합니다. Mac의 원본 파일과 이 기기에 이미 받아 둔 사본은 유지됩니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removes %@ selected items from your Mac's shared list. Original files on Mac and copies already downloaded to this device are kept."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択した%@件をMacの共有リストから削除します。Mac上の元のファイルと、このデバイスに保存済みのコピーは保持されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将从 Mac 共享列表中移除所选的 %@ 个项目。Mac 上的原始文件和此设备上已下载的副本将保留。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將從 Mac 共享列表中移除所選的 %@ 個項目。Mac 上的原始檔案與此裝置上已下載的副本將保留。"
+          }
+        }
+      }
+    },
+    "'%@' 링크를 Mac의 공유 목록에서 삭제합니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removes the link '%@' from your Mac's shared list."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンク「%@」をMacの共有リストから削除します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将从 Mac 共享列表中移除链接“%@”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將從 Mac 共享列表中移除連結「%@」。"
+          }
+        }
+      }
+    },
+    "파일 삭제": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete File"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルを削除"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除文件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除檔案"
+          }
+        }
+      }
+    },
+    "연결된 프로젝트": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected Projects"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続済みプロジェクト"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已连接的项目"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已連接的專案"
+          }
+        }
+      }
+    },
+    "프로젝트 목록을 받는 중": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading projects"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロジェクト一覧を読み込み中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载项目列表"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在載入專案列表"
+          }
+        }
+      }
+    },
+    "연결된 프로젝트가 없습니다": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Connected Projects"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続済みプロジェクトがありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有已连接的项目"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有已連接的專案"
+          }
+        }
+      }
+    },
+    "Mac 앱에서 연결한 Xcode 프로젝트가 여기에 나타납니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xcode projects connected in the Mac app appear here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macアプリで接続したXcodeプロジェクトがここに表示されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Mac App 中连接的 Xcode 项目会显示在这里。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Mac App 中連接的 Xcode 專案會顯示在這裡。"
+          }
+        }
+      }
+    },
+    "프로젝트를 삭제하면 Mac의 RemoteDebug 목록에서만 빠집니다. 디스크의 원본 폴더와 게시된 빌드는 유지됩니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleting a project only removes it from RemoteDebug on your Mac. The original folder on disk and published builds are kept."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロジェクトを削除してもMacのRemoteDebug一覧から外れるだけです。ディスク上の元のフォルダと公開済みビルドは保持されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除项目只会将其从 Mac 的 RemoteDebug 列表中移除。磁盘上的原始文件夹和已发布的构建将保留。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除專案只會將其從 Mac 的 RemoteDebug 列表中移除。磁碟上的原始資料夾與已發布的建置將保留。"
+          }
+        }
+      }
+    },
+    "%@: Mac의 RemoteDebug 프로젝트 목록에서 삭제합니다. 디스크의 원본 폴더와 게시된 빌드는 그대로 둡니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: Removes this project from RemoteDebug on your Mac. The original folder on disk and published builds are kept."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@：MacのRemoteDebugプロジェクト一覧から削除します。ディスク上の元のフォルダと公開済みビルドはそのまま残ります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@：将从 Mac 的 RemoteDebug 项目列表中移除。磁盘上的原始文件夹和已发布的构建保持不变。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@：將從 Mac 的 RemoteDebug 專案列表中移除。磁碟上的原始資料夾與已發布的建置維持不變。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

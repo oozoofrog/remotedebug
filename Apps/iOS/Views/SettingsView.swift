@@ -86,6 +86,11 @@ struct SettingsView: View {
                     Text(host.fqdn).textSelection(.enabled)
                 }
                 LabeledContent("페어링한 날", value: host.pairedAt.formatted(date: .abbreviated, time: .shortened))
+                NavigationLink {
+                    RemoteProjectsView(projects: state.remoteProjects, actions: actions)
+                } label: {
+                    Label("연결된 프로젝트", systemImage: "folder.badge.gearshape")
+                }
                 Button("이 Mac 잊기", role: .destructive) { confirmsForget = true }
             } else {
                 Text("페어링한 Mac이 없습니다.")
@@ -539,5 +544,105 @@ struct LogListView: View {
         }
         .navigationTitle("최근 로그")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Mac에 연결된 Xcode 프로젝트 목록을 보고 별도로 삭제한다.
+struct RemoteProjectsView: View {
+    var projects: [RemoteProjectSummary]
+    var actions: SettingsActions
+
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    @State private var projectToDelete: RemoteProjectSummary?
+
+    var body: some View {
+        List {
+            if let errorMessage {
+                Section {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+            }
+            if isLoading && projects.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("프로젝트 목록을 받는 중")
+                }
+            } else if projects.isEmpty {
+                ContentUnavailableView("연결된 프로젝트가 없습니다", systemImage: "folder",
+                                       description: Text("Mac 앱에서 연결한 Xcode 프로젝트가 여기에 나타납니다."))
+            } else {
+                Section {
+                    ForEach(projects) { project in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(project.name).font(.headline)
+                            Text(project.container)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                projectToDelete = project
+                            } label: {
+                                Label("프로젝트 삭제", systemImage: "trash")
+                            }
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                projectToDelete = project
+                            } label: {
+                                Label("프로젝트 삭제", systemImage: "trash")
+                            }
+                        }
+                    }
+                } footer: {
+                    Text("프로젝트를 삭제하면 Mac의 RemoteDebug 목록에서만 빠집니다. 디스크의 원본 폴더와 게시된 빌드는 유지됩니다.")
+                }
+            }
+        }
+        .navigationTitle("연결된 프로젝트")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await reload() }
+                } label: {
+                    if isLoading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("새로고침", systemImage: "arrow.clockwise")
+                    }
+                }
+                .disabled(isLoading)
+            }
+        }
+        .task { await reload() }
+        .confirmationDialog(
+            "프로젝트를 삭제할까요?",
+            isPresented: Binding(get: { projectToDelete != nil }, set: { if !$0 { projectToDelete = nil } }),
+            titleVisibility: .visible,
+            presenting: projectToDelete
+        ) { project in
+            Button("프로젝트 삭제", role: .destructive) {
+                Task {
+                    if let message = await actions.deleteRemoteProject(project.id) {
+                        errorMessage = message
+                    }
+                }
+            }
+            Button("취소", role: .cancel) {}
+        } message: { project in
+            Text("\(project.name): Mac의 RemoteDebug 프로젝트 목록에서 삭제합니다. 디스크의 원본 폴더와 게시된 빌드는 그대로 둡니다.")
+        }
+    }
+
+    private func reload() async {
+        isLoading = true
+        errorMessage = await actions.refreshRemoteProjects()
+        isLoading = false
     }
 }

@@ -114,6 +114,7 @@ public final class SwiftailHostCore: HostCore, Sendable {
         var lastRun = 0
         /// 대리 승인 통로(issue #1). 다음 실행의 로직에도 붙인다.
         var delegatedPairing: (any DelegatedPairingHandler)?
+        var remoteManagement: (any RemoteManagementHandler)?
     }
 
     private let layout: Layout
@@ -247,11 +248,12 @@ public final class SwiftailHostCore: HostCore, Sendable {
         let session = Session(run: run, config: config, logic: logic, node: layer, log: log, stateDirectory: stateDirectory,
                               directDirectory: directDirectory)
         sessionInfo.withLock { $0 = infoBox }
-        let handler = shared.withLock { value -> (any DelegatedPairingHandler)? in
+        let (handler, remoteHandler) = shared.withLock { value -> ((any DelegatedPairingHandler)?, (any RemoteManagementHandler)?) in
             value.session = session
-            return value.delegatedPairing
+            return (value.delegatedPairing, value.remoteManagement)
         }
         logic.setDelegatedPairingHandler(handler)
+        logic.setRemoteManagementHandler(remoteHandler)
         OfficialTailscaleServer.shared.attach(logic)
         log.line("info: 시작: Swiftail 노드(\(config.listenTLS ? "TLS" : "평문") \(config.port))")
 
@@ -460,6 +462,18 @@ public final class SwiftailHostCore: HostCore, Sendable {
 
     public func setDelegatedPairingBridge(_ bridge: DelegatedPairingBridge?) async {
         await setDelegatedPairingHandler(bridge.map(DelegatedPairingAdapter.init))
+    }
+
+    public func setRemoteManagementHandler(_ handler: (any RemoteManagementHandler)?) async {
+        let session = shared.withLock { value -> Session? in
+            value.remoteManagement = handler
+            return value.session
+        }
+        session?.logic.setRemoteManagementHandler(handler)
+    }
+
+    public func setRemoteManagementBridge(_ bridge: RemoteManagementBridge?) async {
+        await setRemoteManagementHandler(bridge.map(RemoteManagementAdapter.init))
     }
 
     public func openPairing(ttlSeconds: Int) async throws -> PairingCode {
@@ -1171,6 +1185,47 @@ struct DelegatedPairingAdapter: DelegatedPairingHandler {
         case .opened(let link, let expiresAt, let id): .opened(link: link, expiresAt: expiresAt, issuedByDeviceId: id)
         case .forbidden: .forbidden
         case .notRunning(let message): .notRunning(message)
+        case .failed(let message): .failed(message)
+        }
+    }
+}
+
+/// MacHostKit의 원격 관리 통로를 RDHostLogic의 처리기로 바꾼다.
+struct RemoteManagementAdapter: RemoteManagementHandler {
+    let bridge: RemoteManagementBridge
+
+    func withdrawReview(id: String) async -> RemoteManagementResult {
+        map(await bridge.withdrawReview(id))
+    }
+
+    func deleteResource(id: String) async -> RemoteManagementResult {
+        map(await bridge.deleteResource(id))
+    }
+
+    func deleteBuild(id: String) async -> RemoteManagementResult {
+        map(await bridge.deleteBuild(id))
+    }
+
+    func deleteApp(bundleID: String) async -> RemoteAppDeleteResult {
+        switch await bridge.deleteApp(bundleID) {
+        case .deleted(let ids): .deleted(ids)
+        case .notFound: .notFound
+        case .failed(let message): .failed(message)
+        }
+    }
+
+    func listProjects() async -> [RemoteProjectSummary] {
+        await bridge.listProjects()
+    }
+
+    func deleteProject(id: String) async -> RemoteManagementResult {
+        map(await bridge.deleteProject(id))
+    }
+
+    private func map(_ outcome: RemoteManagementOutcome) -> RemoteManagementResult {
+        switch outcome {
+        case .ok: .ok
+        case .notFound: .notFound
         case .failed(let message): .failed(message)
         }
     }

@@ -583,7 +583,8 @@ struct RootView: View {
             directLink: model.directLink,
             vpnOwner: tunnel.vpnHolder,
             speedTest: model.speedTestPhase,
-            canRunSpeedTest: model.host != nil && model.canReachHost
+            canRunSpeedTest: model.host != nil && model.canReachHost,
+            remoteProjects: model.remoteProjects
         )
     }
 
@@ -644,7 +645,9 @@ struct RootView: View {
             },
             cancelSpeedTest: {
                 model.cancelSpeedTest()
-            }
+            },
+            refreshRemoteProjects: { await model.refreshRemoteProjects() },
+            deleteRemoteProject: { await model.deleteRemoteProject($0) }
         )
     }
 
@@ -927,6 +930,9 @@ struct RootView: View {
             downloadFile: { model.download($0) },
             cancelDownload: { model.cancelDownload($0) },
             deleteReceivedFile: { model.deleteReceivedFile($0) },
+            deleteSharedResource: { await model.deleteSharedResource($0) },
+            deleteBuild: { await model.deleteBuild($0) },
+            deleteApp: { await model.deleteApp(bundleID: $0) },
             refreshAgent: { await model.refreshAgent() },
             sendAgentRequest: { await model.sendAgentRequest($0) },
             cancelAgentRequest: { await model.cancelAgentRequest($0) },

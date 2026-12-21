@@ -47,6 +47,7 @@ struct AppsView: View {
     @State private var choosingFolder = false
     @State private var choosingProject = false
     @State private var buildToDelete: LibraryBuild?
+    @State private var appToDelete: AppBuildGroup<LibraryBuild>?
     @State private var projectToRemove: ConnectedProject?
     @State private var buildToInspect: LibraryBuild?
     @State private var showingAgentInstall = false
@@ -165,14 +166,32 @@ struct AppsView: View {
             Text(verbatim: detail + warning)
         }
         .confirmationDialog(
-            "연결을 해제할까요?",
+            "앱과 모든 버전을 삭제할까요?",
+            isPresented: Binding(get: { appToDelete != nil }, set: { if !$0 { appToDelete = nil } }),
+            presenting: appToDelete
+        ) { group in
+            Button("모든 버전 삭제", role: .destructive) {
+                Task { _ = await model.unpublishApp(bundleID: group.bundleId) }
+            }
+            Button("돌아가기", role: .cancel) {}
+        } message: { group in
+            let all = [group.latest] + group.older
+            let d = group.latest.descriptor
+            let ids = Set(all.map(\.id))
+            let detail = String(localized: "\(d.displayName)의 배포된 모든 버전 \(all.count)개(IPA)를 Mac에서 삭제합니다. 연결된 프로젝트와 원본 파일, iPhone에 설치된 앱은 유지됩니다.")
+            let downloading = model.installsInProgress.contains { ids.contains($0.buildId) }
+            let warning = downloading ? "\n" + String(localized: "이 앱을 받는 중인 iPhone의 전송이 중단됩니다.") : ""
+            Text(verbatim: detail + warning)
+        }
+        .confirmationDialog(
+            "프로젝트를 삭제할까요?",
             isPresented: Binding(get: { projectToRemove != nil }, set: { if !$0 { projectToRemove = nil } }),
             presenting: projectToRemove
         ) { project in
-            Button("연결 해제", role: .destructive) { projects?.remove(project) }
+            Button("프로젝트 삭제", role: .destructive) { projects?.remove(project) }
             Button("돌아가기", role: .cancel) {}
         } message: { project in
-            Text("\(project.name): 목록에서 빠지고 Xcode 빌드를 더 가져오지 않습니다. 이미 게시된 빌드와 프로젝트 파일은 그대로 둡니다.")
+            Text("\(project.name): RemoteDebug 프로젝트 목록에서 삭제하고 Xcode 빌드를 더 가져오지 않습니다. 이미 게시된 빌드와 디스크의 프로젝트 파일은 그대로 둡니다.")
         }
         .sheet(item: $buildToInspect) { build in
             BuildInfoSheet(build: build, project: projects?.owner(sourcePath: build.sourcePath, bundleId: build.descriptor.bundleId))
@@ -260,6 +279,7 @@ struct AppsView: View {
                             expanded: entry.group.map { expandedApps.contains($0.bundleId) } ?? false,
                             toggleOlder: { if let id = entry.group?.bundleId { expandedApps.formSymmetricDifference([id]) } },
                             deleteBuild: { buildToDelete = $0 },
+                            deleteApp: { appToDelete = $0 },
                             showInfo: { buildToInspect = $0 },
                             removeProject: { projectToRemove = $0 },
                             connectAgents: connectAgents)

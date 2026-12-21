@@ -49,6 +49,7 @@ extension HostLogic {
         case ["v1", "agent", "requests"]: name = "agentRequest"; methods = ["POST"]
         case ["v1", "resources"]: name = "resources"
         case ["v1", "reviews"]: name = "reviews"
+        case ["v1", "projects"]: name = "projects"
         case ["v1", "speedtest"]: name = "speedtest"; methods = ["GET", "POST"]
         case ["v1", "pair-requests"]: name = "pairRequests"
         case ["v1", "pair-offers"]: name = "pairOffers"; methods = ["POST"]
@@ -58,13 +59,18 @@ extension HostLogic {
         case ["v1", "direct", "enroll"] where isTailnetNative: name = "enroll"; methods = ["POST"]
         case ["v1", "devices", "self", "nodes"] where isTailnetNative: name = "linkNode"; methods = ["POST"]
         default:
-            if path.count == 3 && path[0] == "v1" && path[1] == "resources" { name = "resource"; parameter = path[2] }
+            if path.count == 3 && path[0] == "v1" && path[1] == "resources" { name = "resource"; parameter = path[2]; methods = ["GET", "DELETE"] }
+            else if path.count == 3 && path[0] == "v1" && path[1] == "builds" { name = "buildDelete"; parameter = path[2]; methods = ["DELETE"] }
+            else if path.count == 3 && path[0] == "v1" && path[1] == "apps" { name = "appDelete"; parameter = path[2]; methods = ["DELETE"] }
+            else if path.count == 3 && path[0] == "v1" && path[1] == "projects" { name = "projectDelete"; parameter = path[2]; methods = ["DELETE"] }
             // 검토 요청(addenda U): 두 리스너 모두 받는다.
             else if path.count == 3 && path[0] == "v1" && path[1] == "reviews" { name = "review"; parameter = path[2] }
             else if path.count == 4 && path[0] == "v1" && path[1] == "pair-requests" && path[3] == "decide" {
                 name = "pairRequestDecide"; parameter = path[2]; methods = ["POST"]
             } else if path.count == 4 && path[0] == "v1" && path[1] == "reviews" && path[3] == "decision" {
                 name = "reviewDecision"; parameter = path[2]; methods = ["POST"]
+            } else if path.count == 4 && path[0] == "v1" && path[1] == "reviews" && path[3] == "withdraw" {
+                name = "reviewWithdraw"; parameter = path[2]; methods = ["POST"]
             } else if path.count == 4 && path[0] == "v1" && path[1] == "reviews" && path[3] == "draft" {
                 name = "reviewDraft"; parameter = path[2]; methods = ["PUT"]
             } else if path.count == 5 && path[0] == "v1" && path[1] == "reviews" && path[3] == "media" {
@@ -234,6 +240,18 @@ extension HostLogic {
         }
         if isDelegatedPairing {
             return withProtocol(await handleDelegatedPairing(route, peer: peer, rawBody: rawBody, request: request, callerStableID: callerStableID))
+        }
+        let remoteRoute: Route? = {
+            if route.name == "resource" && request.method == "DELETE" {
+                return Route(name: "resourceDelete", parameter: route.parameter, methods: ["DELETE"])
+            }
+            if ["reviewWithdraw", "buildDelete", "appDelete", "projects", "projectDelete"].contains(route.name) {
+                return route
+            }
+            return nil
+        }()
+        if let remoteRoute {
+            return withProtocol(await handleRemoteManagement(remoteRoute, peer: peer, path: hostPercentDecode(rawPath) ?? rawPath))
         }
         var verifiedBuild: UUID?
         if route.name == "createSession" || route.name == "cableInstall" {

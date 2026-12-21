@@ -89,6 +89,48 @@ public protocol HostCore: Sendable {
     /// 이미 페어링한 기기가 다른 기기의 페어링 요청을 보고 답하는 통로(대리 승인, issue #1). nil이면 뗀다.
     /// 코어는 이 값을 들고 있다가 다음 `start`에도 다시 붙인다.
     func setDelegatedPairingBridge(_ bridge: DelegatedPairingBridge?) async
+    /// iPhone·iPad에서 Mac의 검토 취소·파일 삭제·빌드/앱 삭제·프로젝트 조회/삭제를 실행하는 통로.
+    func setRemoteManagementBridge(_ bridge: RemoteManagementBridge?) async
+}
+
+/// 원격 삭제·취소 결과(RDHostLogic `RemoteManagementResult`와 같은 모양).
+public enum RemoteManagementOutcome: Sendable, Equatable {
+    case ok
+    case notFound
+    case failed(String)
+}
+
+/// 원격 앱 전체 삭제 결과(RDHostLogic `RemoteAppDeleteResult`와 같은 모양).
+public enum RemoteAppDeleteOutcome: Sendable, Equatable {
+    case deleted([String])
+    case notFound
+    case failed(String)
+}
+
+/// iPhone·iPad 원격 관리 통로. 모델이 만들어 코어에 넘긴다.
+public struct RemoteManagementBridge: Sendable {
+    public var withdrawReview: @Sendable (_ id: String) async -> RemoteManagementOutcome
+    public var deleteResource: @Sendable (_ id: String) async -> RemoteManagementOutcome
+    public var deleteBuild: @Sendable (_ id: String) async -> RemoteManagementOutcome
+    public var deleteApp: @Sendable (_ bundleID: String) async -> RemoteAppDeleteOutcome
+    public var listProjects: @Sendable () async -> [RemoteProjectSummary]
+    public var deleteProject: @Sendable (_ id: String) async -> RemoteManagementOutcome
+
+    public init(
+        withdrawReview: @escaping @Sendable (_ id: String) async -> RemoteManagementOutcome,
+        deleteResource: @escaping @Sendable (_ id: String) async -> RemoteManagementOutcome,
+        deleteBuild: @escaping @Sendable (_ id: String) async -> RemoteManagementOutcome,
+        deleteApp: @escaping @Sendable (_ bundleID: String) async -> RemoteAppDeleteOutcome,
+        listProjects: @escaping @Sendable () async -> [RemoteProjectSummary] = { [] },
+        deleteProject: @escaping @Sendable (_ id: String) async -> RemoteManagementOutcome = { _ in .notFound }
+    ) {
+        self.withdrawReview = withdrawReview
+        self.deleteResource = deleteResource
+        self.deleteBuild = deleteBuild
+        self.deleteApp = deleteApp
+        self.listProjects = listProjects
+        self.deleteProject = deleteProject
+    }
 }
 
 /// 대리 승인 결정의 결과. 코어의 HTTP 응답 코드로 옮겨진다(RDHostLogic `DelegatedPairingDecisionResult`와 같은 모양).
@@ -175,4 +217,5 @@ extension HostCore {
     public func setAccountJoin(_ policy: AccountJoinPolicy) async throws {}
     public func logOut(_ config: CoreConfig) async {}
     public func setDelegatedPairingBridge(_ bridge: DelegatedPairingBridge?) async {}
+    public func setRemoteManagementBridge(_ bridge: RemoteManagementBridge?) async {}
 }

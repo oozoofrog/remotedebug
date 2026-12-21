@@ -238,6 +238,8 @@ public final class ClientModel {
     /// 사용자가 확인해야 시작하는 페어링: 앱 밖에서 열린 링크, 이미 페어링한 Mac이나 진행 중인 페어링과 다른 Mac.
     public private(set) var pendingConfirmation: PairingConfirmation?
     public private(set) var builds: [BuildDescriptor] = []
+    /// Mac에 연결된 프로젝트 목록(`GET /v1/projects`).
+    public private(set) var remoteProjects: [RemoteProjectSummary] = []
     /// 빌드 목록을 마지막으로 받은 시각. 아직 받지 못했으면 `nil`.
     public private(set) var buildsLoadedAt: Date?
     /// 마지막 새로고침의 실패 안내. 성공하면 `nil`.
@@ -1921,6 +1923,7 @@ public final class ClientModel {
         agentError = nil
         builds = []
         buildsLoadedAt = nil
+        remoteProjects = []
         activeRefresh?.task.cancel()
         activeRefresh = nil
         isRefreshing = false
@@ -3332,6 +3335,186 @@ extension ClientModel {
     }
 
     public func clearReviewOutboxFailure(_ reviewID: String) { reviewOutboxFailures[reviewID] = nil }
+
+    // MARK: 원격 취소·삭제(검토·파일·빌드·앱·프로젝트)
+
+    private nonisolated static let remoteManagementUnsupportedMessage = String(localized: "Mac 앱이 이 기능을 지원하지 않습니다. Mac 앱을 최신 버전으로 업데이트하세요.")
+    private nonisolated static let notPairedMessage = String(localized: "페어링한 Mac이 없습니다.")
+
+    /// Mac의 검토 요청을 취소(철회)하고 목록에서 제거한다. 성공하면 `nil`, 실패하면 안내 문구.
+    public func withdrawReview(_ reviewID: String) async -> String? {
+        guard let current = host else { return Self.notPairedMessage }
+        let generation = hostGeneration
+        do {
+            try await viaHost(current, tunnel: { await connectedForTransfer() }) { api in
+                try await api.withdrawReview(id: reviewID)
+            }
+            guard generation == hostGeneration else { return nil }
+            reviews.removeAll { $0.id == reviewID }
+            removeFromOutbox(reviewID: reviewID)
+            removeDraftFromOutbox(reviewID: reviewID, hostID: current.hostId)
+            listCache.clear()
+            log(.info, "review", "검토 요청 취소: \(reviewID)")
+            return nil
+        } catch let error as HostAPIError where error.code == "review_not_found" {
+            guard generation == hostGeneration else { return nil }
+            reviews.removeAll { $0.id == reviewID }
+            removeFromOutbox(reviewID: reviewID)
+            removeDraftFromOutbox(reviewID: reviewID, hostID: current.hostId)
+            listCache.clear()
+            return nil
+        } catch let error as HostAPIError where error.code == "not_found" || error.code == "method_not_allowed" {
+            return Self.remoteManagementUnsupportedMessage
+        } catch is VPNNotConnected {
+            return Self.vpnNotConnectedMessage(for: tunnel)
+        } catch {
+            return Self.message(for: error)
+        }
+    }
+
+    /// Mac의 공유 목록에서 파일·링크 하나를 삭제한다. 성공하면 `nil`, 실패하면 안내 문구.
+    public func deleteSharedResource(_ resourceID: String) async -> String? {
+        guard let current = host else { return Self.notPairedMessage }
+        let generation = hostGeneration
+        do {
+            try await viaHost(current, tunnel: { await connectedForTransfer() }) { api in
+                try await api.deleteResource(id: resourceID)
+            }
+            guard generation == hostGeneration else { return nil }
+            resources.removeAll { $0.id == resourceID }
+            if let loadedAt = resourcesLoadedAt {
+                resourceSnapshots.save(ResourceSnapshot(hostID: current.hostId, resources: resources, loadedAt: loadedAt))
+            }
+            listCache.clear()
+            log(.info, "files", "Mac 공유 파일 삭제: \(resourceID)")
+            return nil
+        } catch let error as HostAPIError where error.code == "resource_not_found" {
+            guard generation == hostGeneration else { return nil }
+            resources.removeAll { $0.id == resourceID }
+            if let loadedAt = resourcesLoadedAt {
+                resourceSnapshots.save(ResourceSnapshot(hostID: current.hostId, resources: resources, loadedAt: loadedAt))
+            }
+            listCache.clear()
+            return nil
+        } catch let error as HostAPIError where error.code == "not_found" || error.code == "method_not_allowed" {
+            return Self.remoteManagementUnsupportedMessage
+        } catch is VPNNotConnected {
+            return Self.vpnNotConnectedMessage(for: tunnel)
+        } catch {
+            return Self.message(for: error)
+        }
+    }
+
+    /// Mac의 게시 목록에서 빌드 하나를 삭제한다. 성공하면 `nil`, 실패하면 안내 문구.
+    public func deleteBuild(_ buildID: String) async -> String? {
+        guard let current = host else { return Self.notPairedMessage }
+        let generation = hostGeneration
+        do {
+            try await viaHost(current, tunnel: { await connectedForTransfer() }) { api in
+                try await api.deleteBuild(id: buildID)
+            }
+            guard generation == hostGeneration else { return nil }
+            removeDeletedBuilds(Set([buildID]))
+            listCache.clear()
+            log(.info, "install", "Mac 빌드 삭제: \(buildID)")
+            return nil
+        } catch let error as HostAPIError where error.code == "build_not_found" {
+            guard generation == hostGeneration else { return nil }
+            removeDeletedBuilds(Set([buildID]))
+            listCache.clear()
+            return nil
+        } catch let error as HostAPIError where error.code == "not_found" || error.code == "method_not_allowed" {
+            return Self.remoteManagementUnsupportedMessage
+        } catch is VPNNotConnected {
+            return Self.vpnNotConnectedMessage(for: tunnel)
+        } catch {
+            return Self.message(for: error)
+        }
+    }
+
+    /// Mac의 게시 목록에서 한 앱(번들 ID)의 모든 버전을 삭제한다. 성공하면 `nil`, 실패하면 안내 문구.
+    public func deleteApp(bundleID: String) async -> String? {
+        guard let current = host else { return Self.notPairedMessage }
+        let generation = hostGeneration
+        do {
+            let deleted = try await viaHost(current, tunnel: { await connectedForTransfer() }) { api in
+                try await api.deleteApp(bundleID: bundleID)
+            }
+            guard generation == hostGeneration else { return nil }
+            let matching = Set(builds.filter { $0.bundleId == bundleID }.map(\.id)).union(deleted)
+            removeDeletedBuilds(matching)
+            listCache.clear()
+            log(.info, "install", "Mac 앱 모든 버전 삭제: \(bundleID) (\(deleted.count)개)")
+            return nil
+        } catch let error as HostAPIError where error.code == "build_not_found" {
+            guard generation == hostGeneration else { return nil }
+            let matching = Set(builds.filter { $0.bundleId == bundleID }.map(\.id))
+            removeDeletedBuilds(matching)
+            listCache.clear()
+            return nil
+        } catch let error as HostAPIError where error.code == "not_found" || error.code == "method_not_allowed" {
+            return Self.remoteManagementUnsupportedMessage
+        } catch is VPNNotConnected {
+            return Self.vpnNotConnectedMessage(for: tunnel)
+        } catch {
+            return Self.message(for: error)
+        }
+    }
+
+    /// Mac에 연결된 프로젝트 목록을 받아 온다. 성공하면 `nil`, 실패하면 안내 문구.
+    public func refreshRemoteProjects() async -> String? {
+        guard let current = host else { return Self.notPairedMessage }
+        let generation = hostGeneration
+        do {
+            let list = try await viaHost(current, tunnel: { await connectedForTransfer() }) { api in
+                try await api.projects()
+            }
+            guard generation == hostGeneration else { return nil }
+            remoteProjects = list
+            return nil
+        } catch let error as HostAPIError where error.code == "not_found" || error.code == "method_not_allowed" {
+            return Self.remoteManagementUnsupportedMessage
+        } catch is VPNNotConnected {
+            return Self.vpnNotConnectedMessage(for: tunnel)
+        } catch {
+            return Self.message(for: error)
+        }
+    }
+
+    /// Mac의 RemoteDebug 프로젝트 목록에서 프로젝트 하나를 삭제한다. 성공하면 `nil`, 실패하면 안내 문구.
+    public func deleteRemoteProject(_ projectID: String) async -> String? {
+        guard let current = host else { return Self.notPairedMessage }
+        let generation = hostGeneration
+        do {
+            try await viaHost(current, tunnel: { await connectedForTransfer() }) { api in
+                try await api.deleteProject(id: projectID)
+            }
+            guard generation == hostGeneration else { return nil }
+            remoteProjects.removeAll { $0.id == projectID }
+            log(.info, "host", "Mac 프로젝트 삭제: \(projectID)")
+            return nil
+        } catch let error as HostAPIError where error.code == "project_not_found" {
+            guard generation == hostGeneration else { return nil }
+            remoteProjects.removeAll { $0.id == projectID }
+            return nil
+        } catch let error as HostAPIError where error.code == "not_found" || error.code == "method_not_allowed" {
+            return Self.remoteManagementUnsupportedMessage
+        } catch is VPNNotConnected {
+            return Self.vpnNotConnectedMessage(for: tunnel)
+        } catch {
+            return Self.message(for: error)
+        }
+    }
+
+    private func removeDeletedBuilds(_ ids: Set<String>) {
+        builds.removeAll { ids.contains($0.id) }
+        for id in ids {
+            installTasks[id]?.task.cancel()
+            installTasks[id] = nil
+            activeSessions[id] = nil
+            installs[id] = nil
+        }
+    }
     public func clearReviewDraftFailure(_ reviewID: String) { reviewDraftFailures[reviewID] = nil }
 
     /// 보류 중이던 초안 동기화 큐를 다시 보낸다.

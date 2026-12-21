@@ -545,6 +545,7 @@ public final class HostModel {
         let config = makeConfig(authKey: authKey)
         // 대리 승인 통로는 코어가 뜨기 전에 붙인다(뜨자마자 온 요청도 이 모델의 단일 결정 경로를 탄다).
         await core.setDelegatedPairingBridge(delegatedPairingBridge())
+        await core.setRemoteManagementBridge(remoteManagementBridge())
         do {
             try await core.start(config)
         } catch {
@@ -1548,6 +1549,103 @@ public final class HostModel {
         }
     }
 
+    /// 연결된 프로젝트 조회·삭제 콜백(Mac 앱이 `ProjectsModel`에 연결한다).
+    @ObservationIgnored public var remoteProjects: (
+        list: @MainActor @Sendable () -> [RemoteProjectSummary],
+        delete: @MainActor @Sendable (String) -> Bool
+    )?
+
+    func remoteManagementBridge() -> RemoteManagementBridge {
+        RemoteManagementBridge(
+            withdrawReview: { [weak self] id in
+                guard let self else { return .failed(String(localized: "RemoteDebug가 준비되지 않았습니다.")) }
+                return await self.withdrawReviewRemotely(id: id)
+            },
+            deleteResource: { [weak self] id in
+                guard let self else { return .failed(String(localized: "RemoteDebug가 준비되지 않았습니다.")) }
+                return await self.deleteResourceRemotely(id: id)
+            },
+            deleteBuild: { [weak self] id in
+                guard let self else { return .failed(String(localized: "RemoteDebug가 준비되지 않았습니다.")) }
+                return await self.deleteBuildRemotely(id: id)
+            },
+            deleteApp: { [weak self] bundleID in
+                guard let self else { return .failed(String(localized: "RemoteDebug가 준비되지 않았습니다.")) }
+                return await self.deleteAppRemotely(bundleID: bundleID)
+            },
+            listProjects: { [weak self] in
+                await self?.listProjectsRemotely() ?? []
+            },
+            deleteProject: { [weak self] id in
+                guard let self else { return .failed(String(localized: "RemoteDebug가 준비되지 않았습니다.")) }
+                return await self.deleteProjectRemotely(id: id)
+            }
+        )
+    }
+
+    private func withdrawReviewRemotely(id: String) async -> RemoteManagementOutcome {
+        do throws(ReviewDeskFailure) {
+            try await reviewDesk.withdraw(id)
+            return .ok
+        } catch {
+            if reviewDesk.reviews.contains(where: { $0.id == id }) {
+                return .failed(error.message)
+            }
+            return .notFound
+        }
+    }
+
+    private func deleteResourceRemotely(id: String) async -> RemoteManagementOutcome {
+        guard sharedFiles.contains(where: { $0.id == id }) else { return .notFound }
+        do {
+            try await fileLibrary.remove(id: id)
+            await refreshLibrary()
+            return .ok
+        } catch {
+            await refreshLibrary()
+            return .failed(Self.message(for: error))
+        }
+    }
+
+    private func deleteBuildRemotely(id: String) async -> RemoteManagementOutcome {
+        guard builds.contains(where: { $0.id == id }) else { return .notFound }
+        do {
+            try await library.unpublish(id: id)
+            await refreshLibrary()
+            return .ok
+        } catch {
+            await refreshLibrary()
+            return .failed(Self.message(for: error))
+        }
+    }
+
+    private func deleteAppRemotely(bundleID: String) async -> RemoteAppDeleteOutcome {
+        let matching = builds.filter { $0.descriptor.bundleId == bundleID }.map(\.id)
+        guard !matching.isEmpty else { return .notFound }
+        var deleted: [String] = []
+        var firstError: String?
+        for id in matching {
+            do {
+                try await library.unpublish(id: id)
+                deleted.append(id)
+            } catch {
+                if firstError == nil { firstError = Self.message(for: error) }
+            }
+        }
+        await refreshLibrary()
+        if let firstError, deleted.isEmpty { return .failed(firstError) }
+        return .deleted(deleted)
+    }
+
+    private func listProjectsRemotely() -> [RemoteProjectSummary] {
+        remoteProjects?.list() ?? []
+    }
+
+    private func deleteProjectRemotely(id: String) -> RemoteManagementOutcome {
+        guard let handler = remoteProjects else { return .notFound }
+        return handler.delete(id) ? .ok : .notFound
+    }
+
     public func unpublish(_ id: String) async {
         do {
             try await library.unpublish(id: id)
@@ -1555,6 +1653,27 @@ public final class HostModel {
             lastError = String(localized: "빌드를 삭제하지 못했습니다: \(Self.message(for: error))")
         }
         await refreshLibrary()
+    }
+
+    /// 한 앱(번들 ID)에 속한 모든 게시 버전을 Mac에서 삭제한다.
+    @discardableResult
+    public func unpublishApp(bundleID: String) async -> [String] {
+        let matching = builds.filter { $0.descriptor.bundleId == bundleID }.map(\.id)
+        var deleted: [String] = []
+        var failures: [String] = []
+        for id in matching {
+            do {
+                try await library.unpublish(id: id)
+                deleted.append(id)
+            } catch {
+                failures.append(Self.message(for: error))
+            }
+        }
+        if !failures.isEmpty {
+            lastError = String(localized: "일부 빌드를 삭제하지 못했습니다: \(failures.joined(separator: ", "))")
+        }
+        await refreshLibrary()
+        return deleted
     }
 
     public func clearRejected() async {

@@ -31,6 +31,8 @@ struct ReviewInboxScreen: View {
     @State private var showsDone = false
     @State private var searchText = ""
     @State private var filter: Filter = .all
+    @State private var reviewToWithdraw: ReviewItem?
+    @State private var withdrawError: String?
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.openSettingsAction) private var openSettingsAction
 
@@ -140,6 +142,28 @@ struct ReviewInboxScreen: View {
                 if path != expected { path = expected }
             }
         }
+        .confirmationDialog(
+            "이 검토 요청을 취소할까요?",
+            isPresented: Binding(get: { reviewToWithdraw != nil }, set: { if !$0 { reviewToWithdraw = nil } }),
+            titleVisibility: .visible,
+            presenting: reviewToWithdraw
+        ) { item in
+            Button("검토 취소", role: .destructive) {
+                Task {
+                    if let message = await model.withdrawReview(item.id) {
+                        withdrawError = message
+                    }
+                }
+            }
+            Button("돌아가기", role: .cancel) {}
+        } message: { item in
+            Text("'\(item.title)' 요청을 취소합니다. 목록에서 제거되고 더 이상 답을 받지 않습니다.")
+        }
+        .alert("검토 취소", isPresented: Binding(get: { withdrawError != nil }, set: { if !$0 { withdrawError = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(withdrawError ?? "")
+        }
     }
 
     private func ensureSplitSelection() {
@@ -184,6 +208,16 @@ struct ReviewInboxScreen: View {
                     }
                     ForEach(visibleOpenItems) { item in
                         NavigationLink(value: item.id) { ReviewRow(model: model, item: item) }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) { reviewToWithdraw = item } label: {
+                                    Label("검토 취소", systemImage: "xmark.circle")
+                                }
+                            }
+                            .contextMenu {
+                                Button(role: .destructive) { reviewToWithdraw = item } label: {
+                                    Label("검토 취소", systemImage: "xmark.circle")
+                                }
+                            }
                     }
                     if trimmedSearch.isEmpty {
                         ForEach(orphanQueued) { entry in
@@ -206,6 +240,16 @@ struct ReviewInboxScreen: View {
                 Section(isExpanded: doneExpanded) {
                     ForEach(visibleDoneItems) { item in
                         NavigationLink(value: item.id) { ReviewRow(model: model, item: item) }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) { reviewToWithdraw = item } label: {
+                                    Label("검토 취소", systemImage: "xmark.circle")
+                                }
+                            }
+                            .contextMenu {
+                                Button(role: .destructive) { reviewToWithdraw = item } label: {
+                                    Label("검토 취소", systemImage: "xmark.circle")
+                                }
+                            }
                     }
                 } header: {
                     Text("완료된 항목 \(visibleDoneItems.count)개")

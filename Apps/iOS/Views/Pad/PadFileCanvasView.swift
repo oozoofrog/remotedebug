@@ -22,6 +22,8 @@ struct PadFileCanvasView: View {
     @Environment(\.mediaStreamModel) private var streamModel
     @State private var quickLook: URL?
     @State private var confirmsDelete = false
+    @State private var confirmsRemoteDelete = false
+    @State private var remoteDeleteError: String?
     @State private var showsInspector = false
     @State private var canvasHeight: CGFloat = 0
     @State private var playback = MediaPlayback()
@@ -180,6 +182,26 @@ struct PadFileCanvasView: View {
             }
         } message: {
             Text(item.resource == nil ? "이 파일은 Mac 목록에 없어 다시 받을 수 없습니다." : "Mac 목록에 남아 있어 다시 받을 수 있습니다.")
+        }
+        .confirmationDialog("Mac 공유 목록에서 삭제할까요?", isPresented: $confirmsRemoteDelete, titleVisibility: .visible) {
+            Button("Mac에서 삭제", role: .destructive) {
+                guard let resource = item.resource else { return }
+                Task {
+                    if let message = await actions.deleteSharedResource(resource.id) {
+                        remoteDeleteError = message
+                    } else if item.received == nil {
+                        dismiss()
+                    }
+                }
+            }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("'\(item.name)' 항목을 Mac의 공유 목록에서 삭제합니다. Mac의 원본 파일과 이 기기에 이미 받아 둔 사본은 유지됩니다.")
+        }
+        .alert("파일 삭제", isPresented: Binding(get: { remoteDeleteError != nil }, set: { if !$0 { remoteDeleteError = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(remoteDeleteError ?? "")
         }
         .alert("사진 앱", isPresented: Binding(get: { photoNotice != nil }, set: { if !$0 { photoNotice = nil } })) {
             Button("확인", role: .cancel) { photoNotice = nil }
@@ -344,7 +366,25 @@ struct PadFileCanvasView: View {
                     }
                     .buttonStyle(.bordered)
                     .accessibilityLabel("이 기기에서 지우기")
+
+                    if item.resource != nil {
+                        Button(role: .destructive) {
+                            confirmsRemoteDelete = true
+                        } label: {
+                            Label("Mac에서 삭제", systemImage: "trash.slash")
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
+            } else if item.resource != nil {
+                Button(role: .destructive) {
+                    confirmsRemoteDelete = true
+                } label: {
+                    Label("Mac에서 삭제", systemImage: "trash.slash")
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .buttonStyle(.bordered)
             }
         }
     }
@@ -446,9 +486,13 @@ struct PadFileCanvasView: View {
 /// iPad 전용 링크 상세 캔버스: 링크 히어로 카드 + 구성 분해 카드 + 메타데이터.
 struct PadLinkCanvasView: View {
     var resource: ResourceDescriptor
+    var deleteFromMac: (@MainActor @Sendable () async -> String?)? = nil
     @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
     @State private var openFailed = false
     @State private var copied = false
+    @State private var confirmsRemoteDelete = false
+    @State private var remoteDeleteError: String?
 
     private var url: URL? { resource.link.flatMap(URL.init(string:)) }
     private var components: URLComponents? { url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) } }
@@ -503,6 +547,16 @@ struct PadLinkCanvasView: View {
                                         .fixedSize(horizontal: true, vertical: false)
                                 }
                                 .buttonStyle(.bordered)
+
+                                if deleteFromMac != nil {
+                                    Button(role: .destructive) {
+                                        confirmsRemoteDelete = true
+                                    } label: {
+                                        Label("Mac에서 삭제", systemImage: "trash")
+                                            .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
                             }
                             .lineLimit(1)
                         }
@@ -564,6 +618,26 @@ struct PadLinkCanvasView: View {
         .padCanvasBackground()
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("Mac 공유 목록에서 삭제할까요?", isPresented: $confirmsRemoteDelete, titleVisibility: .visible) {
+            Button("Mac에서 삭제", role: .destructive) {
+                guard let deleteFromMac else { return }
+                Task {
+                    if let message = await deleteFromMac() {
+                        remoteDeleteError = message
+                    } else {
+                        dismiss()
+                    }
+                }
+            }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("'\(resource.name)' 링크를 Mac의 공유 목록에서 삭제합니다.")
+        }
+        .alert("파일 삭제", isPresented: Binding(get: { remoteDeleteError != nil }, set: { if !$0 { remoteDeleteError = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(remoteDeleteError ?? "")
+        }
     }
 
     @ViewBuilder

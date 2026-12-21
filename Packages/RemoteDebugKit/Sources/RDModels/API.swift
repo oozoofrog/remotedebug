@@ -276,3 +276,45 @@ public struct APIErrorBody: Codable, Sendable, Hashable, Error {
         self.error = error
     }
 }
+
+/// Mac에 연결된 Xcode 프로젝트 요약(`GET /v1/projects`).
+public struct RemoteProjectSummary: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var name: String
+    public var container: String
+
+    public init(id: String, name: String, container: String) {
+        self.id = id
+        self.name = name
+        self.container = container
+    }
+}
+
+/// `GET /v1/projects` 응답.
+public struct RemoteProjectsResponse: Codable, Sendable, Equatable {
+    public var projects: [RemoteProjectSummary]
+
+    public init(projects: [RemoteProjectSummary]) {
+        self.projects = projects
+    }
+}
+
+/// 단일 항목 삭제·철회 응답(`POST /v1/reviews/{id}/withdraw`, `DELETE /v1/resources/{id}`, `DELETE /v1/builds/{id}`, `DELETE /v1/projects/{id}`).
+public struct DeleteItemResponse: Codable, Sendable, Equatable {
+    public var id: String
+
+    public init(id: String) {
+        self.id = id
+    }
+}
+
+/// 앱과 속한 모든 버전 삭제 응답(`DELETE /v1/apps/{bundleId}`).
+public struct DeleteAppResponse: Codable, Sendable, Equatable {
+    public var bundleId: String
+    public var deletedBuildIds: [String]
+
+    public init(bundleId: String, deletedBuildIds: [String]) {
+        self.bundleId = bundleId
+        self.deletedBuildIds = deletedBuildIds
+    }
+}

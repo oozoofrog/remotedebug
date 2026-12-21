@@ -11,6 +11,7 @@ struct AppRow: View {
     var expanded = false
     var toggleOlder: () -> Void = {}
     let deleteBuild: (LibraryBuild) -> Void
+    var deleteApp: (AppBuildGroup<LibraryBuild>) -> Void = { _ in }
     let showInfo: (LibraryBuild) -> Void
     let removeProject: (ConnectedProject) -> Void
     let connectAgents: (ConnectedProject) -> Void
@@ -288,14 +289,18 @@ struct AppRow: View {
                 Button("스킴 다시 읽기") { Task { await reloadSchemes() } }
                 Button("Finder에서 보기") { NSWorkspace.shared.activateFileViewerSelecting([controls.containerURL]) }
             }
-            if build != nil || controls != nil {
+            if build != nil || entry.project != nil {
                 Divider()
             }
             if let build {
                 Button("빌드 삭제…", role: .destructive) { deleteBuild(build) }
             }
-            if let controls {
-                Button("연결 해제…", role: .destructive) { removeProject(controls) }
+            if let group = entry.group {
+                let count = 1 + group.older.count
+                Button("앱과 모든 버전 삭제(\(count)개)…", role: .destructive) { deleteApp(group) }
+            }
+            if let project = entry.project {
+                Button("프로젝트 삭제…", role: .destructive) { removeProject(project) }
             }
         } label: {
             Label("더 보기", systemImage: "ellipsis.circle")

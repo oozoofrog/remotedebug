@@ -378,6 +378,8 @@ struct FilesInteraction {
     var openDetail: (FileItem.Route) -> Void
     /// 지우기 전에 확인을 띄운다.
     var requestDelete: ([FileItem]) -> Void
+    /// Mac 공유 목록에서 삭제하기 전에 확인을 띄운다.
+    var requestRemoteDelete: ([ResourceDescriptor]) -> Void = { _ in }
     /// 링크를 연다. 열 앱이 없으면 화면이 알린다.
     var openLink: (URL) -> Void
 }
@@ -1023,6 +1025,13 @@ struct FileSwipeActions: View {
                 Label("지우기", systemImage: "trash")
             }
             .tint(.red)
+        } else if let resource = item.resource, !item.isDownloading {
+            Button {
+                interaction.requestRemoteDelete([resource])
+            } label: {
+                Label("Mac에서 삭제", systemImage: "trash")
+            }
+            .tint(.red)
         }
         switch item.primaryAction {
         case .cancel(let resourceID):
@@ -1069,9 +1078,14 @@ struct FileContextMenu: View {
             EmptyView()
         }
         Button { interaction.openDetail(route) } label: { Label("상세 보기", systemImage: "info.circle") }
-        if item.received != nil, !item.isDownloading {
+        if (item.received != nil && !item.isDownloading) || item.resource != nil {
             Divider()
+        }
+        if item.received != nil, !item.isDownloading {
             Button(role: .destructive) { interaction.requestDelete([item]) } label: { Label("이 기기에서 지우기", systemImage: "trash") }
+        }
+        if let resource = item.resource {
+            Button(role: .destructive) { interaction.requestRemoteDelete([resource]) } label: { Label("Mac에서 삭제", systemImage: "trash.slash") }
         }
     }
 }
@@ -1087,6 +1101,8 @@ struct LinkContextMenu: View {
             ShareLink(item: url) { Label("공유", systemImage: "square.and.arrow.up") }
         }
         Button { interaction.openDetail(.link(link.id)) } label: { Label("상세 보기", systemImage: "info.circle") }
+        Divider()
+        Button(role: .destructive) { interaction.requestRemoteDelete([link]) } label: { Label("Mac에서 삭제", systemImage: "trash") }
     }
 }
 
@@ -1137,6 +1153,7 @@ struct FilesSelectionBar: View {
         let selected = self.selected
         let downloadable = selected.compactMap(\.downloadable)
         let deletable = selected.filter { $0.received != nil && !$0.isDownloading }
+        let remoteDeletable = selected.compactMap(\.resource)
         let hasUnlisted = deletable.contains { $0.resource == nil }
         let deleteTitle = hasUnlisted ? String(localized: "선택 항목 지우기") : String(localized: "기기 사본 지우기")
         let selectable = listing.selectableItems
@@ -1163,15 +1180,28 @@ struct FilesSelectionBar: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(downloadable.isEmpty)
 
-                Button(role: .destructive) {
-                    interaction.requestDelete(deletable)
-                } label: {
-                    Label(deleteTitle, systemImage: "trash")
-                        .frame(maxWidth: .infinity)
+                if !deletable.isEmpty || remoteDeletable.isEmpty {
+                    Button(role: .destructive) {
+                        interaction.requestDelete(deletable)
+                    } label: {
+                        Label(deleteTitle, systemImage: "trash")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.red)
+                    .disabled(deletable.isEmpty)
                 }
-                .buttonStyle(.bordered)
-                .tint(.red)
-                .disabled(deletable.isEmpty)
+
+                if !remoteDeletable.isEmpty {
+                    Button(role: .destructive) {
+                        interaction.requestRemoteDelete(remoteDeletable)
+                    } label: {
+                        Label("Mac에서 삭제", systemImage: "trash.slash")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.red)
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -1243,6 +1273,48 @@ extension View {
             Button("확인", role: .cancel) {}
         } message: {
             Text("이 링크를 지원하는 앱이 이 기기에 설치돼 있는지 확인하세요.")
+        }
+    }
+
+    /// Mac 공유 목록에서 파일·링크를 삭제하기 전에 확인한다.
+    func remoteResourceDeleteDialogs(
+        items: Binding<[ResourceDescriptor]>,
+        error: Binding<String?>,
+        actions: PhoneActions,
+        onComplete: @escaping () -> Void = {}
+    ) -> some View {
+        confirmationDialog(
+            items.wrappedValue.count == 1
+                ? String(localized: "Mac 공유 목록에서 삭제할까요?")
+                : String(localized: "항목 \(String(items.wrappedValue.count))개를 Mac 공유 목록에서 삭제할까요?"),
+            isPresented: Binding(get: { !items.wrappedValue.isEmpty }, set: { if !$0 { items.wrappedValue = [] } }),
+            titleVisibility: .visible,
+            presenting: items.wrappedValue
+        ) { targets in
+            Button("Mac에서 삭제", role: .destructive) {
+                Task {
+                    var firstError: String?
+                    for target in targets {
+                        if let message = await actions.deleteSharedResource(target.id), firstError == nil {
+                            firstError = message
+                        }
+                    }
+                    if let firstError { error.wrappedValue = firstError }
+                    onComplete()
+                }
+            }
+            Button("취소", role: .cancel) {}
+        } message: { targets in
+            if targets.count == 1, let first = targets.first {
+                Text("'\(first.name)' 항목을 Mac의 공유 목록에서 삭제합니다. Mac의 원본 파일과 이 기기에 이미 받아 둔 사본은 유지됩니다.")
+            } else {
+                Text("선택한 \(String(targets.count))개 항목을 Mac의 공유 목록에서 삭제합니다. Mac의 원본 파일과 이 기기에 이미 받아 둔 사본은 유지됩니다.")
+            }
+        }
+        .alert("파일 삭제", isPresented: Binding(get: { error.wrappedValue != nil }, set: { if !$0 { error.wrappedValue = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(error.wrappedValue ?? "")
         }
     }
 }
@@ -1406,6 +1478,8 @@ struct FilesScreen: View {
 
     @State private var quickLookURL: URL?
     @State private var deleteRequest: FileDeleteRequest?
+    @State private var remoteDeleteRequest: [ResourceDescriptor] = []
+    @State private var remoteDeleteError: String?
     @State private var linkOpenFailed = false
 
     private var usesSplitList: Bool { sizeClass == .regular && browser.layoutMode != .grid }
@@ -1418,6 +1492,9 @@ struct FilesScreen: View {
             requestDelete: { items in
                 let deletable = items.filter { $0.received != nil }
                 if !deletable.isEmpty { deleteRequest = FileDeleteRequest(items: deletable) }
+            },
+            requestRemoteDelete: { resources in
+                if !resources.isEmpty { remoteDeleteRequest = resources }
             },
             openLink: { url in
                 openURL(url) { accepted in
@@ -1484,6 +1561,9 @@ struct FilesScreen: View {
         .quickLookPreview($quickLookURL, in: listing.quickLookURLs)
         .fileDeleteConfirmation($deleteRequest, listKnown: state.resourcesLoadedAt != nil) { request in
             request.fileNames.forEach(actions.deleteReceivedFile)
+            browser.endSelecting()
+        }
+        .remoteResourceDeleteDialogs(items: $remoteDeleteRequest, error: $remoteDeleteError, actions: actions) {
             browser.endSelecting()
         }
         .linkOpenFailureAlert($linkOpenFailed)
@@ -1577,7 +1657,7 @@ struct FilesScreen: View {
             }
         case .link(let id):
             if let link = state.resources.first(where: { $0.id == id }) {
-                LinkDetailView(resource: link)
+                LinkDetailView(resource: link, deleteFromMac: { await actions.deleteSharedResource(link.id) })
             } else {
                 ContentUnavailableView("링크가 목록에서 빠졌습니다", systemImage: "link")
             }

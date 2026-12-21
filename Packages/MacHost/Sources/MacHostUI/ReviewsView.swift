@@ -25,6 +25,7 @@ struct ReviewsView: View {
     @State private var droppedComposeURLs: [URL] = []
     @State private var isDropTargeted = false
     @State private var actionError: String?
+    @State private var reviewToWithdraw: StoredReview?
     @State private var editor = ReviewDraftEditor()
 
     private var desk: ReviewDesk { model.reviewDesk }
@@ -132,6 +133,21 @@ struct ReviewsView: View {
         } message: {
             Text(actionError ?? "")
         }
+        .confirmationDialog(
+            "이 검토 요청을 취소할까요?",
+            isPresented: Binding(get: { reviewToWithdraw != nil }, set: { if !$0 { reviewToWithdraw = nil } }),
+            titleVisibility: .visible,
+            presenting: reviewToWithdraw
+        ) { stored in
+            Button("검토 취소", role: .destructive) {
+                Task {
+                    do throws(ReviewDeskFailure) { try await desk.withdraw(stored.id) } catch { actionError = error.message }
+                }
+            }
+            Button("돌아가기", role: .cancel) {}
+        } message: { stored in
+            Text("'\(stored.item.title)' 요청을 취소합니다. iPhone·iPad 목록에서 제거되고 더 이상 답을 받지 않습니다.")
+        }
         .onChange(of: selectedStored) { _, next in
             if let next {
                 editor.sync(with: next)
@@ -152,7 +168,13 @@ struct ReviewsView: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(filteredReviews) { stored in
-                row(stored).tag(stored.id)
+                row(stored)
+                    .tag(stored.id)
+                    .contextMenu {
+                        if stored.item.state != .withdrawn {
+                            Button("검토 취소…", role: .destructive) { reviewToWithdraw = stored }
+                        }
+                    }
             }
         }
         .listStyle(.sidebar)
@@ -319,12 +341,10 @@ struct ReviewsView: View {
                 }
             }
             if stored.item.state != .withdrawn {
-                Button("철회", role: .destructive) {
-                    Task {
-                        do throws(ReviewDeskFailure) { try await desk.withdraw(stored.id) } catch { actionError = error.message }
-                    }
+                Button("검토 취소…", role: .destructive) {
+                    reviewToWithdraw = stored
                 }
-                .help("iPhone 목록에서 빼고 답을 받지 않습니다.")
+                .help("iPhone·iPad 목록에서 빼고 답을 받지 않습니다.")
             }
         }
     }

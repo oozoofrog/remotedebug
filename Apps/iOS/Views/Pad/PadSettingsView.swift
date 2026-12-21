@@ -168,6 +168,11 @@ struct PadSettingsView: View {
                     Text(host.fqdn).textSelection(.enabled)
                 }
                 LabeledContent("페어링한 날", value: host.pairedAt.formatted(date: .abbreviated, time: .shortened))
+                NavigationLink {
+                    RemoteProjectsView(projects: state.remoteProjects, actions: actions)
+                } label: {
+                    Label("연결된 프로젝트", systemImage: "folder.badge.gearshape")
+                }
                 Button("이 Mac 잊기", role: .destructive) { confirmsForget = true }
             } else {
                 Text("페어링한 Mac이 없습니다.")

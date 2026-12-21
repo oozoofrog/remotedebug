@@ -25,6 +25,7 @@ struct PadReviewDetailView: View {
     @State private var showsQuickNotePopover = false
     @State private var showsRevise = false
     @State private var sending = false
+    @State private var confirmsWithdraw = false
     @State private var notice: String?
 
     private var item: ReviewItem? { model.reviews.first { $0.id == reviewID } }
@@ -258,6 +259,25 @@ struct PadReviewDetailView: View {
         } message: {
             Text(notice ?? "")
         }
+        .confirmationDialog(
+            "이 검토 요청을 취소할까요?",
+            isPresented: $confirmsWithdraw,
+            titleVisibility: .visible
+        ) {
+            Button("검토 취소", role: .destructive) {
+                guard let current = item else { return }
+                Task {
+                    if let message = await model.withdrawReview(current.id) {
+                        notice = message
+                    }
+                }
+            }
+            Button("돌아가기", role: .cancel) {}
+        } message: {
+            if let item {
+                Text("'\(item.title)' 요청을 취소합니다. 목록에서 제거되고 더 이상 답을 받지 않습니다.")
+            }
+        }
     }
 
     // MARK: - 상단 공유 메뉴 & 단축키
@@ -305,6 +325,14 @@ struct PadReviewDetailView: View {
                     }
                 } label: {
                     Label("모든 첨부 공유 (\(String(inspectableMedia.count))개)", systemImage: "square.and.arrow.up.on.square")
+                }
+            }
+            if item.state != .withdrawn {
+                Divider()
+                Button(role: .destructive) {
+                    confirmsWithdraw = true
+                } label: {
+                    Label("검토 취소", systemImage: "xmark.circle")
                 }
             }
         } label: {
