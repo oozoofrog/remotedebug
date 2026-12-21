@@ -216,7 +216,8 @@ public final class SwiftailHostCore: HostCore, Sendable {
                 feedbackChecklist: { bundleId in
                     try? Data(contentsOf: FeedbackChecklist.file(bundleId: bundleId, publishDirectory: config.publishDir))
                 },
-                selfLoginName: { [infoBox] in infoBox.loginName }
+                selfLoginName: { [infoBox] in infoBox.loginName },
+                officialTailscaleHost: { OfficialTailscaleServer.shared.publicHost }
             ))
         } catch let error as APIErrorBody {
             throw error
@@ -244,6 +245,7 @@ public final class SwiftailHostCore: HostCore, Sendable {
             return value.delegatedPairing
         }
         logic.setDelegatedPairingHandler(handler)
+        OfficialTailscaleServer.shared.attach(logic)
         log.line("info: 시작: Swiftail 노드(\(config.listenTLS ? "TLS" : "평문") \(config.port))")
 
         await attachPairing(session, stateDirectory: stateDirectory)
@@ -300,6 +302,7 @@ public final class SwiftailHostCore: HostCore, Sendable {
             return value.directListener
         }
         listener?.close()
+        OfficialTailscaleServer.shared.attach(nil)
         // 열린 세션의 `failed` 등 로직의 마지막 이벤트가 구독자 버퍼에 들어간다.
         session.logic.close()
         session.log.line("info: 멈춤")

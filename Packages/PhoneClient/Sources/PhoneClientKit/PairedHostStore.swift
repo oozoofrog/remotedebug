@@ -9,21 +9,40 @@ public struct PairedHost: Codable, Hashable, Sendable {
     public var pairedAt: Date
     /// 이 앱 자신의 업데이트 페이지(공식 Tailscale 주소). Mac이 마지막으로 알려 준 값.
     public var updatePage: URL?
+    /// Mac의 공식 Tailscale HTTPS 호스트(`<MagicDNS>:<포트>`). Mac이 공식 Tailscale 직접 전송을 켰을 때만 있다.
+    public var tailscaleHost: String?
 
-    public init(hostId: String, hostName: String, fqdn: String, pairedAt: Date, updatePage: URL? = nil) {
+    public init(hostId: String, hostName: String, fqdn: String, pairedAt: Date, updatePage: URL? = nil, tailscaleHost: String? = nil) {
         self.hostId = hostId
         self.hostName = hostName
         self.fqdn = fqdn
         self.pairedAt = pairedAt
         self.updatePage = updatePage
+        self.tailscaleHost = Self.validTailscaleHost(tailscaleHost)
     }
 
-    enum CodingKeys: String, CodingKey { case hostId, hostName, fqdn, pairedAt, updatePage }
+    enum CodingKeys: String, CodingKey { case hostId, hostName, fqdn, pairedAt, updatePage, tailscaleHost }
 
     /// https 주소만 받는다.
     public static func validUpdatePage(_ text: String?) -> URL? {
         guard let text, let url = URL(string: text), url.scheme == "https", url.host?.isEmpty == false else { return nil }
         return url
+    }
+
+    /// `<MagicDNS>:<포트>` 형식이고 `.ts.net` 호스트일 때만 받는다(기기 토큰을 tailnet 밖으로 보내지 않는다).
+    public static func validTailscaleHost(_ text: String?) -> String? {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+              !text.contains(where: { $0.isWhitespace }),
+              let parts = URLComponents(string: "https://\(text)"),
+              let host = parts.host?.lowercased(), !host.isEmpty,
+              host.hasSuffix(".ts.net"),
+              HostPolicy.tailnetOnly.validatedHost(host) != nil,
+              parts.user == nil, parts.password == nil,
+              parts.path.isEmpty, parts.query == nil, parts.fragment == nil,
+              let port = parts.port, (1...65535).contains(port) else {
+            return nil
+        }
+        return "\(host):\(port)"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -37,6 +56,7 @@ public struct PairedHost: Codable, Hashable, Sendable {
         }
         pairedAt = date
         updatePage = Self.validUpdatePage(try c.decodeIfPresent(String.self, forKey: .updatePage))
+        tailscaleHost = Self.validTailscaleHost(try c.decodeIfPresent(String.self, forKey: .tailscaleHost))
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -46,6 +66,7 @@ public struct PairedHost: Codable, Hashable, Sendable {
         try c.encode(fqdn, forKey: .fqdn)
         try c.encode(RDTimestamp.string(pairedAt), forKey: .pairedAt)
         try c.encodeIfPresent(updatePage?.absoluteString, forKey: .updatePage)
+        try c.encodeIfPresent(tailscaleHost, forKey: .tailscaleHost)
     }
 }
 

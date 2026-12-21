@@ -18714,6 +18714,258 @@
         }
       }
     },
+    "공식 Tailscale": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Official Tailscale"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公式Tailscale"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方 Tailscale"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方 Tailscale"
+          }
+        }
+      }
+    },
+    "공식 Tailscale 직접 전송": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Official Tailscale Direct Transport"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公式Tailscale直接転送"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方 Tailscale 直接传输"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方 Tailscale 直接傳輸"
+          }
+        }
+      }
+    },
+    "공식 Tailscale 직접 전송 켜기": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable Official Tailscale Transport"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公式Tailscale直接転送をオンにする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启官方 Tailscale 直接传输"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟官方 Tailscale 直接傳輸"
+          }
+        }
+      }
+    },
+    "끄기": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn Off"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフにする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉"
+          }
+        }
+      }
+    },
+    "켜짐: %@:%lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On: %@:%lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オン: %@:%lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已开启：%@:%lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已開啟：%@:%lld"
+          }
+        }
+      }
+    },
+    "공식 Tailscale 연결됨(%@). 직접 전송은 꺼져 있습니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Official Tailscale connected (%@). Direct transport is off."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公式Tailscale接続済み(%@)。直接転送はオフです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方 Tailscale 已连接（%@）。直接传输已关闭。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方 Tailscale 已連線（%@）。直接傳輸已關閉。"
+          }
+        }
+      }
+    },
+    "Mac과 iPhone·iPad가 공식 Tailscale 망에 연결되어 있을 때 내장 Swiftail 대신 공식 Tailscale(tailscaled)로 빌드·파일·영상 스트리밍을 직접 전송합니다. 443 포트는 건드리지 않고 전용 HTTPS 포트(%lld)를 씁니다. 꺼져 있거나 닿지 않으면 내장 Swiftail로 자동 전환됩니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When your Mac and iPhone/iPad are connected to official Tailscale, builds, files, and video streams transfer directly over official Tailscale (tailscaled) instead of built-in Swiftail. Uses a dedicated HTTPS port (%lld) without touching port 443. Automatically falls back to built-in Swiftail if off or unreachable."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacとiPhone・iPadが公式Tailscaleに接続されている場合、内蔵Swiftailの代わりに公式Tailscale(tailscaled)でビルド・ファイル・動画ストリーミングを直接転送します。443番ポートは変更せず専用HTTPSポート(%lld)を使います。オフまたは到達できない場合は内蔵Swiftailへ自動で切り替わります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当 Mac 与 iPhone/iPad 已连接到官方 Tailscale 时，构建、文件与视频流会直接通过官方 Tailscale (tailscaled) 传输，而无需经过内置 Swiftail。此功能使用专用 HTTPS 端口（%lld），不会影响 443 端口；关闭或不可达时会自动切回内置 Swiftail。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "當 Mac 與 iPhone/iPad 已連線到官方 Tailscale 時，建置、檔案與影片串流會直接透過官方 Tailscale (tailscaled) 傳輸，不經由內建 Swiftail。此功能使用專用 HTTPS 連接埠（%lld），不會影響 443 連接埠；關閉或無法連線時會自動切換回內建 Swiftail。"
+          }
+        }
+      }
+    },
+    "공식 Tailscale 호스트 형식이 올바르지 않습니다": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid official Tailscale host format"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公式Tailscaleホストの形式が正しくありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方 Tailscale 主机格式无效"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方 Tailscale 主機格式無效"
+          }
+        }
+      }
+    },
+    "공식 Tailscale 직접 전송 서버를 열지 못했습니다: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to start official Tailscale direct transport server: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公式Tailscale直接転送サーバーを開けませんでした: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法启动官方 Tailscale 直接传输服务器：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法啟動官方 Tailscale 直接傳輸伺服器：%@"
+          }
+        }
+      }
+    },
     "공식 Tailscale 확인 중": {
       "localizations": {
         "en": {

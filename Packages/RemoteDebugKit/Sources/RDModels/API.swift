@@ -11,8 +11,10 @@ public struct InfoResponse: Codable, Sendable, Hashable {
     public var buildCount: Int
     /// 공식 Tailscale로 여는 iPhone 앱 업데이트 페이지(addenda I). Mac이 열지 않았으면 없다.
     public var updatePage: String?
+    /// Mac의 공식 Tailscale HTTPS 호스트(`<MagicDNS>:<포트>`). Mac이 공식 Tailscale 직접 전송을 켰을 때만 있다.
+    public var tailscaleHost: String?
 
-    public init(hostId: String, hostName: String, fqdn: String, protocolVersion: Int, appVersion: String, buildCount: Int, updatePage: String? = nil) {
+    public init(hostId: String, hostName: String, fqdn: String, protocolVersion: Int, appVersion: String, buildCount: Int, updatePage: String? = nil, tailscaleHost: String? = nil) {
         self.hostId = hostId
         self.hostName = hostName
         self.fqdn = fqdn
@@ -20,12 +22,13 @@ public struct InfoResponse: Codable, Sendable, Hashable {
         self.appVersion = appVersion
         self.buildCount = buildCount
         self.updatePage = updatePage
+        self.tailscaleHost = tailscaleHost
     }
 
     enum CodingKeys: String, CodingKey {
         case hostId, hostName, fqdn
         case protocolVersion = "protocol"
-        case appVersion, buildCount, updatePage
+        case appVersion, buildCount, updatePage, tailscaleHost
     }
 }
 

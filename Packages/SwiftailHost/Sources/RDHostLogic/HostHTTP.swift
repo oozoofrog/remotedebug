@@ -24,6 +24,10 @@ public enum HostOrigin: Sendable, Hashable {
     /// (상대가 IPv6 링크 로컬 주소일 때 그 주소의 영역). 모르면 nil이고, 그때 케이블 설치는 받지 않는다.
     /// USB 케이블 설치(protocol-addenda R)가 어느 iPhone의 케이블인지 가리는 데만 쓴다.
     case direct(remoteIP: String, interface: String? = nil)
+    /// Mac의 공식 Tailscale `tailscale serve` 리버스 프록시(`127.0.0.1` 루프백 전용).
+    /// `publicOrigin`은 `https://<공식 MagicDNS>:<포트>`, `loginName`은 `tailscale serve`가 채운 `Tailscale-User-Login`이다.
+    /// `/v1/*`은 기기 토큰(`RD-Device`), `/i/<세션 토큰>/*`은 1회용 세션 토큰(+ 로그인 대조), `/update/*`는 같은 계정으로 인증한다.
+    case officialTailscale(remoteIP: String, publicOrigin: String, loginName: String = "")
 }
 
 /// USB 케이블로 꽂은 iPhone에 IPA를 설치하는 쪽(protocol-addenda R). Mac 앱이 구현한다(`devicectl`).

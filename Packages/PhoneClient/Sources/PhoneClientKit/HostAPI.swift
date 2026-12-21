@@ -100,7 +100,9 @@ public struct HostAPI: Sendable {
     private let authorization: String?
 
     /// 같은 네트워크 직접 연결인가.
-    public var isDirect: Bool { authorization != nil }
+    public var isDirect: Bool { directLink != nil }
+    /// Mac 공식 Tailscale HTTPS 직접 전송 경로인가.
+    public let isOfficialTailscale: Bool
     /// 직접 연결이 지나는 길. tailnet 경로에서는 `nil`.
     public let directLink: DirectLinkKind?
 
@@ -118,7 +120,26 @@ public struct HostAPI: Sendable {
         self.client = client
         self.timeouts = timeouts
         self.authorization = authorization
+        self.isOfficialTailscale = false
         self.directLink = endpoint.link
+        self.conditionalCache = cache
+        self.cacheScope = cacheScope
+    }
+
+    /// Mac 공식 Tailscale 직접 전송용: 시스템 신뢰 TLS(`https://<MagicDNS>:<포트>`)로 보내고 요청마다 기기 토큰을 싣는다.
+    /// `.ts.net` 호스트와 포트가 유효하지 않으면 `nil`(토큰을 tailnet 밖으로 보내지 않는다).
+    public init?(tailscaleHost: String, authorization: String, transport: any HTTPTransport, client: ClientInfo,
+                 timeouts: Timeouts = .standard, cache: ConditionalResponseCache? = nil, cacheScope: String? = nil) {
+        guard let valid = PairedHost.validTailscaleHost(tailscaleHost),
+              let base = URL(string: "https://\(valid)") else { return nil }
+        self.host = valid
+        self.baseURL = base
+        self.transport = transport
+        self.client = client
+        self.timeouts = timeouts
+        self.authorization = authorization
+        self.isOfficialTailscale = true
+        self.directLink = nil
         self.conditionalCache = cache
         self.cacheScope = cacheScope
     }
@@ -167,6 +188,7 @@ public struct HostAPI: Sendable {
         self.client = client
         self.timeouts = timeouts
         self.authorization = nil
+        self.isOfficialTailscale = false
         self.directLink = nil
         self.conditionalCache = cache
         self.cacheScope = cacheScope

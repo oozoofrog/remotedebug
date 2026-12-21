@@ -30,13 +30,14 @@ extension HostLogic {
         }
     }
 
-    static func route(_ rawPath: String, direct: Bool) -> Route? {
+    static func route(_ rawPath: String, direct: Bool, officialTailscale: Bool = false) -> Route? {
         guard rawPath.hasPrefix("/") else { return nil }
         let pieces = rawPath.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
         guard pieces.allSatisfy({ !$0.isEmpty }),
               pieces.allSatisfy({ hostPercentDecode(String($0)) != nil }) else { return nil }
         let path = pieces.map { hostPercentDecode(String($0))! }
         var name: String?, parameter = "", methods = ["GET"]
+        let isTailnetNative = !direct && !officialTailscale
         switch path {
         case ["v1", "info"]: name = "info"
         case ["v1", "builds"]: name = "builds"
@@ -50,10 +51,10 @@ extension HostLogic {
         case ["v1", "pair-requests"]: name = "pairRequests"
         case ["v1", "pair-offers"]: name = "pairOffers"; methods = ["POST"]
         case ["v1", "devices", "self", "push-token"]: name = "push"; methods = ["PUT", "DELETE"]
-        case ["v1", "pair", "request"] where !direct: name = "pair"; methods = ["POST"]
-        case ["v1", "pair", "account"] where !direct: name = "pairAccount"; methods = ["POST"]
-        case ["v1", "direct", "enroll"] where !direct: name = "enroll"; methods = ["POST"]
-        case ["v1", "devices", "self", "nodes"] where !direct: name = "linkNode"; methods = ["POST"]
+        case ["v1", "pair", "request"] where isTailnetNative: name = "pair"; methods = ["POST"]
+        case ["v1", "pair", "account"] where isTailnetNative: name = "pairAccount"; methods = ["POST"]
+        case ["v1", "direct", "enroll"] where isTailnetNative: name = "enroll"; methods = ["POST"]
+        case ["v1", "devices", "self", "nodes"] where isTailnetNative: name = "linkNode"; methods = ["POST"]
         default:
             if path.count == 3 && path[0] == "v1" && path[1] == "resources" { name = "resource"; parameter = path[2] }
             // 검토 요청(addenda U): 두 리스너 모두 받는다.
@@ -79,7 +80,7 @@ extension HostLogic {
             else if path.count == 5 && Array(path.prefix(3)) == ["v1", "agent", "requests"] && path[4] == "cancel" {
                 name = "agentCancel"; parameter = path[3]; methods = ["POST"]
             } else if !direct {
-                if path.count == 4 && Array(path.prefix(3)) == ["v1", "pair", "request"] { name = "pairStatus"; parameter = path[3] }
+                if isTailnetNative && path.count == 4 && Array(path.prefix(3)) == ["v1", "pair", "request"] { name = "pairStatus"; parameter = path[3] }
                 else if path.count == 4 && path[0] == "v1" && path[1] == "builds" && path[3] == "sessions" {
                     name = "createSession"; parameter = path[2]; methods = ["POST"]
                 } else if path.count == 3 && path[0] == "i" && (path[2] == "manifest.plist" || path[2] == "app.ipa") {
@@ -103,21 +104,44 @@ extension HostLogic {
     public func handle(_ request: HostRequest) async -> HostResponse {
         let rawPath = String(request.target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
         let direct: Bool
-        if case .direct = request.origin { direct = true } else { direct = false }
+        let officialTailscale: Bool
+        switch request.origin {
+        case .direct: (direct, officialTailscale) = (true, false)
+        case .officialTailscale: (direct, officialTailscale) = (false, true)
+        case .tailnet: (direct, officialTailscale) = (false, false)
+        }
         let cleaned = Self.cleanPath(rawPath)
-        let matched = Self.route(cleaned, direct: direct)
+        let matched = Self.route(cleaned, direct: direct, officialTailscale: officialTailscale)
         let isDelegatedPairing = matched?.name == "pairRequests" || matched?.name == "pairRequestDecide" || matched?.name == "pairOffers"
         var route: Route?
         var peer: HostPeer?
         var agentDevice: DeviceEntry?
         var callerStableID = ""
         let early: HostResponse? = locked {
-            if !direct, let page = pageResponse(request, rawPath: rawPath) { return page }
+            if !direct && !officialTailscale, let page = pageResponse(request, rawPath: rawPath) { return page }
             if !direct, let update = updatePageResponse(request, rawPath: rawPath) { return update }
             if case .direct(let ip, _) = request.origin {
                 switch authenticateDirect(request, ip: ip, path: hostPercentDecode(rawPath) ?? rawPath) {
                 case .success(let authenticated): peer = authenticated
                 case .failure(let response): return response.value
+                }
+            } else if case .officialTailscale(let ip, _, let loginName) = request.origin {
+                if let matched, matched.name == "manifest" || matched.name == "ipa" {
+                    guard let session = tokens[matched.parameter],
+                          let owner = devices[session.peer.stableID] else {
+                        return deny("token_invalid", peer: nil, path: rawPath)
+                    }
+                    // 공식 Tailscale 프록시가 전달한 사용자 계정이 있으면 기기 항목의 계정과 일치해야 한다.
+                    if !loginName.isEmpty, AccountIdentity.isUserLogin(owner.loginName),
+                       !AccountIdentity.isSameAccount(owner.loginName, loginName) {
+                        return deny("token_invalid", peer: nil, path: rawPath)
+                    }
+                    peer = session.peer
+                } else {
+                    switch authenticateDirect(request, ip: ip, path: hostPercentDecode(rawPath) ?? rawPath) {
+                    case .success(let authenticated): peer = authenticated
+                    case .failure(let response): return response.value
+                    }
                 }
             } else if case .tailnet(let identity) = request.origin { peer = identity }
             if let refusal = requestOriginCheck(request, path: hostPercentDecode(rawPath) ?? rawPath, route: matched) { return refusal }
@@ -228,6 +252,7 @@ extension HostLogic {
             let expected: String
             switch request.origin {
             case .tailnet: expected = options.baseURL()
+            case .officialTailscale(_, let publicOrigin, _): expected = publicOrigin
             case .direct:
                 guard let authority = request.header("host"), Self.validAuthority(authority) else {
                     return failure(HostErrors.make("origin_not_allowed", "요청 출처를 확인할 수 없습니다."))

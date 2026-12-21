@@ -29,6 +29,7 @@ public struct SpeedTestConfiguration: Equatable, Sendable {
 /// 속도 측정이 실제로 지나간 경로. 측정 결과에 함께 기록해 LAN 우회와 VPN 릴레이를 혼동하지 않게 한다.
 public enum SpeedTestRoute: Equatable, Sendable {
     case vpn(PeerPath?)
+    case officialTailscale
     case direct(DirectLinkKind)
 
     public var displayLabel: String {
@@ -38,6 +39,8 @@ public enum SpeedTestRoute: Equatable, Sendable {
                 return String(localized: "VPN · \(path.detailLabel)")
             }
             return String(localized: "VPN")
+        case .officialTailscale:
+            return String(localized: "공식 Tailscale")
         case .direct(.cable):
             return String(localized: "직접 연결(USB 케이블)")
         case .direct(.network):

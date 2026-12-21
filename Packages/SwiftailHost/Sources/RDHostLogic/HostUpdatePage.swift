@@ -36,7 +36,11 @@ extension HostLogic {
     }
 
     private func httpsUpdateBaseURL() -> String? {
-        let raw = options.baseURL().trimmingCharacters(in: .whitespacesAndNewlines)
+        Self.validatedHTTPSBase(options.baseURL())
+    }
+
+    private static func validatedHTTPSBase(_ value: String) -> String? {
+        let raw = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: raw), url.scheme == "https", url.host?.isEmpty == false else { return nil }
         return raw.hasSuffix("/") ? String(raw.dropLast()) : raw
     }
@@ -53,20 +57,34 @@ extension HostLogic {
                 || rawPath == "/update/icon.png" else {
             return nil
         }
-        guard case .tailnet(let peer) = request.origin, !peer.stableID.isEmpty else {
+        let originBaseOverride: String?
+        switch request.origin {
+        case .tailnet(let peer):
+            guard !peer.stableID.isEmpty else {
+                return withNoStore(deny("not_paired", peer: nil, path: rawPath))
+            }
+            let authorized = devices[peer.stableID] != nil
+                || linkedDevice(peer.stableID) != nil
+                || AccountIdentity.isSameAccount(options.selfLoginName(), peer.loginName)
+            guard authorized else {
+                return withNoStore(deny("account_mismatch", peer: peer, path: rawPath))
+            }
+            originBaseOverride = nil
+        case .officialTailscale(_, let publicOrigin, let loginName):
+            guard AccountIdentity.isSameAccount(options.selfLoginName(), loginName) else {
+                return withNoStore(deny("account_mismatch", peer: nil, path: rawPath))
+            }
+            originBaseOverride = Self.validatedHTTPSBase(publicOrigin)
+        case .direct:
             return withNoStore(deny("not_paired", peer: nil, path: rawPath))
-        }
-        let authorized = devices[peer.stableID] != nil
-            || linkedDevice(peer.stableID) != nil
-            || AccountIdentity.isSameAccount(options.selfLoginName(), peer.loginName)
-        guard authorized else {
-            return withNoStore(deny("account_mismatch", peer: peer, path: rawPath))
         }
         guard request.method == "GET" || request.method == "HEAD" else {
             var response = failure(HostErrors.make("method_not_allowed"))
             response.headers += Self.updatePageBaseHeaders + [("Allow", "GET, HEAD")]
             return response
         }
+
+        let effectiveBase = originBaseOverride ?? httpsUpdateBaseURL()
 
         switch rawPath {
         case "/update":
@@ -80,7 +98,7 @@ extension HostLogic {
             )
         case "/update/", "/update/index.html":
             let build = latestPhoneUpdateBuild()
-            let publicURL = httpsUpdateBaseURL().map { $0 + "/update/" } ?? ""
+            let publicURL = effectiveBase.map { $0 + "/update/" } ?? ""
             let html = Self.renderUpdatePageHTML(build: build?.descriptor, publicURL: publicURL)
             return HostResponse(
                 status: 200,
@@ -92,7 +110,7 @@ extension HostLogic {
                 body: .bytes(Array(html.utf8))
             )
         case "/update/manifest.plist":
-            guard let build = latestPhoneUpdateBuild(), let base = httpsUpdateBaseURL() else {
+            guard let build = latestPhoneUpdateBuild(), let base = effectiveBase else {
                 return Self.updatePageText(404, "404 page not found")
             }
             let xml = Self.manifest(

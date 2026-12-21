@@ -64,6 +64,8 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
         public var feedbackChecklist: @Sendable (String) -> Data? = { _ in nil }
         /// 이 호스트 노드를 만든 계정의 로그인 이름(docs/protocol-addenda.md W). 모르면 빈 문자열이고, 그때는 계정 연결을 받지 않는다.
         public var selfLoginName: @Sendable () -> String = { "" }
+        /// Mac의 공식 Tailscale HTTPS 호스트(`<MagicDNS>:<포트>`). 비어 있으면 `/v1/info`에 싣지 않는다.
+        public var officialTailscaleHost: @Sendable () -> String = { "" }
         public init(publishDirectory: String, info: @escaping @Sendable () -> Info,
                     baseURL: @escaping @Sendable () -> String, now: @escaping @Sendable () -> Date = { Date() },
                     limits: Limits = Limits(), direct: @escaping @Sendable () -> DirectInfo? = { nil },
@@ -72,9 +74,11 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
                     eventDetails: (@Sendable (EmittedEvent) -> Void)? = nil,
                     cableInstaller: (any HostCableInstalling)? = nil,
                     feedbackChecklist: @escaping @Sendable (String) -> Data? = { _ in nil },
-                    selfLoginName: @escaping @Sendable () -> String = { "" }) {
+                    selfLoginName: @escaping @Sendable () -> String = { "" },
+                    officialTailscaleHost: @escaping @Sendable () -> String = { "" }) {
             self.feedbackChecklist = feedbackChecklist
             self.selfLoginName = selfLoginName
+            self.officialTailscaleHost = officialTailscaleHost
             self.publishDirectory = publishDirectory
             self.info = info
             self.baseURL = baseURL

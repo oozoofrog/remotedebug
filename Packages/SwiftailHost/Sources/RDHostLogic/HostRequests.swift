@@ -9,8 +9,11 @@ extension HostLogic {
             let info = options.info()
             let configured = options.updatePageURL()
             let update = configured.isEmpty ? (swiftailUpdatePageURL() ?? "") : configured
+            let tsHost = options.officialTailscaleHost()
             return json(InfoResponse(hostId: info.hostID, hostName: info.hostName, fqdn: info.fqDN, protocolVersion: 1,
-                                     appVersion: info.appVersion, buildCount: builds.count, updatePage: update.isEmpty ? nil : update))
+                                     appVersion: info.appVersion, buildCount: builds.count,
+                                     updatePage: update.isEmpty ? nil : update,
+                                     tailscaleHost: tsHost.isEmpty ? nil : tsHost))
         case "builds":
             let sorted = builds.values.sorted {
                 let a = $0.sortTimestamp ?? hostTimestamp($0.descriptor.publishedAt), b = $1.sortTimestamp ?? hostTimestamp($1.descriptor.publishedAt)

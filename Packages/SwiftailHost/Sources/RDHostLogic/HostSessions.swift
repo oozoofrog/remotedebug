@@ -9,6 +9,8 @@ extension HostLogic {
         let peer: HostPeer
         let created: Date
         let size: UInt64
+        /// 공식 Tailscale 리버스 프록시로 만든 세션이면 그 공개 출처(`https://<dns>:<port>`).
+        let baseURLOverride: String?
         var expires: Date
         var state = SessionState.created
         var manifests = 0
@@ -20,8 +22,10 @@ extension HostLogic {
         var terminal: Bool { state == .completed || state == .expired || state == .failed }
         var bytesServed: UInt64 { covered.reduce(0) { $0 + $1.countValue } }
         var fullyCovered: Bool { size == 0 || covered.count == 1 && covered[0].lowerBound == 0 && covered[0].upperBound >= size }
-        init(id: String, token: String, buildID: String, peer: HostPeer, created: Date, expires: Date, size: UInt64) {
-            (self.id, self.token, self.buildID, self.peer, self.created, self.expires, self.size) = (id, token, buildID, peer, created, expires, size)
+        init(id: String, token: String, buildID: String, peer: HostPeer, created: Date, expires: Date, size: UInt64,
+             baseURLOverride: String? = nil) {
+            (self.id, self.token, self.buildID, self.peer, self.created, self.expires, self.size, self.baseURLOverride) =
+                (id, token, buildID, peer, created, expires, size, baseURLOverride)
         }
         func addSpan(_ span: Range<UInt64>) {
             guard !span.isEmpty else { return }
@@ -48,12 +52,19 @@ extension HostLogic {
     func createSession(buildID: String, peer: HostPeer, request: HostRequest) throws -> HostResponse {
         guard let build = builds[buildID] else { throw HostErrors.make("build_not_found") }
         let now = options.now()
+        let baseOverride: String?
+        if case .officialTailscale(_, let publicOrigin, _) = request.origin, !publicOrigin.isEmpty {
+            baseOverride = publicOrigin
+        } else {
+            baseOverride = nil
+        }
         let session = Session(id: HostIDs.newID("s_"), token: HostIDs.newToken(), buildID: buildID, peer: peer,
-                              created: now, expires: now.addingTimeInterval(options.limits.sessionTTL), size: UInt64(build.descriptor.ipa.size))
+                              created: now, expires: now.addingTimeInterval(options.limits.sessionTTL), size: UInt64(build.descriptor.ipa.size),
+                              baseURLOverride: baseOverride)
         sessions[session.id] = session
         tokens[session.token] = session
         emitSession(session, userAgent: request.header("user-agent") ?? "")
-        let manifestURL = options.baseURL() + "/i/" + session.token + "/manifest.plist"
+        let manifestURL = (session.baseURLOverride ?? options.baseURL()) + "/i/" + session.token + "/manifest.plist"
         let escaped = Self.queryEscape(manifestURL)
         return object(["sessionId": session.id, "state": "created", "manifestUrl": manifestURL,
                        "installUrl": "itms-services://?action=download-manifest&url=" + escaped,
@@ -168,7 +179,7 @@ extension HostLogic {
             emitSession(session, userAgent: request.header("user-agent") ?? "")
         }
         return HostResponse(status: 200, headers: [("Content-Type", "text/xml")], body: .bytes(Array(Self.manifest(
-            ipaURL: options.baseURL() + "/i/" + session.token + "/app.ipa", bundleID: build.descriptor.bundleId,
+            ipaURL: (session.baseURLOverride ?? options.baseURL()) + "/i/" + session.token + "/app.ipa", bundleID: build.descriptor.bundleId,
             version: build.descriptor.version, title: build.descriptor.displayName).utf8)))
     }
 

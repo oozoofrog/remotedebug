@@ -410,6 +410,8 @@ public final class ClientModel {
     @ObservationIgnored private var idle = AutoVPNIdle()
     /// 재생 중인 스트림의 임대. 하나라도 있으면 자동으로 켠 VPN을 끄지 않는다.
     @ObservationIgnored private var activeMediaStreams: Set<UUID> = []
+    /// 공식 Tailscale 직접 전송이 일시 실패했을 때 내장 Swiftail로 우회하는 대기 시각.
+    @ObservationIgnored private var officialTailscaleUnavailableUntil: Date?
     @ObservationIgnored private var idleTask: Task<Void, Never>?
     @ObservationIgnored private var idleToken: UUID?
     /// 목록 응답(`ETag` + 본문)의 메모리 캐시. 직접 경로와 tailnet 경로가 공유한다.
@@ -764,7 +766,8 @@ public final class ClientModel {
             return
         }
         let paired = PairedHost(hostId: info.hostId, hostName: info.hostName, fqdn: joined.host, pairedAt: clock.now,
-                                updatePage: PairedHost.validUpdatePage(info.updatePage))
+                                updatePage: PairedHost.validUpdatePage(info.updatePage),
+                                tailscaleHost: PairedHost.validTailscaleHost(info.tailscaleHost))
         pairingExpiresAt = nil
         if host?.fqdn != paired.fqdn || host?.hostId != paired.hostId {
             resetHostScopedState()
@@ -1084,10 +1087,14 @@ public final class ClientModel {
                 self.refreshError = nil
                 self.refreshErrorCode = nil
                 let updatePage = PairedHost.validUpdatePage(info.updatePage)
-                if var updated = self.host, info.hostName != updated.hostName || updatePage != updated.updatePage {
+                let tailscaleHost = PairedHost.validTailscaleHost(info.tailscaleHost)
+                if var updated = self.host,
+                   info.hostName != updated.hostName || updatePage != updated.updatePage || tailscaleHost != updated.tailscaleHost {
                     if updatePage != updated.updatePage { self.log(.info, "update", "업데이트 페이지: \(updatePage?.absoluteString ?? "없음")") }
+                    if tailscaleHost != updated.tailscaleHost { self.log(.info, "vpn", "공식 Tailscale 직접 전송: \(tailscaleHost ?? "꺼짐")") }
                     updated.hostName = info.hostName
                     updated.updatePage = updatePage
+                    updated.tailscaleHost = tailscaleHost
                     self.host = updated
                     try? self.store.save(updated)
                 }
@@ -1477,9 +1484,20 @@ public final class ClientModel {
             return
         }
         guard generation == hostGeneration else { return }
+        var sessionAPI = api
         let session: SessionResponse
         do {
-            session = try await linkingOtherVPNNode(api) { try await $0.createSession(buildID: id) }
+            if let current = host, let officialAPI = makeOfficialTailscaleAPI(for: current) {
+                do {
+                    session = try await officialAPI.createSession(buildID: id)
+                    sessionAPI = officialAPI
+                } catch let error as HostAPIError where error.isConnectionFailure || error.code == "not_paired" || error.code == "too_many_attempts" {
+                    officialTailscaleUnavailableUntil = clock.now.addingTimeInterval(60)
+                    session = try await linkingOtherVPNNode(api) { try await $0.createSession(buildID: id) }
+                }
+            } else {
+                session = try await linkingOtherVPNNode(api) { try await $0.createSession(buildID: id) }
+            }
         } catch {
             guard generation == hostGeneration else { return }
             if Task.isCancelled || error is CancellationError {
@@ -1494,7 +1512,7 @@ public final class ClientModel {
             if installs[id] == .preparing { installs[id] = nil }
             return
         }
-        guard Self.isTrustedInstallURL(session.installUrl, manifestURL: session.manifestUrl, host: api.host, policy: policy) else {
+        guard Self.isTrustedInstallURL(session.installUrl, manifestURL: session.manifestUrl, host: sessionAPI.host, policy: policy) else {
             installs[id] = .failed(message: Self.untrustedInstallURLMessage)
             return
         }
@@ -1511,7 +1529,7 @@ public final class ClientModel {
         installs[id] = .waitingForInstaller
         // 확인이 멈췄으면(stopPolling) 세션을 남겨 두고 resumePolling에서 이어 간다.
         guard !Task.isCancelled else { return }
-        await pollSession(buildID: id, api: api, active: active, generation: generation)
+        await pollSession(buildID: id, api: sessionAPI, active: active, generation: generation)
     }
 
     /// Mac이 USB 케이블로 이 iPhone에 설치하게 한다(docs/protocol-addenda.md R).
@@ -1701,13 +1719,25 @@ public final class ClientModel {
               let manifest = URLComponents(string: manifestText),
               manifest.user == nil, manifest.password == nil,
               manifest.query == nil, manifest.fragment == nil,
-              let manifestHost = manifest.percentEncodedHost?.lowercased(),
-              manifestHost == host
+              let manifestHost = manifest.percentEncodedHost?.lowercased()
         else { return false }
 
-        let loopbackTest = policy.allowsLoopback && HostPolicy.loopbackHost(host) != nil
+        let expectedHost: String
+        let expectedPort: Int?
+        if let parsedExpected = URLComponents(string: "https://\(host)"), let h = parsedExpected.host?.lowercased(), let p = parsedExpected.port {
+            expectedHost = h
+            expectedPort = p
+        } else {
+            expectedHost = host.lowercased()
+            expectedPort = nil
+        }
+        guard manifestHost == expectedHost else { return false }
+
+        let loopbackTest = policy.allowsLoopback && HostPolicy.loopbackHost(expectedHost) != nil
         if loopbackTest {
             guard manifest.scheme == "https" || manifest.scheme == "http" else { return false }
+        } else if let expectedPort {
+            guard manifest.scheme == "https", manifest.port == expectedPort else { return false }
         } else {
             guard manifest.scheme == "https", manifest.port == nil || manifest.port == 443 else { return false }
         }
@@ -1829,6 +1859,7 @@ public final class ClientModel {
         refreshErrorCode = nil
         resumeTask?.cancel()
         resumeTask = nil
+        officialTailscaleUnavailableUntil = nil
     }
 
     // MARK: 경로 선택 (docs/protocol-addenda.md O)
@@ -1837,9 +1868,26 @@ public final class ClientModel {
     public func noteNetworkChange() {
         let transport = self.transport
         Task { await transport.resetConnections() }
+        officialTailscaleUnavailableUntil = nil
         guard let direct else { return }
         direct.invalidate()
         directLink = nil
+    }
+
+    /// Mac의 공식 Tailscale 직접 전송 API. Mac이 `tailscaleHost`를 알렸고 기기 토큰이 있으며 쿨다운 중이 아니면 돌려준다.
+    private func makeOfficialTailscaleAPI(for current: PairedHost) -> HostAPI? {
+        guard let tsHost = current.tailscaleHost else { return nil }
+        if let until = officialTailscaleUnavailableUntil, clock.now < until { return nil }
+        guard let authorization = direct?.linkAuthorization(for: current) else { return nil }
+        return HostAPI(
+            tailscaleHost: tsHost,
+            authorization: authorization,
+            transport: transport,
+            client: client,
+            timeouts: timing.requestTimeouts,
+            cache: listCache,
+            cacheScope: current.hostId
+        )
     }
 
     /// 직접 경로가 있거나 VPN이 연결돼 있다(꺼져 있으면 자동으로 켠다).
@@ -1884,6 +1932,14 @@ public final class ClientModel {
         }
         route(false)
         guard await ensure(), let api = makeAPI(current.fqdn) else { throw VPNNotConnected() }
+        if let officialAPI = makeOfficialTailscaleAPI(for: current) {
+            do {
+                return try await work(officialAPI)
+            } catch let error as HostAPIError where error.isConnectionFailure || error.code == "not_paired" || error.code == "too_many_attempts" {
+                officialTailscaleUnavailableUntil = clock.now.addingTimeInterval(60)
+                log(.info, "vpn", "공식 Tailscale 직접 전송 실패(\(error.code)), 내장 Swiftail로 전환")
+            }
+        }
         let result = try await linkingOtherVPNNode(api, work)
         // VPN 경로가 살아 있을 때 직접 연결 등록을 해 둔다(같은 Wi-Fi에 오면 VPN 없이 쓴다).
         if let direct, host?.hostId == current.hostId { await direct.enrollIfNeeded(using: api, host: current) }
@@ -2563,6 +2619,8 @@ public final class ClientModel {
                 let route: SpeedTestRoute
                 if let usedDirect {
                     route = .direct(usedDirect)
+                } else if api.isOfficialTailscale {
+                    route = .officialTailscale
                 } else {
                     let latestPath = await currentPeerPath?()
                     route = .vpn(latestPath)
@@ -2614,8 +2672,16 @@ public final class ClientModel {
 
     private func resolveSpeedTestAPI(for current: PairedHost, preferVPN: Bool) async -> (HostAPI, DirectLinkKind?)? {
         if preferVPN {
-            if await connectedForTransfer(), let api = makeAPI(current.fqdn) {
-                return (api, nil)
+            if await connectedForTransfer() {
+                if let officialAPI = makeOfficialTailscaleAPI(for: current) {
+                    if (try? await officialAPI.speedTestLatency(timeout: 3)) != nil {
+                        return (officialAPI, nil)
+                    }
+                    officialTailscaleUnavailableUntil = clock.now.addingTimeInterval(60)
+                }
+                if let api = makeAPI(current.fqdn) {
+                    return (api, nil)
+                }
             }
             if let directAPI = await direct?.api(for: current, client: client, timeouts: timing.requestTimeouts, cache: listCache) {
                 let kind = directAPI.directLink ?? .network
@@ -2630,8 +2696,16 @@ public final class ClientModel {
                 return (directAPI, kind)
             }
             directLink = nil
-            if await connectedForTransfer(), let api = makeAPI(current.fqdn) {
-                return (api, nil)
+            if await connectedForTransfer() {
+                if let officialAPI = makeOfficialTailscaleAPI(for: current) {
+                    if (try? await officialAPI.speedTestLatency(timeout: 3)) != nil {
+                        return (officialAPI, nil)
+                    }
+                    officialTailscaleUnavailableUntil = clock.now.addingTimeInterval(60)
+                }
+                if let api = makeAPI(current.fqdn) {
+                    return (api, nil)
+                }
             }
             return nil
         }

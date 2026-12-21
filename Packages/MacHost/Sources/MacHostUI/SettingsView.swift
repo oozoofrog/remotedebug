@@ -121,6 +121,8 @@ struct AdvancedSettings: View {
 
             TailscaleTokenSection()
 
+            OfficialTailscaleSection()
+
             UpdatePageSection()
 
             Section {
