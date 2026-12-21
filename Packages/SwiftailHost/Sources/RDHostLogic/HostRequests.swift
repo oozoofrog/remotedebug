@@ -7,7 +7,8 @@ extension HostLogic {
         switch route.name {
         case "info":
             let info = options.info()
-            let update = options.updatePageURL()
+            let configured = options.updatePageURL()
+            let update = configured.isEmpty ? (swiftailUpdatePageURL() ?? "") : configured
             return json(InfoResponse(hostId: info.hostID, hostName: info.hostName, fqdn: info.fqDN, protocolVersion: 1,
                                      appVersion: info.appVersion, buildCount: builds.count, updatePage: update.isEmpty ? nil : update))
         case "builds":

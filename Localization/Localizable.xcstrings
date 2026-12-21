@@ -9738,6 +9738,34 @@
         }
       }
     },
+    "RemoteDebug iPhone 앱은 자기 VPN으로 자기 업데이트를 받을 수 없습니다. iPhone·iPad에서 같은 계정의 공식 Tailscale을 켜고 내장 Tailscale 주소를 열면 Mac에 공식 Tailscale 앱 없이도 설치됩니다. 다른 계정의 공식 Tailscale을 쓰려면 아래의 공식 Tailscale 경로를 엽니다.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The RemoteDebug iPhone app cannot install its own update over its own VPN. Turn on official Tailscale with the same account on your iPhone or iPad and open the built-in Tailscale address—no official Tailscale app is needed on the Mac. To use a different Tailscale account, open the official Tailscale route below."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RemoteDebug iPhoneアプリは自身のVPN経由で自分自身をアップデートできません。iPhone・iPadで同じアカウントの公式Tailscaleをオンにして内蔵Tailscaleアドレスを開くと、Macに公式Tailscaleアプリがなくてもインストールできます。別アカウントの公式Tailscaleを使う場合は、下の公式Tailscale経路を開いてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RemoteDebug iPhone App 无法通过自身的 VPN 安装自身更新。在 iPhone 或 iPad 上使用同一账号开启官方 Tailscale 并打开内置 Tailscale 地址，即使 Mac 上未安装官方 Tailscale App 也能安装。若需使用其他账号的官方 Tailscale，请打开下方的官方 Tailscale 路径。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RemoteDebug iPhone App 無法透過自身的 VPN 安裝自身更新。在 iPhone 或 iPad 上使用同一帳號開啟官方 Tailscale 並開啟內建 Tailscale 位址，即使 Mac 上未安裝官方 Tailscale App 也能安裝。若需使用其他帳號的官方 Tailscale，請開啟下方的官方 Tailscale 路徑。"
+          }
+        }
+      }
+    },
     "RemoteDebug iPhone 앱은 자기 VPN으로 자기 업데이트를 받을 수 없습니다. iPhone에서 공식 Tailscale을 켜고 이 주소를 열면 설치됩니다. iPhone 앱의 업데이트 버튼이 이 주소와 순서를 안내합니다. 주소는 이 Mac의 tailnet 안에서만 열립니다.": {
       "localizations": {
         "en": {
@@ -13609,6 +13637,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "iPhone App 安裝…"
+          }
+        }
+      }
+    },
+    "iPhone 앱 업데이트": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone App Updates"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhoneアプリのアップデート"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新 iPhone App"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone App 更新"
           }
         }
       }
@@ -45917,6 +45973,62 @@
           "stringUnit": {
             "state": "translated",
             "value": "位址長度"
+          }
+        }
+      }
+    },
+    "주소(내장 Tailscale)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Address (Built-in Tailscale)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アドレス(内蔵Tailscale)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地址（内置 Tailscale）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位址（內建 Tailscale）"
+          }
+        }
+      }
+    },
+    "주소(공식 Tailscale)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Address (Official Tailscale)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アドレス(公式Tailscale)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地址（官方 Tailscale）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位址（官方 Tailscale）"
           }
         }
       }

@@ -241,8 +241,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             projects = ProjectsModel(
                 root: paths.root,
                 hostStatus: { [weak model, weak updatePage] in
-                    ProjectsModel.HostStatus(sharing: model?.isRunning ?? false, installPage: model?.installPageURL?.absoluteString,
-                                             updatePage: updatePage?.pageURL?.absoluteString)
+                    let swiftailUpdate = updatePage?.servedBuild != nil ? model?.swiftailUpdatePageURL?.absoluteString : nil
+                    return ProjectsModel.HostStatus(sharing: model?.isRunning ?? false, installPage: model?.installPageURL?.absoluteString,
+                                                    updatePage: updatePage?.pageURL?.absoluteString ?? swiftailUpdate)
                 },
                 openPairing: { [weak model] in
                     guard let model else { return .failure(.init(String(localized: "RemoteDebug가 준비되지 않았습니다."))) }

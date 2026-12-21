@@ -420,13 +420,26 @@ Mac 앱이 `UpdatePageServing`(구현 `SwiftailUpdatePage`)으로 `UpdatePageSer
 
 ### I.2 `/v1/info`의 `updatePage`
 
-서버가 돌고 `page`와 `publicURL`이 모두 있으면 `/v1/info`에 `"updatePage":"<publicURL>"`을 더한다. iPhone 앱은 https 주소만 받아 페어링 정보에 저장하고, 앱 VPN이 꺼져 있을 때도 이 주소를 연다.
+공식 Tailscale 업데이트 페이지 서버가 돌고 `page`와 `publicURL`이 모두 있으면 `/v1/info`에 `"updatePage":"<publicURL>"`을 더한다. 공식 Tailscale 경로가 열려 있지 않고 Mac 호스트에 게시된 `RemoteDebugPhone` 빌드와 HTTPS 기준 주소가 있으면 내장 Swiftail 업데이트 페이지 주소(`https://<fqdn>/update/`, I.4)를 `"updatePage"`로 돌려준다. iPhone 앱은 https 주소만 받아 페어링 정보에 저장하고, 앱 VPN이 꺼져 있을 때도 이 주소를 연다.
 
 ### I.3 앱 동작
 
-- Mac 앱: 시작할 때 서버를 연다. 경로(`/remotedebug-update-<32자>`)와 포트는 `update-page.json`에 저장해 다시 쓴다. 게시된 빌드 중 번들 id가 `<앞부분>.RemoteDebugPhone`(기본 앞부분은 `Config/Signing.xcconfig`의 `RD_BUNDLE_PREFIX`, 다른 팀으로 서명한 앞부분도 포함)인 가장 최근 빌드를 자동으로 올린다. **네트워크 > iPhone 앱 업데이트**의 **공식 Tailscale로 열기**가 `tailscale serve --bg --yes --set-path <경로> http://127.0.0.1:<포트>`를, **닫기**가 `tailscale serve --https=443 --set-path <경로> off`를 실행한다. 공식 Tailscale 상태는 60초마다 다시 읽는다. 공식 Tailscale 명령은 `/Applications/Tailscale.app/Contents/MacOS/Tailscale`, `/opt/homebrew/bin/tailscale`, `/usr/local/bin/tailscale` 순서로 찾는다.
+- Mac 앱: 시작할 때 서버를 연다. 경로(`/remotedebug-update-<32자>`)와 포트는 `update-page.json`에 저장해 다시 쓴다. 게시된 빌드 중 번들 id가 `<앞부분>.RemoteDebugPhone`(기본 앞부분은 `Config/Signing.xcconfig`의 `RD_BUNDLE_PREFIX`, 다른 팀으로 서명한 앞부분도 포함)인 가장 최근 빌드를 자동으로 올린다. 설정 창 **고급 > iPhone 앱 업데이트**에는 공유 중일 때 바로 쓸 수 있는 내장 Tailscale 주소(`https://<fqdn>/update/`)와 공식 Tailscale 경로 제어를 함께 보인다. **공식 Tailscale로 열기**가 `tailscale serve --bg --yes --set-path <경로> http://127.0.0.1:<포트>`를, **닫기**가 `tailscale serve --https=443 --set-path <경로> off`를 실행한다. 공식 Tailscale 상태는 60초마다 다시 읽는다. 공식 Tailscale 명령은 `/Applications/Tailscale.app/Contents/MacOS/Tailscale`, `/opt/homebrew/bin/tailscale`, `/usr/local/bin/tailscale` 순서로 찾는다.
 - iPhone 앱: RemoteDebug 앱에는 자기 업데이트 화면이 없다. 자기 빌드는 업데이트 앱이 설치한다(M.4). 업데이트 페이지는 업데이트 앱 없이 설치할 때 Safari에서 직접 연다. 앱은 `updatePage` 값을 페어링 정보에 저장만 한다.
-- 에이전트 `status` 응답에 `updatePage`가 있다.
+- 에이전트 `status` 응답에 `updatePage`가 있다(공식 Tailscale 경로가 열려 있으면 그 주소, 아니면 게시된 `RemoteDebugPhone` 빌드가 있을 때 내장 Tailscale 주소).
+
+### I.4 내장 Swiftail 노드의 업데이트 페이지(`/update/`)
+
+Mac에 공식 Tailscale 앱이나 `tailscale serve`가 없어도, iPhone·iPad에서 Mac과 같은 Tailscale 계정의 공식 Tailscale VPN(또는 페어링·연결된 노드)을 켜면 Mac 앱의 내장 Swiftail HTTPS 서버(`https://<rd-mac>.<tailnet>.ts.net/update/`)에서 바로 RemoteDebug 앱을 설치할 수 있다.
+
+- 경로(tailnet 리스너 전용, 직접 연결 `.direct`에서는 열지 않음, `GET`·`HEAD`만 허용):
+  - `/update`: `301 Moved Permanently`로 `/update/`로 보낸다.
+  - `/update/`, `/update/index.html`: 가장 최근 `RemoteDebugPhone` 빌드의 안내와 `itms-services://` 설치 링크를 담은 HTML(없으면 빈 안내).
+  - `/update/manifest.plist`: `https://<fqdn>/update/RemoteDebug.ipa`를 가리키는 OTA 매니페스트(`application/xml`). 빌드나 HTTPS 주소가 없으면 404.
+  - `/update/RemoteDebug.ipa`: 가장 최근 `RemoteDebugPhone` 빌드의 IPA(`Range` 지원, 전송 중 하드 링크 유지). 파일이 바뀌었으면 410, 빌드가 없으면 404.
+  - `/update/icon.png`: 빌드의 PNG 아이콘(없으면 404).
+- 접근 제어: 모든 `/update`·`/update/*` 요청은 먼저 tailnet 상대 신원을 확인한다. 허용 목록에 있거나 묶인 노드, 또는 `AccountIdentity.isSameAccount(selfLoginName, peer.loginName)`이 참인 같은 사람 Tailscale 계정 노드만 허용한다(태그 노드와 다른 계정은 403 `account_mismatch`). `accountJoinEnabled`(W절)가 꺼져 있어도 같은 계정의 업데이트 페이지 열람·설치는 허용하며, 허용 목록에는 추가하지 않는다.
+- 보안 헤더: 모든 응답에 `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`를 붙이고 HTML에는 `X-Frame-Options: DENY`와 `Content-Security-Policy`를 붙인다. 매니페스트와 설치 링크의 주소는 요청 `Host` 헤더가 아니라 호스트의 HTTPS 기준 주소(`options.baseURL()`)로 만든다.
 
 ## J. 앱 QR의 1회용 Tailscale 키
 

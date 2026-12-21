@@ -322,21 +322,22 @@ iPhone 앱은 호스트와 경로가 설정과 같은 https 링크만 페어링 
 
 RemoteDebug iPhone 앱은 설치하는 동안 자기 VPN이 꺼지므로 자기 빌드를 스스로 설치하지 않는다. 업데이트 앱(RD 업데이트)에서 설치한다: RD 업데이트를 열고 RemoteDebug 빌드의 **업데이트**를 누른다. RD 업데이트는 RemoteDebug의 빌드 목록에서 설치한다. 규칙은 [`protocol-addenda.md`](protocol-addenda.md)의 M.
 
-아래는 RD 업데이트 없이 Mac의 공식 Tailscale로 받는 방법이다. 규칙은 [`protocol-addenda.md`](protocol-addenda.md)의 I.
+아래는 RD 업데이트 없이 Safari로 받는 방법이다. 규칙은 [`protocol-addenda.md`](protocol-addenda.md)의 I.
 
-처음 한 번(Mac):
+같은 Tailscale 계정(Mac에 공식 Tailscale 앱 불필요):
 
-1. Mac에 공식 Tailscale 앱을 설치하고 로그인한다. iPhone의 공식 Tailscale도 같은 tailnet에 로그인한다.
-2. RemoteDebug Mac 앱 설정 창(⌘,) **고급** 탭의 "iPhone 앱 업데이트"에서 **공식 Tailscale로 열기**를 누른다. "열림"과 주소가 나온다.
-
-업데이트할 때마다:
-
-1. Mac에서 이 저장소의 `RemoteDebug.xcodeproj`를 스킴 `RemoteDebugPhone`으로 빌드해 게시한다(앱 화면의 **빌드해서 게시**나 `rd build`). 업데이트 페이지는 가장 최근 빌드를 자동으로 내준다.
-2. iPhone에서 공식 Tailscale 앱을 연결한다(RemoteDebug VPN은 꺼진다).
-3. Mac 앱 설정 창(⌘,) **고급** 탭의 "iPhone 앱 업데이트"에 나온 주소를 iPhone의 Safari로 연다. Safari에서 **설치**, iOS 창에서 **설치**를 누른다.
+1. Mac에서 `RemoteDebug.xcodeproj`를 스킴 `RemoteDebugPhone`으로 빌드해 게시하고 공유를 켜 둔다.
+2. iPhone·iPad에서 Mac과 같은 계정의 공식 Tailscale 앱을 연결한다(RemoteDebug VPN은 꺼진다).
+3. Mac 앱 설정 창(⌘,) **고급** 탭의 "iPhone 앱 업데이트"에 나온 **주소(내장 Tailscale)**(`https://<rd-mac>.<tailnet>.ts.net/update/`)를 iPhone·iPad의 Safari로 연다. Safari에서 **설치**, iOS 창에서 **설치**를 누른다.
 4. 설치가 끝나면 RemoteDebug를 열고 VPN을 다시 켠다. 설정 > "이 앱"의 버전으로 확인한다.
 
-- 업데이트 페이지 주소는 Mac의 공식 Tailscale tailnet 안에서만 열린다. Mac 앱이 꺼져 있으면 페이지가 응답하지 않는다.
+다른 계정의 공식 Tailscale로 받아야 할 때(Mac 공식 Tailscale 필요):
+
+1. Mac에 공식 Tailscale 앱을 설치하고 로그인한다. iPhone의 공식 Tailscale도 같은 tailnet에 로그인한다.
+2. RemoteDebug Mac 앱 설정 창(⌘,) **고급** 탭의 "iPhone 앱 업데이트"에서 **공식 Tailscale로 열기**를 누른다. "열림"과 **주소(공식 Tailscale)**가 나온다.
+3. 위 2~4와 같이 iPhone에서 공식 Tailscale을 연결해 그 주소를 Safari로 열어 설치한다.
+
+- 내장 Tailscale 업데이트 페이지(`/update/`)는 Mac과 같은 Tailscale 계정의 기기 또는 이미 페어링된 기기만 tailnet으로 열 수 있다. Mac 앱이 꺼져 있으면 페이지가 응답하지 않는다.
 
 ### Mac에서 iPhone으로 파일 보내기
 

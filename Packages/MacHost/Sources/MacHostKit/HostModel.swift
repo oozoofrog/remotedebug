@@ -323,6 +323,13 @@ public final class HostModel {
         return Self.installPageURL(fqdn: fqdn, tls: tls, port: port, code: nil)
     }
 
+    /// 내장 Swiftail 노드에서 같은 Tailscale 계정(또는 페어링된 기기)에 바로 내주는 iPhone·iPad 앱 업데이트 페이지 주소(`https://<fqdn>/update/`).
+    /// TLS가 준비되고 공유 중일 때(`installPageURL`이 https일 때) 나온다.
+    public var swiftailUpdatePageURL: URL? {
+        guard let base = installPageURL, base.scheme == "https" else { return nil }
+        return base.appendingPathComponent("update", isDirectory: true)
+    }
+
     /// 지금 열린 코드를 넣은 설치 페이지 링크(`…/#code=<코드>`). 만료·사용·폐기됐거나 지금 코드가 아니면 nil.
     public func installPageURL(code: PairingCode) -> URL? {
         guard code == pairingCode, let tls = coreListensTLS, let fqdn = status?.fqdn,

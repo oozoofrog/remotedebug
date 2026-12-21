@@ -2,13 +2,17 @@ import AppKit
 import MacHostKit
 import SwiftUI
 
-/// RemoteDebug iPhone 앱 자신의 업데이트를 공식 Tailscale로 내주는 칸.
+/// RemoteDebug iPhone 앱 자신의 업데이트를 내장 Swiftail 노드 또는 공식 Tailscale로 내주는 칸.
 struct UpdatePageSection: View {
+    @Environment(HostModel.self) private var model: HostModel?
     @Environment(UpdatePageModel.self) private var page: UpdatePageModel?
 
     var body: some View {
         if let page {
             Section {
+                if let swiftailURL = model?.swiftailUpdatePageURL {
+                    copyableURLRow(title: String(localized: "주소(내장 Tailscale)"), url: swiftailURL)
+                }
                 status(page)
                 if let build = page.servedBuild {
                     LabeledContent("올린 빌드") {
@@ -21,22 +25,7 @@ struct UpdatePageSection: View {
                     }
                 }
                 if let url = page.pageURL {
-                    LabeledContent("주소") {
-                        HStack(spacing: 6) {
-                            Text(url.absoluteString)
-                                .textSelection(.enabled)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Button {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(url.absoluteString, forType: .string)
-                            } label: {
-                                Label("주소 복사", systemImage: "doc.on.doc").labelStyle(.iconOnly)
-                            }
-                            .buttonStyle(.borderless)
-                            .help("주소 복사")
-                        }
-                    }
+                    copyableURLRow(title: String(localized: "주소(공식 Tailscale)"), url: url)
                 }
                 if let error = page.lastError {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -46,9 +35,28 @@ struct UpdatePageSection: View {
                 actions(page)
                     .task { await page.refresh() }
             } header: {
-                Text("iPhone 앱 업데이트(공식 Tailscale)")
+                Text("iPhone 앱 업데이트")
             } footer: {
-                Text("RemoteDebug iPhone 앱은 자기 VPN으로 자기 업데이트를 받을 수 없습니다. iPhone에서 공식 Tailscale을 켜고 이 주소를 열면 설치됩니다. iPhone 앱의 업데이트 버튼이 이 주소와 순서를 안내합니다. 주소는 이 Mac의 tailnet 안에서만 열립니다.")
+                Text("RemoteDebug iPhone 앱은 자기 VPN으로 자기 업데이트를 받을 수 없습니다. iPhone·iPad에서 같은 계정의 공식 Tailscale을 켜고 내장 Tailscale 주소를 열면 Mac에 공식 Tailscale 앱 없이도 설치됩니다. 다른 계정의 공식 Tailscale을 쓰려면 아래의 공식 Tailscale 경로를 엽니다.")
+            }
+        }
+    }
+
+    private func copyableURLRow(title: String, url: URL) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 6) {
+                Text(url.absoluteString)
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                } label: {
+                    Label("주소 복사", systemImage: "doc.on.doc").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.borderless)
+                .help("주소 복사")
             }
         }
     }

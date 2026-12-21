@@ -117,6 +117,31 @@ extension HostModelTests {
         h.core.state.withLock { $0.status = readyStatus() }
         await h.model.start()
         #expect(h.model.installPageURL?.absoluteString == "https://\(Self.fqdn):8080/")
+        #expect(h.model.swiftailUpdatePageURL?.absoluteString == "https://\(Self.fqdn):8080/update/")
         await h.model.stop()
+    }
+
+    /// 내장 Swiftail 업데이트 페이지 주소는 HTTPS 설치 페이지가 열렸을 때만 나온다(평문 HTTP와 공유 전·중지는 nil).
+    @Test func swiftailUpdatePageURLRequiresHTTPSInstallPage() async throws {
+        let h = try makeHarness("swiftail-update-url")
+        #expect(h.model.swiftailUpdatePageURL == nil)
+        await h.model.start()
+        #expect(h.model.swiftailUpdatePageURL?.absoluteString == "https://\(Self.fqdn)/update/")
+
+        h.model.handle(.state(readyStatus(tlsReady: false)))
+        #expect(h.model.swiftailUpdatePageURL == nil)
+        h.model.handle(.state(readyStatus(fqdn: "rd-mac-2.example.ts.net")))
+        #expect(h.model.swiftailUpdatePageURL?.absoluteString == "https://rd-mac-2.example.ts.net/update/")
+        await h.model.stop()
+        #expect(h.model.swiftailUpdatePageURL == nil)
+
+        // 루프백 평문 모드(http://)에서는 iOS OTA 설치가 불가능하므로 nil.
+        let plain = try makeHarness("swiftail-update-plain", port: 8080)
+        plain.core.state.withLock { $0.status = readyStatus(tlsReady: false, certificates: false) }
+        plain.model.controlURL = "http://127.0.0.1:9999"
+        await plain.model.start()
+        #expect(plain.model.installPageURL?.scheme == "http")
+        #expect(plain.model.swiftailUpdatePageURL == nil)
+        await plain.model.stop()
     }
 }

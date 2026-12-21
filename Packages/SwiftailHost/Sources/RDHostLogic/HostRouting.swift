@@ -113,6 +113,7 @@ extension HostLogic {
         var callerStableID = ""
         let early: HostResponse? = locked {
             if !direct, let page = pageResponse(request, rawPath: rawPath) { return page }
+            if !direct, let update = updatePageResponse(request, rawPath: rawPath) { return update }
             if case .direct(let ip, _) = request.origin {
                 switch authenticateDirect(request, ip: ip, path: hostPercentDecode(rawPath) ?? rawPath) {
                 case .success(let authenticated): peer = authenticated
