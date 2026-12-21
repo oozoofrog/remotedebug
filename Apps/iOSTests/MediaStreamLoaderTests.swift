@@ -171,6 +171,56 @@ struct MediaStreamLoaderTests {
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 
+    @Test("타임아웃이 나면 조각 크기를 256KiB로 낮춰 재시도해 끝까지 받는다")
+    func pumpRetriesTimeoutWithSmallerChunks() async throws {
+        let kib: Int64 = 1024
+        let size = Int(1400 * kib)
+        let host = FakeHost(size: size)
+        let seen = Mutex<[Range<Int64>]>([])
+        let failedOnce = Mutex(false)
+        let sink = Sink()
+        let delivered = try await MediaStreamLoader.pump(
+            from: 0,
+            to: Int64(size),
+            retryDelay: .zero,
+            fetch: { range in
+                seen.withLock { $0.append(range) }
+                if range.lowerBound == 256 * kib, range.count == Int(MediaStreamType.chunkSize) {
+                    let shouldFail = failedOnce.withLock { value -> Bool in
+                        if value { return false }
+                        value = true
+                        return true
+                    }
+                    if shouldFail {
+                        throw HostAPIError(status: 0, code: HostAPIError.timedOutCode, message: "simulated cellular congestion")
+                    }
+                }
+                return try host.fetch(range)
+            }
+        ) { data in
+            sink.append(data)
+            return true
+        }
+        #expect(delivered == Int64(size))
+        #expect(sink.data == host.bytes)
+        let ranges = seen.withLock { $0 }
+        // 두 번째 조각(256KiB..<1280KiB)이 타임아웃된 뒤 256KiB..<512KiB로 줄여서 재시도한다.
+        #expect(ranges.contains(256 * kib..<1280 * kib))
+        #expect(ranges.contains(256 * kib..<512 * kib))
+    }
+
+    @Test("재시도 대상이 아닌 오류(ETag 불일치 등)는 곧바로 던진다")
+    func pumpDoesNotRetryNonTransientErrors() async throws {
+        let attempts = Mutex(0)
+        await #expect(throws: MediaStreamError.eTagMismatch) {
+            try await MediaStreamLoader.pump(from: 0, to: 100, retryDelay: .zero, fetch: { _ in
+                attempts.withLock { $0 += 1 }
+                throw MediaStreamError.eTagMismatch
+            }) { _ in true }
+        }
+        #expect(attempts.withLock { $0 } == 1)
+    }
+
     // MARK: VPN 임대
 
     @Test("임대: 아무것도 받거나 재생하지 않으면 잡지 않는다")

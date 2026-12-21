@@ -71,11 +71,14 @@ public struct HostAPI: Sendable {
         public var list: TimeInterval
         /// `POST /v1/builds/{id}/sessions`. 호스트가 응답 전에 IPA 전체의 해시를 다시 계산하므로 길게 둔다.
         public var createSession: TimeInterval
+        /// 미디어 스트리밍 Range 조각 요청. 셀룰러·DERP나 동시 다운로드 경합 중에도 조각이 조기 중단되지 않도록 넉넉히 둔다.
+        public var streamChunk: TimeInterval
 
-        public init(request: TimeInterval = 10, list: TimeInterval = 30, createSession: TimeInterval = 60) {
+        public init(request: TimeInterval = 10, list: TimeInterval = 30, createSession: TimeInterval = 60, streamChunk: TimeInterval = 45) {
             self.request = request
             self.list = list
             self.createSession = createSession
+            self.streamChunk = streamChunk
         }
 
         public static let standard = Timeouts()
@@ -438,7 +441,7 @@ public struct HostAPI: Sendable {
         for component in path { url.append(path: component, directoryHint: .notDirectory) }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = timeouts.request
+        request.timeoutInterval = timeouts.streamChunk
         request.setValue(client.headerValue, forHTTPHeaderField: "X-RD-Client")
         request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
         let expected = (expectedSHA256?.isEmpty ?? true) ? nil : expectedSHA256

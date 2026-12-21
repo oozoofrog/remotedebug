@@ -137,10 +137,16 @@ public enum MediaStreamType {
 
     /// 다음에 받을 범위. 끝이 정해지지 않은 AVPlayer 요청도 한 번에 한 조각만 받아 파일 전체를 메모리에 올리지 않는다.
     /// `currentOffset`이 `endOffset` 이상이면 빈 범위를 돌려준다.
-    public static func nextChunkRange(currentOffset: Int64, endOffset: Int64, isInitial: Bool) -> Range<Int64> {
+    public static func nextChunkRange(
+        currentOffset: Int64,
+        endOffset: Int64,
+        isInitial: Bool,
+        maxChunkSize: Int64 = chunkSize
+    ) -> Range<Int64> {
         let start = max(0, currentOffset)
         guard start < endOffset else { return endOffset..<endOffset }
-        let size = isInitial ? initialChunkSize : chunkSize
+        let steady = max(initialChunkSize, min(maxChunkSize, chunkSize))
+        let size = isInitial ? initialChunkSize : steady
         let (sum, overflow) = start.addingReportingOverflow(size)
         return start..<(overflow ? endOffset : min(sum, endOffset))
     }

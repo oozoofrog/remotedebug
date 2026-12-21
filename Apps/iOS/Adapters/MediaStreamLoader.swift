@@ -247,23 +247,33 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
 
     /// `start`부터 `end`까지 `MediaStreamType.nextChunkRange`로 나눠 받으며 조각마다 바로 넘긴다.
     /// `cache`가 있으면 이미 받은 구간은 네트워크 요청 없이 바로 넘긴다.
+    /// 일시적 타임아웃·연결 끊김이 나면 조각 크기를 256KiB로 낮춰 제한 횟수만큼 재시도한다.
     /// `deliver`가 `false`를 돌려주면(요청이 취소됨) 멈춘다. 돌려준 값은 넘긴 바이트 수다.
     @discardableResult
     static func pump(
         from start: Int64,
         to end: Int64,
         cache: MediaStreamByteCache? = nil,
+        maxRetriesPerChunk: Int = 2,
+        retryDelay: Duration = .milliseconds(250),
         fetch: @escaping Fetch,
         deliver: @Sendable (Data) async -> Bool
     ) async throws -> Int64 {
         var offset = start
         var end = end
         var isInitial = true
+        var adaptiveChunkSize = MediaStreamType.chunkSize
+        var allowPrefetch = true
         var prefetched: (range: Range<Int64>, task: Task<MediaStreamChunk, any Error>)?
         defer { prefetched?.task.cancel() }
 
-        func plannedRange(from currentOffset: Int64, end currentEnd: Int64, isInitial initial: Bool) -> Range<Int64> {
-            var range = MediaStreamType.nextChunkRange(currentOffset: currentOffset, endOffset: currentEnd, isInitial: initial)
+        func plannedRange(from currentOffset: Int64, end currentEnd: Int64, isInitial initial: Bool, maxChunk: Int64) -> Range<Int64> {
+            var range = MediaStreamType.nextChunkRange(
+                currentOffset: currentOffset,
+                endOffset: currentEnd,
+                isInitial: initial,
+                maxChunkSize: maxChunk
+            )
             if let nextCached = cache?.nextCachedStart(after: currentOffset), nextCached > currentOffset, nextCached < range.upperBound {
                 range = currentOffset..<nextCached
             }
@@ -278,20 +288,54 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
                 isInitial = false
                 continue
             }
-            let range = plannedRange(from: offset, end: end, isInitial: isInitial)
-            guard !range.isEmpty, range.lowerBound == offset else {
-                throw MediaStreamLoaderError.invalidRange
-            }
+
+            var attempt = 0
             let chunk: MediaStreamChunk
-            if let current = prefetched, current.range == range {
-                prefetched = nil
-                chunk = try await current.task.value
-            } else {
-                prefetched?.task.cancel()
-                prefetched = nil
-                chunk = try await fetch(range)
+            let elapsed: Duration
+            while true {
+                let range = plannedRange(from: offset, end: end, isInitial: isInitial, maxChunk: adaptiveChunkSize)
+                guard !range.isEmpty, range.lowerBound == offset else {
+                    throw MediaStreamLoaderError.invalidRange
+                }
+                let started = ContinuousClock.now
+                do {
+                    if attempt == 0, let current = prefetched, current.range == range {
+                        prefetched = nil
+                        chunk = try await current.task.value
+                    } else {
+                        prefetched?.task.cancel()
+                        prefetched = nil
+                        chunk = try await fetch(range)
+                    }
+                    elapsed = started.duration(to: ContinuousClock.now)
+                    break
+                } catch {
+                    prefetched?.task.cancel()
+                    prefetched = nil
+                    guard attempt < maxRetriesPerChunk, !Task.isCancelled, Self.isRetryableStreamError(error) else {
+                        throw error
+                    }
+                    attempt += 1
+                    adaptiveChunkSize = MediaStreamType.initialChunkSize
+                    allowPrefetch = false
+                    if retryDelay > .zero {
+                        try await Task.sleep(for: retryDelay)
+                    }
+                }
             }
+
             try Task.checkCancellation()
+            if elapsed >= .seconds(4) {
+                adaptiveChunkSize = MediaStreamType.initialChunkSize
+                allowPrefetch = false
+            } else if elapsed >= .seconds(2) {
+                adaptiveChunkSize = max(MediaStreamType.initialChunkSize, MediaStreamType.chunkSize / 2)
+                allowPrefetch = false
+            } else if attempt == 0 {
+                adaptiveChunkSize = MediaStreamType.chunkSize
+                allowPrefetch = true
+            }
+
             cache?.store(start: chunk.startOffset, data: chunk.data)
             if chunk.totalLength > 0 { end = min(end, chunk.totalLength) }
             let chunkEnd = chunk.startOffset + Int64(chunk.data.count)
@@ -302,8 +346,8 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
             let to = Int(min(chunkEnd, end) - chunk.startOffset)
             let slice = chunk.data.subdata(in: from..<to)
             let nextOffset = offset + Int64(slice.count)
-            if nextOffset < end, cache?.readPrefix(from: nextOffset, upTo: end) == nil {
-                let nextRange = plannedRange(from: nextOffset, end: end, isInitial: false)
+            if allowPrefetch, nextOffset < end, cache?.readPrefix(from: nextOffset, upTo: end) == nil {
+                let nextRange = plannedRange(from: nextOffset, end: end, isInitial: false, maxChunk: adaptiveChunkSize)
                 if !nextRange.isEmpty, nextRange.lowerBound == nextOffset, prefetched?.range != nextRange {
                     prefetched?.task.cancel()
                     prefetched = (nextRange, Task { try await fetch(nextRange) })
@@ -314,6 +358,16 @@ final class MediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @uncheck
             isInitial = false
         }
         return offset - start
+    }
+
+    static func isRetryableStreamError(_ error: any Error) -> Bool {
+        if let api = error as? HostAPIError {
+            return api.code == HostAPIError.timedOutCode || api.code == HostAPIError.connectionFailedCode
+        }
+        if let url = error as? URLError {
+            return url.code == .timedOut || url.code == .networkConnectionLost
+        }
+        return false
     }
 
     // MARK: queue
