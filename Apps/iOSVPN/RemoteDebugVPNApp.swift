@@ -82,7 +82,8 @@ final class VPNServices {
     /// 공용 설정의 Mac을 다시 읽고 빌드 목록을 받는다. RemoteDebug 앱에서 Mac을 바꾸거나 잊었으면 따라간다.
     func syncPairing() async {
         let stored = hostStore.load()
-        if let current = model.host, stored?.hostId != current.hostId || stored?.fqdn != current.fqdn {
+        if let current = model.host,
+           stored?.hostId != current.hostId || stored?.fqdn != current.fqdn || stored?.tailscaleHost != current.tailscaleHost {
             model = Self.makeModel(store: hostStore, opener: opener, tunnel: tunnel, direct: directConnection.route)
         }
         if model.host == nil {

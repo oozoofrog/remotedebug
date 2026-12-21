@@ -144,9 +144,20 @@ extension HostLogic {
                     }
                     peer = session.peer
                 } else {
-                    switch authenticateDirect(request, ip: ip, path: hostPercentDecode(rawPath) ?? rawPath) {
-                    case .success(let authenticated): peer = authenticated
-                    case .failure(let response): return response.value
+                    if request.header("authorization") != nil {
+                        switch authenticateDirect(request, ip: ip, path: hostPercentDecode(rawPath) ?? rawPath) {
+                        case .success(let authenticated): peer = authenticated
+                        case .failure(let response):
+                            if let sameAccountPeer = resolveOfficialTailscaleSameAccountPeer(loginName: loginName) {
+                                peer = sameAccountPeer
+                            } else {
+                                return response.value
+                            }
+                        }
+                    } else if let sameAccountPeer = resolveOfficialTailscaleSameAccountPeer(loginName: loginName) {
+                        peer = sameAccountPeer
+                    } else {
+                        return deny("not_paired", peer: nil, path: rawPath)
                     }
                 }
             } else if case .tailnet(let identity) = request.origin { peer = identity }
@@ -169,11 +180,22 @@ extension HostLogic {
             guard let identity = peer, !identity.stableID.isEmpty else { return deny("not_paired", peer: nil, path: rawPath) }
             callerStableID = identity.stableID
             if !route.acceptsUnknownNode && devices[identity.stableID] == nil {
-                // addenda S: 기기 항목에 묶은 노드면 그 기기의 신원으로 처리한다. 직접 연결은 이미 토큰의 기기 신원이다.
-                guard case .tailnet = request.origin, let device = linkedDevice(identity.stableID) else {
+                // addenda S: 기기 항목에 묶은 노드면 그 기기의 신원으로 처리한다.
+                // addenda W: 같은 Tailscale 사람 계정의 tailnet 노드는 별도 페어링·토큰 없이 즉시 허용한다.
+                if case .tailnet = request.origin {
+                    if let device = linkedDevice(identity.stableID) {
+                        peer = device.hostPeer
+                    } else if accountJoinEnabled,
+                              !blockedAccountNodes.contains(identity.stableID),
+                              AccountIdentity.isSameAccount(options.selfLoginName(), identity.loginName) {
+                        let admitted = admitSameAccountPeer(identity)
+                        peer = admitted.hostPeer
+                    } else {
+                        return deny("not_paired", peer: identity, path: rawPath)
+                    }
+                } else {
                     return deny("not_paired", peer: identity, path: rawPath)
                 }
-                peer = device.hostPeer
             }
             guard let peer else { return deny("not_paired", peer: nil, path: rawPath) }
             if route.name == "agentRequest" || route.name == "agentCancel" {

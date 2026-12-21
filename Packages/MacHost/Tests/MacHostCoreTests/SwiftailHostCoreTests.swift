@@ -370,7 +370,8 @@ struct SwiftailHostCoreTests {
                          certDomains: ["rd-mac-0000test.tail0001.ts.net"], loginName: login)
         }
 
-        // 설정이 꺼져 있으면(기본) 계정이 같아도 받지 않는다.
+        // 명시적으로 끄면 계정이 같아도 받지 않는다.
+        try await core.setAccountJoin(.off)
         fake.node.update { $0.snapshot = running(login: "user@example.com") }
         #expect(await eventually { sink.states.last?.loginName == "user@example.com" })
         #expect(await join(phone) == 403)

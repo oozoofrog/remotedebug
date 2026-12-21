@@ -137,8 +137,8 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
     var agentBoard = Data(#"{"enabled":false,"projects":[],"agents":[],"requests":[]}"#.utf8)
     var agentEnabled = false
     var delegatedPairingHandler: (any DelegatedPairingHandler)?
-    /// docs/protocol-addenda.md W: 같은 계정의 노드를 페어링 없이 받는가. 기본은 꺼짐이다.
-    var accountJoinEnabled = false
+    /// docs/protocol-addenda.md W: 같은 계정의 노드를 페어링 없이 받는가. 기본은 켜짐이다.
+    var accountJoinEnabled = true
     /// 계정이 같아도 받지 않는 노드(Mac에서 허용 목록에서 뺀 노드의 StableID).
     var blockedAccountNodes: Set<String> = []
 

@@ -98,4 +98,55 @@ struct OtherVPNLinkTests {
         #expect(h.tailnet.count("POST", createPath) == 2)
         #expect(!h.opener.opened.isEmpty)
     }
+
+    @Test func withoutDeviceTokenFallsBackToSameAccountJoinAndSucceeds() async {
+        let h = harness(enrolled: nil)
+        let joined = """
+        {"state":"approved","deviceId":"d_1a2b3c4d","host":{"hostId":"h_4be0c7a1","hostName":"작업용 Mac","fqdn":"\(hostFQDN)"}}
+        """
+        h.tailnet.set("POST", "/v1/pair/account", .json(joined))
+        await h.model.restore()
+
+        #expect(h.model.refreshError == nil)
+        #expect(h.model.builds.count == 1)
+        #expect(h.tailnet.count("POST", linkPath) == 0)
+        #expect(h.tailnet.count("POST", "/v1/pair/account") == 1)
+        #expect(h.tailnet.count("GET", "/v1/info") == 2)
+    }
+
+    @Test func staleDeviceTokenFallsBackToSameAccountJoinAndSucceeds() async {
+        let h = harness()
+        let joined = """
+        {"state":"approved","deviceId":"d_1a2b3c4d","host":{"hostId":"h_4be0c7a1","hostName":"작업용 Mac","fqdn":"\(hostFQDN)"}}
+        """
+        h.tailnet.set("POST", linkPath, .error("not_paired", status: 403))
+        h.tailnet.set("POST", "/v1/pair/account", .json(joined))
+        await h.model.restore()
+
+        #expect(h.model.refreshError == nil)
+        #expect(h.model.builds.count == 1)
+        #expect(h.tailnet.count("POST", linkPath) == 1)
+        #expect(h.tailnet.count("POST", "/v1/pair/account") == 1)
+    }
+
+    @Test func officialTailscaleConnectsWithoutDirectTokenForSameAccount() async throws {
+        let h = DirectHarness(tunnel: .connected, enrolled: nil)
+        h.network.isOnLocalNetwork = false
+        h.tunnel.holder = .other
+        let infoWithTS = Examples.info.replacingOccurrences(
+            of: "\"hostId\":",
+            with: "\"tailscaleHost\": \"mac.example-tailnet.ts.net:53443\", \"hostId\":"
+        )
+        h.serveTailnet()
+        h.tailnet.set("GET", "/v1/info", .json(infoWithTS))
+        await h.model.restore()
+        await h.model.refresh()
+
+        #expect(h.model.refreshError == nil)
+        #expect(h.model.host?.tailscaleHost == "mac.example-tailnet.ts.net:53443")
+        #expect(h.model.builds.count == 1)
+        #expect(h.tailnet.requests.contains {
+            $0.url?.host == "mac.example-tailnet.ts.net" && $0.url?.port == 53443 && $0.value(forHTTPHeaderField: "Authorization") == nil
+        })
+    }
 }

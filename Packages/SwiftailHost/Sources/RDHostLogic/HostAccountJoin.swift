@@ -38,7 +38,18 @@ extension HostLogic {
         guard AccountIdentity.isSameAccount(options.selfLoginName(), peer.loginName) else {
             return deny("account_mismatch", peer: peer, path: path)
         }
-        let entry = DeviceEntry(id: HostIDs.newID("d_"), name: name.isEmpty ? peer.nodeName : name,
+        let entry = admitSameAccountPeer(peer, preferredName: name)
+        return accountJoinResponse(entry)
+    }
+
+    /// 같은 Tailscale 사람 계정의 노드를 허용 목록에 추가하고 `device-added` 이벤트를 낸다.
+    /// 호출 전에 `accountJoinEnabled`, `!blockedAccountNodes.contains(peer.stableID)`, `AccountIdentity.isSameAccount`를 확인해야 한다.
+    @discardableResult
+    func admitSameAccountPeer(_ peer: HostPeer, preferredName: String = "") -> DeviceEntry {
+        if let existing = devices[peer.stableID] { return existing }
+        let trimmed = preferredName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = trimmed.isEmpty ? (peer.nodeName.isEmpty ? peer.loginName : peer.nodeName) : trimmed
+        let entry = DeviceEntry(id: HostIDs.newID("d_"), name: resolvedName,
                                 nodeStableId: peer.stableID, nodeName: peer.nodeName, loginName: peer.loginName,
                                 pairedAt: options.now(), accountJoined: true)
         devices[entry.nodeStableId] = entry
@@ -47,7 +58,28 @@ extension HostLogic {
         // 따로 허용한 노드는 다른 기기에 묶어 두지 않는다(S절).
         unlinkNode(entry.nodeStableId, keeping: nil)
         rebuildNodeLinks()
-        return accountJoinResponse(entry)
+        return entry
+    }
+
+    /// 공식 Tailscale 프록시(`:53443`)에서 `RD-Device` 토큰 없이 온 같은 계정 요청의 신원을 찾거나 만든다.
+    /// 이미 같은 계정의 기기가 허용 목록에 있으면 중복 항목을 늘리지 않고 가장 최근 항목을 재사용한다.
+    func resolveOfficialTailscaleSameAccountPeer(loginName: String) -> HostPeer? {
+        guard accountJoinEnabled, AccountIdentity.isSameAccount(options.selfLoginName(), loginName) else {
+            return nil
+        }
+        let normalized = loginName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let syntheticID = "ts-account:\(normalized)"
+        guard !blockedAccountNodes.contains(syntheticID) else { return nil }
+        if let existing = devices[syntheticID] {
+            return existing.hostPeer
+        }
+        if let sameAccount = devices.values
+            .filter({ AccountIdentity.isSameAccount($0.loginName, loginName) })
+            .max(by: { $0.pairedAt < $1.pairedAt }) {
+            return sameAccount.hostPeer
+        }
+        let peer = HostPeer(stableID: syntheticID, nodeName: normalized, loginName: normalized)
+        return admitSameAccountPeer(peer, preferredName: normalized).hostPeer
     }
 
     private func accountJoinResponse(_ device: DeviceEntry) -> HostResponse {

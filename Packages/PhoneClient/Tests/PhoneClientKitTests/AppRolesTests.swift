@@ -43,12 +43,12 @@ import Testing
         #expect(!takes("com.example.other", .pairedApp))
     }
 
-    @Test func 업데이트_앱은_자기_터널이_아니면_넘겨받고_설치한다() {
+    @Test func 업데이트_앱은_짝_앱_터널이거나_꺼져_있을_때만_넘겨받고_공식_Tailscale은_유지한다() {
         func takes(_ bundleID: String, _ holder: VPNHolder) -> Bool {
             InstallVPNGuard.takesOverFirst(role: .updater, installing: bundleID, pairedAppID: store, holder: holder)
         }
         #expect(takes(store, .pairedApp))
-        #expect(takes(store, .other))
+        #expect(!takes(store, .other))
         #expect(takes(store, .none))
         #expect(!takes(store, .thisApp))
         #expect(!takes("com.example.other", .pairedApp))

@@ -26,6 +26,7 @@ struct HostUpdatePageTests {
     @Test("같은 Tailscale 계정의 미페어링 기기가 accountJoin이 꺼져 있어도 /update/로 설치할 수 있다")
     func 같은계정미페어링설치() async throws {
         let fixture = try HostFixture(paired: false, selfLogin: Self.login)
+        fixture.host.setAccountJoin(.off)
         #expect(!fixture.host.accountJoin().enabled)
         _ = try publishPhoneBuild(fixture)
 

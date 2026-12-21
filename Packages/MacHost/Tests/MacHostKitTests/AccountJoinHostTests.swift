@@ -43,13 +43,13 @@ struct AccountJoinHostTests {
 
     // MARK: 설정
 
-    @Test func settingDefaultsToOffAndIsSavedPerStateRoot() {
+    @Test func settingDefaultsToOnAndIsSavedPerStateRoot() {
         let defaults = InMemoryDefaults()
         let fresh = LaunchOptions(defaults: defaults, environment: [:], arguments: [:])
-        #expect(!fresh.accountJoin, "저장한 적이 없으면 끈다")
+        #expect(fresh.accountJoin, "저장한 적이 없으면 켠다")
         #expect(fresh.savedAccountJoinKey == LaunchOptions.accountJoinKey)
-        defaults.set(true, forKey: fresh.savedAccountJoinKey)
-        #expect(LaunchOptions(defaults: defaults, environment: [:], arguments: [:]).accountJoin)
+        defaults.set(false, forKey: fresh.savedAccountJoinKey)
+        #expect(!LaunchOptions(defaults: defaults, environment: [:], arguments: [:]).accountJoin)
     }
 
     @Test func startPushesTheSavedPolicyAfterTheAllowList() async throws {
@@ -62,15 +62,15 @@ struct AccountJoinHostTests {
         #expect(h.core.state.withLock { $0.setDevicesCountAtAccountPolicy } == [1])
     }
 
-    @Test func offByDefaultAndTogglingAppliesAtOnce() async throws {
+    @Test func onByDefaultAndTogglingAppliesAtOnce() async throws {
         let h = try makeHarness("toggle")
         await h.model.start()
-        #expect(h.core.accountPolicies == [.off])
-        await h.model.setAccountJoinEnabled(true)
-        #expect(h.model.accountJoinEnabled)
-        #expect(h.core.accountPolicies.last == AccountJoinPolicy(enabled: true))
+        #expect(h.core.accountPolicies == [AccountJoinPolicy(enabled: true)])
         await h.model.setAccountJoinEnabled(false)
+        #expect(!h.model.accountJoinEnabled)
         #expect(h.core.accountPolicies.last == .off)
+        await h.model.setAccountJoinEnabled(true)
+        #expect(h.core.accountPolicies.last == AccountJoinPolicy(enabled: true))
     }
 
     @Test func togglingBeforeSharingWaitsForStart() async throws {
@@ -157,7 +157,7 @@ struct AccountJoinHostTests {
         await h.model.start()
         await h.model.removeDevice("d_1", blockAccountRejoin: false)
         #expect(h.model.devices.isEmpty && h.model.blockedAccountNodes.isEmpty)
-        #expect(h.core.accountPolicies == [.off])
+        #expect(h.core.accountPolicies == [AccountJoinPolicy(enabled: true)])
     }
 
     @Test func pairingAgainUnblocksTheNode() async throws {

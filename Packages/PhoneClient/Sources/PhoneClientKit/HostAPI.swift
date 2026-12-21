@@ -126,9 +126,10 @@ public struct HostAPI: Sendable {
         self.cacheScope = cacheScope
     }
 
-    /// Mac 공식 Tailscale 직접 전송용: 시스템 신뢰 TLS(`https://<MagicDNS>:<포트>`)로 보내고 요청마다 기기 토큰을 싣는다.
+    /// Mac 공식 Tailscale 직접 전송용: 시스템 신뢰 TLS(`https://<MagicDNS>:<포트>`)로 보내고, 기기 토큰이 있으면 함께 싣는다.
+    /// 같은 Tailscale 계정의 기기는 토큰이 없어도 Mac이 `Tailscale-User-Login`으로 인증한다.
     /// `.ts.net` 호스트와 포트가 유효하지 않으면 `nil`(토큰을 tailnet 밖으로 보내지 않는다).
-    public init?(tailscaleHost: String, authorization: String, transport: any HTTPTransport, client: ClientInfo,
+    public init?(tailscaleHost: String, authorization: String? = nil, transport: any HTTPTransport, client: ClientInfo,
                  timeouts: Timeouts = .standard, cache: ConditionalResponseCache? = nil, cacheScope: String? = nil) {
         guard let valid = PairedHost.validTailscaleHost(tailscaleHost),
               let base = URL(string: "https://\(valid)") else { return nil }
@@ -137,7 +138,7 @@ public struct HostAPI: Sendable {
         self.transport = transport
         self.client = client
         self.timeouts = timeouts
-        self.authorization = authorization
+        self.authorization = (authorization?.isEmpty == false) ? authorization : nil
         self.isOfficialTailscale = true
         self.directLink = nil
         self.conditionalCache = cache

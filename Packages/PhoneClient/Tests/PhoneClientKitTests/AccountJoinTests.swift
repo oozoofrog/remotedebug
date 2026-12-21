@@ -107,4 +107,23 @@ struct AccountJoinClientTests {
         #expect(h.store.load() == nil)
         #expect(h.model.accountJoiningHost == nil)
     }
+
+    @Test func singleSameAccountMacAutoConnectsAndRespectsForgetHost() async {
+        let h = Harness()
+        h.transport.on("POST", joinPath, .json(joined))
+        h.serveHostInfoAndBuilds()
+        h.model.setAccountHosts([candidate])
+        await h.waitUntil { h.model.phase == .paired && h.model.builds.count == 1 }
+
+        #expect(h.model.host?.fqdn == hostFQDN)
+        #expect(h.transport.count("POST", joinPath) == 1)
+
+        // 사용자가 Mac을 잊으면 같은 세션에서 자동으로 다시 붙지 않는다.
+        await h.model.forgetHost()
+        #expect(h.model.phase == .unpaired && h.model.host == nil)
+        h.model.setAccountHosts([candidate])
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(h.model.phase == .unpaired && h.model.host == nil)
+        #expect(h.transport.count("POST", joinPath) == 1)
+    }
 }

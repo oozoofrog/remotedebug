@@ -38,7 +38,8 @@ public enum InstallVPNGuard {
     public enum Role: Sendable {
         /// RemoteDebug 앱. 업데이트 앱의 터널이 VPN을 켜고 있을 때만 옮긴다.
         case store
-        /// 업데이트 앱. 이 앱의 터널이 아니면 언제나 옮긴다(꺼져 있으면 켠다).
+        /// 업데이트 앱. RemoteDebug 앱의 터널이 켜져 있거나 VPN이 꺼져 있을 때만 옮긴다.
+        /// 공식 Tailscale 앱 등 다른 앱의 VPN(`.other`)은 업데이트 중 종료되지 않으므로 그대로 유지한다.
         case updater
     }
 
@@ -46,7 +47,7 @@ public enum InstallVPNGuard {
         guard !pairedAppID.isEmpty, bundleID == pairedAppID else { return false }
         switch role {
         case .store: return holder == .pairedApp
-        case .updater: return holder != .thisApp
+        case .updater: return holder == .pairedApp || holder == .none
         }
     }
 

@@ -385,6 +385,11 @@ public final class ClientModel {
     @ObservationIgnored private var pairingPrep: Task<Void, Never>?
     /// 진행 중인 계정 연결(addenda W)의 표. `cancelPairing()`이 지우면 그 시도의 결과는 버린다.
     @ObservationIgnored private var accountJoinToken: UUID?
+    /// 사용자가 "이 Mac 잊기"를 누른 뒤에는 같은 세션에서 자동으로 다시 붙지 않는다.
+    @ObservationIgnored private var autoAccountJoinSuppressed = false
+    /// 자동 연결을 이미 한 번 시도한 같은 계정 Mac 주소(반복 시도 방지).
+    @ObservationIgnored private var autoAccountJoinAttempted: Set<String> = []
+    @ObservationIgnored private var autoAccountJoinTask: Task<Void, Never>?
     /// 확인 숫자를 받을 수 있는 짝 맺기의 토큰. 짝 맺기가 끝나면 비운다(늦게 온 숫자를 버리는 데 쓴다).
     @ObservationIgnored private var approvalToken: UUID?
     /// 마지막으로 승인된 제안의 지문. 같은 QR이 다시 들어오면(1회용이라 다시 보내면 거절된다) 무시한다.
@@ -806,25 +811,50 @@ public final class ClientModel {
 
     /// 터널이 알려 준 같은 계정의 Mac 목록을 넣는다. 앱이 VPN 상태를 읽을 때마다 부른다.
     /// 주소 정책(`.ts.net` 이름)을 통과한 것만 둔다.
+    /// 아직 페어링한 Mac이 없고 같은 계정의 Mac이 하나뿐이면(사용자가 방금 잊은 경우가 아닐 때) 자동으로 연결을 시도한다.
     public func setAccountHosts(_ hosts: [AccountHost]) {
         let valid = hosts.filter { policy.validatedHost($0.fqdn) == $0.fqdn }
         if accountHosts != valid { accountHosts = valid }
+        maybeAutoConnectSingleAccountHost()
+    }
+
+    private func maybeAutoConnectSingleAccountHost() {
+        guard host == nil,
+              phase == .unpaired,
+              !autoAccountJoinSuppressed,
+              accountJoiningHost == nil,
+              autoAccountJoinTask == nil,
+              accountHosts.count == 1,
+              let candidate = accountHosts.first,
+              !autoAccountJoinAttempted.contains(candidate.fqdn),
+              tunnelController.currentState() == .connected else { return }
+        autoAccountJoinAttempted.insert(candidate.fqdn)
+        autoAccountJoinTask = Task { @MainActor [weak self] in
+            defer { self?.autoAccountJoinTask = nil }
+            guard let self else { return }
+            await self.connect(accountHost: candidate, silentFailure: true)
+        }
     }
 
     /// 같은 Tailscale 계정의 Mac에 페어링 없이 연결한다. QR·코드·Mac의 승인이 없다: Mac이 이 iPhone 노드의 계정을 자기 계정과 견준다.
-    /// Mac이 이 연결을 꺼 두었거나 계정이 다르면 그 까닭을 `lastError`에 남긴다.
+    /// Mac이 이 연결을 꺼 두었거나 계정이 다르면 그 까닭을 `lastError`에 남긴다(`silentFailure`가 아닐 때).
     public func connect(accountHost candidate: AccountHost) async {
+        autoAccountJoinSuppressed = false
+        await connect(accountHost: candidate, silentFailure: false)
+    }
+
+    private func connect(accountHost candidate: AccountHost, silentFailure: Bool) async {
         guard accountJoiningHost == nil else { return }
         cancelPairing()
         pendingConfirmation = nil
-        lastError = nil
+        if !silentFailure { lastError = nil }
         guard let fqdn = policy.validatedHost(candidate.fqdn), fqdn == candidate.fqdn, let api = makeAPI(fqdn) else {
-            lastError = PairingOfferIssue.hostNotAllowed.userMessage
+            if !silentFailure { lastError = PairingOfferIssue.hostNotAllowed.userMessage }
             return
         }
         tunnel = tunnelController.currentState()
         guard tunnel == .connected else {
-            lastError = Self.tunnelMessage(for: tunnel)
+            if !silentFailure { lastError = Self.tunnelMessage(for: tunnel) }
             return
         }
         let generation = hostGeneration
@@ -843,7 +873,11 @@ public final class ClientModel {
             joined = try await api.joinByAccount(deviceName: PairingDeviceName.sanitized(deviceName))
         } catch {
             guard accountJoinToken == token, generation == hostGeneration, !(error is CancellationError) else { return }
-            failPairing(Self.message(for: error))
+            if silentFailure {
+                endPairingQuietly()
+            } else {
+                failPairing(Self.message(for: error))
+            }
             return
         }
         // 그사이 취소했거나, 다른 페어링이 시작됐거나, Mac을 잊었으면 이 결과를 쓰지 않는다.
@@ -851,7 +885,11 @@ public final class ClientModel {
         // 답한 Mac의 주소는 요청을 보낸 주소와 같아야 한다. 테스트 정책의 루프백만 예외다.
         let isLoopbackTest = policy.allowsLoopback && HostPolicy.loopbackHost(fqdn) != nil
         guard joined.state == .approved, isLoopbackTest || HostPolicy.normalizedName(joined.host.fqdn) == fqdn else {
-            failPairing(Self.accountHostMismatchMessage)
+            if silentFailure {
+                endPairingQuietly()
+            } else {
+                failPairing(Self.accountHostMismatchMessage)
+            }
             return
         }
         let paired = PairedHost(hostId: joined.host.hostId, hostName: joined.host.hostName, fqdn: fqdn, pairedAt: clock.now)
@@ -1792,6 +1830,9 @@ public final class ClientModel {
 
     /// 페어링한 Mac을 잊고 VPN을 끈다.
     public func forgetHost() async {
+        autoAccountJoinSuppressed = true
+        autoAccountJoinTask?.cancel()
+        autoAccountJoinTask = nil
         await forgetPushRegistration()
         stopPolling()
         cancelPairing()
@@ -1874,11 +1915,12 @@ public final class ClientModel {
         directLink = nil
     }
 
-    /// Mac의 공식 Tailscale 직접 전송 API. Mac이 `tailscaleHost`를 알렸고 기기 토큰이 있으며 쿨다운 중이 아니면 돌려준다.
+    /// Mac의 공식 Tailscale 직접 전송 API. Mac이 `tailscaleHost`를 알렸고 쿨다운 중이 아니면 돌려준다.
+    /// 기기 토큰이 있으면 함께 싣고, 없으면 같은 Tailscale 계정 인증(`Tailscale-User-Login`)을 사용한다.
     private func makeOfficialTailscaleAPI(for current: PairedHost) -> HostAPI? {
         guard let tsHost = current.tailscaleHost else { return nil }
         if let until = officialTailscaleUnavailableUntil, clock.now < until { return nil }
-        guard let authorization = direct?.linkAuthorization(for: current) else { return nil }
+        let authorization = direct?.linkAuthorization(for: current)
         return HostAPI(
             tailscaleHost: tsHost,
             authorization: authorization,
@@ -1958,21 +2000,38 @@ public final class ClientModel {
         }
     }
 
-    /// 다른 앱의 VPN 노드를 이 기기 항목에 묶는다. 묶지 못하면 이유를 담은 오류를 던진다.
+    /// 다른 앱의 VPN 노드를 이 기기 항목에 묶거나, 같은 Tailscale 계정으로 자동 합류한다.
     /// 로그에는 결과와 오류 코드만 남기고 토큰은 남기지 않는다.
     private func linkOtherVPNNode(using api: HostAPI, host current: PairedHost) async throws {
-        guard let authorization = direct?.linkAuthorization(for: current) else {
-            log(.info, "link", "다른 앱의 VPN 노드를 Mac이 모름. 묶을 기기 토큰이 없음")
-            throw HostAPIError(status: 403, code: HostAPIError.otherVPNUnlinkedCode, message: "no_device_token")
+        var linkFailureCode = "no_device_token"
+        if let authorization = direct?.linkAuthorization(for: current) {
+            do {
+                let linked = try await api.linkNode(authorization: authorization)
+                log(.info, "link", "다른 앱의 VPN 노드를 이 기기에 묶음: \(linked.nodeName)")
+                return
+            } catch let error as HostAPIError where !error.isConnectionFailure && error.code != HostAPIError.protocolMismatchCode {
+                log(.info, "link", "다른 앱의 VPN 노드를 묶지 못함(\(error.status) \(error.code))")
+                if error.code == "node_login_mismatch" { throw error }
+                linkFailureCode = error.code
+            }
+        } else {
+            log(.info, "link", "다른 앱의 VPN 노드를 Mac이 모름. 기기 토큰이 없어 같은 계정 자동 연결을 시도함")
         }
+
+        // 기기 토큰이 없거나 거절됐으면 같은 Tailscale 계정 자동 합류(POST /v1/pair/account)로 한 번 더 복구한다.
         do {
-            let linked = try await api.linkNode(authorization: authorization)
-            log(.info, "link", "다른 앱의 VPN 노드를 이 기기에 묶음: \(linked.nodeName)")
+            let joined = try await api.joinByAccount(deviceName: PairingDeviceName.sanitized(deviceName))
+            if joined.state == .approved {
+                log(.info, "link", "다른 앱의 VPN 노드가 같은 Tailscale 계정으로 자동 연결됨: \(joined.deviceId)")
+                return
+            }
         } catch let error as HostAPIError where !error.isConnectionFailure && error.code != HostAPIError.protocolMismatchCode {
-            log(.info, "link", "다른 앱의 VPN 노드를 묶지 못함(\(error.status) \(error.code))")
-            if error.code == "node_login_mismatch" { throw error }
-            throw HostAPIError(status: error.status, code: HostAPIError.otherVPNUnlinkedCode, message: error.code)
+            log(.info, "link", "다른 앱의 VPN 같은 계정 자동 연결 실패(\(error.status) \(error.code))")
+            if error.code == "account_mismatch" {
+                throw HostAPIError(status: error.status, code: "node_login_mismatch", message: error.message)
+            }
         }
+        throw HostAPIError(status: 403, code: HostAPIError.otherVPNUnlinkedCode, message: linkFailureCode)
     }
 
     // MARK: VPN
@@ -2222,6 +2281,7 @@ public final class ClientModel {
         } else if becameConnected {
             let transport = self.transport
             Task { await transport.resetConnections() }
+            maybeAutoConnectSingleAccountHost()
         }
     }
 

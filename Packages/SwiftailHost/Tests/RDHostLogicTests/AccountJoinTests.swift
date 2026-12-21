@@ -25,13 +25,10 @@ struct AccountJoinTests {
         events.compactMap { if case .deviceAdded(let device) = $0 { return device }; return nil }
     }
 
-    @Test("같은 계정의 노드는 한 번의 요청으로 허용 목록에 들어간다")
+    @Test("같은 계정의 노드는 첫 요청이나 계정 연결 요청으로 즉시 허용 목록에 들어간다")
     func 같은계정() async throws {
         let fixture = try fixture()
-        let before = await fixture.request("GET", "/v1/builds", origin: .tailnet(Self.phone))
-        #expect(try before.status == 403 && errorCode(before) == "not_paired")
-        _ = fixture.drain()
-
+        // POST /v1/pair/account 호출 시 지정한 기기 이름으로 등록된다.
         let response = await join(fixture)
         #expect(response.status == 200)
         #expect(header(response, "Cache-Control") == "no-store")
@@ -53,15 +50,38 @@ struct AccountJoinTests {
         #expect(added(fixture.drain()).isEmpty)
     }
 
-    @Test("기본은 꺼져 있고, 꺼져 있으면 받지 않는다")
+    @Test("같은 계정의 공식 Tailscale 등 미등록 노드가 일반 /v1 요청을 보내도 즉시 자동 허용된다")
+    func 같은계정자동허용() async throws {
+        let fixture = try fixture()
+        let officialNode = HostPeer(stableID: "n_official_phone", nodeName: "iphone", loginName: Self.login)
+        let resp = await fixture.request("GET", "/v1/builds", origin: .tailnet(officialNode))
+        #expect(resp.status == 200)
+        let devices = added(fixture.drain())
+        #expect(devices.count == 1)
+        #expect(devices.first?.nodeStableId == officialNode.stableID)
+        #expect(devices.first?.accountJoined == true)
+
+        // 다른 계정이나 태그 노드는 자동 허용하지 않는다.
+        let stranger = HostPeer(stableID: "n_stranger", nodeName: "other", loginName: "other@example.com")
+        let denied = await fixture.request("GET", "/v1/builds", origin: .tailnet(stranger))
+        #expect(try denied.status == 403 && errorCode(denied) == "not_paired")
+
+        let tagged = HostPeer(stableID: "n_tag", nodeName: "bot", loginName: "tagged-devices")
+        let taggedDenied = await fixture.request("GET", "/v1/builds", origin: .tailnet(tagged))
+        #expect(try taggedDenied.status == 403 && errorCode(taggedDenied) == "not_paired")
+    }
+
+    @Test("기본은 켜져 있고, 명시적으로 끄면 받지 않는다")
     func 꺼짐() async throws {
         let untouched = try HostFixture(paired: false, selfLogin: Self.login)
         let first = await join(untouched)
-        #expect(try first.status == 403 && errorCode(first) == "account_join_off")
+        #expect(first.status == 200)
 
         let fixture = try fixture(enabled: false)
         let response = await join(fixture)
         #expect(try response.status == 403 && errorCode(response) == "account_join_off")
+        let builds = await fixture.request("GET", "/v1/builds", origin: .tailnet(Self.phone))
+        #expect(try builds.status == 403 && errorCode(builds) == "not_paired")
         #expect(added(fixture.drain()).isEmpty)
         #expect(fixture.host.counts().devices == 0)
     }

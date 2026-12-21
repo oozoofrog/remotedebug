@@ -120,7 +120,9 @@ extension HostLogic {
         locked {
             let current: DeviceEntry?
             switch request.origin {
-            case .direct, .officialTailscale: current = deviceForToken(request)
+            case .direct: current = deviceForToken(request)
+            case .officialTailscale(_, _, let loginName):
+                current = deviceForToken(request) ?? resolveOfficialTailscaleSameAccountPeer(loginName: loginName).flatMap { devices[$0.stableID] }
             case .tailnet: current = devices[callerStableID] ?? linkedDevice(callerStableID)
             }
             return current?.id == deviceID

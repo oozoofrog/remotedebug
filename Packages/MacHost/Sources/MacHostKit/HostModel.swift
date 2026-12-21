@@ -117,9 +117,9 @@ public final class HostModel {
     /// 같은 네트워크의 iPhone이 VPN 없이 직접 연결하게 한다(docs/protocol-addenda.md O).
     /// 앱이 저장된 설정을 넣는다. 화면에서는 `setDirectEnabled`를 쓴다.
     public var directEnabled = false
-    /// 같은 Tailscale 계정으로 로그인한 기기를 페어링 없이 허용 목록에 넣는다(docs/protocol-addenda.md W). 기본은 꺼짐이다.
+    /// 같은 Tailscale 계정으로 로그인한 기기를 페어링 없이 허용 목록에 넣는다(docs/protocol-addenda.md W). 기본은 켜짐이다.
     /// 앱이 저장된 설정을 넣는다. 화면에서는 `setAccountJoinEnabled`를 쓴다.
-    public var accountJoinEnabled = false
+    public var accountJoinEnabled = true
     /// 사용자가 허용 목록에서 뺀 노드(StableID). 계정이 같아도 페어링 없이는 다시 들어오지 못한다. `devices.json`에 함께 저장한다.
     public private(set) var blockedAccountNodes: [String] = []
     /// 막아 두는 노드 수. 넘으면 가장 오래전에 뺀 것부터 잊는다.

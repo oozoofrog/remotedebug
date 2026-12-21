@@ -43,10 +43,18 @@ struct OfficialTailscaleOriginTests {
         let deviceAuth = auth(enrollment)
 
         let officialOrigin = HostOrigin.officialTailscale(remoteIP: "127.0.0.1", publicOrigin: Self.publicOrigin, loginName: Self.login)
+        let wrongUserOrigin = HostOrigin.officialTailscale(remoteIP: "127.0.0.1", publicOrigin: Self.publicOrigin, loginName: "other@example.com")
 
-        // 토큰 없는 요청은 403 not_paired
-        let noAuth = await host.handle(HostRequest(method: "GET", target: "/v1/builds", headers: [], body: nil, contentLength: 0, origin: officialOrigin))
-        #expect(try noAuth.status == 403 && errorCode(noAuth) == "not_paired")
+        // 같은 Tailscale 계정 헤더가 있으면 기기 토큰 없이도 /v1/builds에 접근한다.
+        let sameAccountNoAuth = await host.handle(HostRequest(method: "GET", target: "/v1/builds", headers: [], body: nil, contentLength: 0, origin: officialOrigin))
+        #expect(sameAccountNoAuth.status == 200)
+
+        // 다른 계정이나 로그인 이름 없는 요청은 토큰 없이 403 not_paired
+        let wrongNoAuth = await host.handle(HostRequest(method: "GET", target: "/v1/builds", headers: [], body: nil, contentLength: 0, origin: wrongUserOrigin))
+        #expect(try wrongNoAuth.status == 403 && errorCode(wrongNoAuth) == "not_paired")
+        let anonOrigin = HostOrigin.officialTailscale(remoteIP: "127.0.0.1", publicOrigin: Self.publicOrigin, loginName: "")
+        let anonNoAuth = await host.handle(HostRequest(method: "GET", target: "/v1/builds", headers: [], body: nil, contentLength: 0, origin: anonOrigin))
+        #expect(try anonNoAuth.status == 403 && errorCode(anonNoAuth) == "not_paired")
 
         // 페어링·등록·설치 웹 페이지는 공식 Tailscale 프록시에서 열지 않는다.
         let rootPage = await host.handle(HostRequest(method: "GET", target: "/", headers: [("authorization", deviceAuth)], body: nil, contentLength: 0, origin: officialOrigin))
@@ -86,7 +94,6 @@ struct OfficialTailscaleOriginTests {
         let ipaPath = manifestPath.replacingOccurrences(of: "/manifest.plist", with: "/app.ipa")
 
         // 다른 Tailscale 계정 헤더가 오면 세션 토큰이 맞아도 거절한다.
-        let wrongUserOrigin = HostOrigin.officialTailscale(remoteIP: "127.0.0.1", publicOrigin: Self.publicOrigin, loginName: "other@example.com")
         let wrongManifest = await host.handle(HostRequest(method: "GET", target: manifestPath, headers: [], body: nil, contentLength: 0, origin: wrongUserOrigin))
         #expect(try wrongManifest.status == 403 && errorCode(wrongManifest) == "token_invalid")
 
