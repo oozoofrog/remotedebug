@@ -128,7 +128,7 @@ public final class OfficialTailscaleServer: Sendable {
     }
 }
 
-private struct OfficialTailscaleProxyHandler: HostRequestHandling {
+private struct OfficialTailscaleProxyHandler: HostFileTransferMonitoring {
     let server: OfficialTailscaleServer
 
     func handle(_ request: HostRequest) async -> HostResponse {
@@ -159,5 +159,17 @@ private struct OfficialTailscaleProxyHandler: HostRequestHandling {
             origin: .officialTailscale(remoteIP: remoteIP, publicOrigin: "https://\(publicHost)", loginName: loginName)
         )
         return await handler.handle(forwarded)
+    }
+
+    func transferState(filePath: String) -> HostLogic.TransferState? {
+        (server.snapshot().handler as? any HostFileTransferMonitoring)?.transferState(filePath: filePath)
+    }
+
+    func recordTransferProgress(filePath: String, sentBodyBytes: UInt64) {
+        (server.snapshot().handler as? any HostFileTransferMonitoring)?.recordTransferProgress(filePath: filePath, sentBodyBytes: sentBodyBytes)
+    }
+
+    func recordTransferReadFailure(filePath: String) {
+        (server.snapshot().handler as? any HostFileTransferMonitoring)?.recordTransferReadFailure(filePath: filePath)
     }
 }

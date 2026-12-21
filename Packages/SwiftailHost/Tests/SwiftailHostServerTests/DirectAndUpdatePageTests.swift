@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 import Network
-import RDHostLogic
+@testable import RDHostLogic
 import Security
 import Synchronization
 import Testing
@@ -252,5 +252,67 @@ struct UpdatePageTests {
         try FileManager.default.removeItem(at: ipa)
         await client.send("GET /RemoteDebug.ipa HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n")
         #expect(String(decoding: try #require(await client.response()).body, as: UTF8.self) == "build is gone\n")
+    }
+}
+
+@Suite("공식 Tailscale 프록시 서버", .serialized, .timeLimit(.minutes(1)))
+struct OfficialTailscaleServerTests {
+    final class RecordingMonitorHandler: HostFileTransferMonitoring, @unchecked Sendable {
+        let ipaPath: String
+        let fileSize: UInt64
+        let progressSamples = Mutex<[UInt64]>([])
+        let readFailures = Mutex<Int>(0)
+
+        init(ipaPath: String, fileSize: UInt64) {
+            self.ipaPath = ipaPath
+            self.fileSize = fileSize
+        }
+
+        func handle(_ request: HostRequest) async -> HostResponse {
+            HostResponse(status: 200, headers: [("Content-Type", "application/octet-stream")],
+                         body: .file(path: ipaPath, offset: 0, count: fileSize))
+        }
+
+        func transferState(filePath: String) -> HostLogic.TransferState? {
+            filePath == ipaPath ? HostLogic.TransferState(allowed: true, deadline: Date().addingTimeInterval(60)) : nil
+        }
+
+        func recordTransferProgress(filePath: String, sentBodyBytes: UInt64) {
+            if filePath == ipaPath {
+                progressSamples.withLock { $0.append(sentBodyBytes) }
+            }
+        }
+
+        func recordTransferReadFailure(filePath: String) {
+            if filePath == ipaPath {
+                readFailures.withLock { $0 += 1 }
+            }
+        }
+    }
+
+    @Test func forwardsFileTransferProgressMonitoringThroughProxy() async throws {
+        let directory = try makeTestDirectory("official-ts-monitor")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ipa = directory.appending(path: "app.ipa")
+        let size = HTTPConnectionServer.sendChunk * 2 + 1024
+        try Data(repeating: 0x42, count: size).write(to: ipa)
+
+        let monitor = RecordingMonitorHandler(ipaPath: ipa.path, fileSize: UInt64(size))
+        let server = OfficialTailscaleServer()
+        server.attach(monitor)
+        let publicHost = "mac.example.ts.net:53443"
+        let listen = try await server.apply(.init(listen: "127.0.0.1:0", publicHost: publicHost))
+        defer { Task { _ = try? await server.apply(.init(listen: "", publicHost: "")) } }
+        let port = try #require(UInt16(listen.split(separator: ":").last ?? ""))
+
+        let client = try await RawClient(port: port)
+        await client.send("GET /i/token/app.ipa HTTP/1.1\r\nHost: \(publicHost)\r\nTailscale-User-Login: user@example.com\r\nConnection: close\r\n\r\n")
+        let response = try #require(await client.response())
+        #expect(response.status == 200)
+        #expect(response.body.count == size)
+        let samples = monitor.progressSamples.withLock { $0 }
+        #expect(samples.count >= 3)
+        #expect(samples.first == UInt64(HTTPConnectionServer.sendChunk))
+        #expect(samples.last == UInt64(size))
     }
 }

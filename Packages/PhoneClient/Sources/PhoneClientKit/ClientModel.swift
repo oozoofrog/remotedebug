@@ -373,6 +373,7 @@ public final class ClientModel {
         var sessionID: String
         var installURL: URL?
         var deadline: Date
+        var usesOfficialTailscale: Bool = false
         var cable: Bool { installURL == nil }
     }
     private struct Running { var token: UUID; var task: Task<Void, Never> }
@@ -1562,7 +1563,12 @@ public final class ClientModel {
             installs[id] = .failed(message: Self.openFailedMessage)
             return
         }
-        let active = ActiveSession(sessionID: session.sessionId, installURL: session.installUrl, deadline: clock.now.addingTimeInterval(timing.sessionTimeout))
+        let active = ActiveSession(
+            sessionID: session.sessionId,
+            installURL: session.installUrl,
+            deadline: clock.now.addingTimeInterval(timing.sessionTimeout),
+            usesOfficialTailscale: sessionAPI.isOfficialTailscale
+        )
         activeSessions[id] = active
         installs[id] = .waitingForInstaller
         // 확인이 멈췄으면(stopPolling) 세션을 남겨 두고 resumePolling에서 이어 간다.
@@ -1617,11 +1623,17 @@ public final class ClientModel {
     nonisolated static let cableInstallUnavailableCodes: Set<String> = ["not_found", "method_not_allowed", "cable_required"]
 
     /// 세션 진행을 물을 API. 케이블 설치의 세션은 지금 닿는 직접 경로로 묻고, 없으면 이미 연결된 VPN으로 묻는다(VPN을 켜지는 않는다).
+    /// 공식 Tailscale 프록시(`:53443`)로 만든 세션은 쿨다운 중이 아니면 같은 경로로 묻고, 아니면 내장 Swiftail로 넘어간다.
     private func statusAPI(for active: ActiveSession, default api: HostAPI) async -> HostAPI? {
-        guard active.cable else { return api }
-        guard let current = host else { return nil }
-        if let direct = await direct?.api(for: current, client: client, timeouts: timing.requestTimeouts, cache: listCache) { return direct }
-        return tunnelController.currentState() == .connected ? makeAPI(current.fqdn) : nil
+        if active.cable {
+            guard let current = host else { return nil }
+            if let direct = await direct?.api(for: current, client: client, timeouts: timing.requestTimeouts, cache: listCache) { return direct }
+            return tunnelController.currentState() == .connected ? makeAPI(current.fqdn) : nil
+        }
+        if active.usesOfficialTailscale, let current = host {
+            return makeOfficialTailscaleAPI(for: current) ?? makeAPI(current.fqdn) ?? api
+        }
+        return api
     }
 
     private func startSessionPolling(buildID id: String, api: HostAPI, active: ActiveSession) {
@@ -1644,17 +1656,24 @@ public final class ClientModel {
             do { try await clock.sleep(for: timing.sessionPollInterval) } catch { return }
             guard current() else { return }
             let status: SessionStatus
+            var polledAPI: HostAPI?
             do {
                 // 케이블 경로가 잠깐 끊겼으면(잠금, 다시 꽂기) 다음 번에 다시 묻는다.
-                guard let api = await statusAPI(for: active, default: api) else {
+                guard let resolved = await statusAPI(for: active, default: api) else {
                     guard current() else { return }
                     continue
                 }
                 guard current() else { return }
-                status = try await api.sessionStatus(sessionID: active.sessionID)
+                polledAPI = resolved
+                status = try await resolved.sessionStatus(sessionID: active.sessionID)
             } catch let error as HostAPIError where error.isConnectionFailure {
                 guard current() else { return }
                 if active.cable { direct?.connectionFailed(final: false) }
+                else if polledAPI?.isOfficialTailscale == true { officialTailscaleUnavailableUntil = clock.now.addingTimeInterval(60) }
+                continue
+            } catch let error as HostAPIError where polledAPI?.isOfficialTailscale == true && (error.code == "not_paired" || error.code == "too_many_attempts") {
+                guard current() else { return }
+                officialTailscaleUnavailableUntil = clock.now.addingTimeInterval(60)
                 continue
             } catch {
                 guard current(), !(error is CancellationError) else { return }
@@ -1679,7 +1698,16 @@ public final class ClientModel {
     /// 답을 못 받거나 아직 진행 중이면 시간 초과로 끝낸다.
     private func finishSessionAfterDeadline(buildID id: String, api: HostAPI, active: ActiveSession, generation: Int) async {
         var status: SessionStatus?
-        if let api = await statusAPI(for: active, default: api) { status = try? await api.sessionStatus(sessionID: active.sessionID) }
+        if let resolved = await statusAPI(for: active, default: api) {
+            do {
+                status = try await resolved.sessionStatus(sessionID: active.sessionID)
+            } catch let error as HostAPIError where resolved.isOfficialTailscale && (error.isConnectionFailure || error.code == "not_paired" || error.code == "too_many_attempts") {
+                officialTailscaleUnavailableUntil = clock.now.addingTimeInterval(60)
+                if let current = host, let fallback = makeAPI(current.fqdn) {
+                    status = try? await fallback.sessionStatus(sessionID: active.sessionID)
+                }
+            } catch {}
+        }
         guard !Task.isCancelled, generation == hostGeneration else { return }
         if let status, let terminal = Self.terminalState(status, cable: active.cable) {
             conclude(id, terminal)

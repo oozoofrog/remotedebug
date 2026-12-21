@@ -112,7 +112,7 @@ extension HostLogic {
         case "createSession": return try createSession(buildID: route.parameter, peer: peer, request: request)
         case "cableInstall": return try startCableInstall(buildID: route.parameter, peer: peer, request: request)
         case "sessionStatus":
-            guard let session = sessions[route.parameter], session.peer.stableID == peer.stableID else {
+            guard let session = sessions[route.parameter], canAccessSession(session, peer: peer) else {
                 return deny("token_invalid", peer: peer, path: path)
             }
             expireSession(session, now: options.now())
@@ -120,7 +120,7 @@ extension HostLogic {
                                       bytesServed: Int64(session.bytesServed), size: Int64(session.size), expiresAt: session.expires,
                                       message: session.message))
         case "manifest", "ipa":
-            guard let session = tokens[route.parameter], session.peer.stableID == peer.stableID else {
+            guard let session = tokens[route.parameter], canAccessSession(session, peer: peer) else {
                 return deny("token_invalid", peer: peer, path: path)
             }
             expireSession(session, now: options.now())

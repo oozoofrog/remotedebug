@@ -115,4 +115,103 @@ struct OfficialTailscaleOriginTests {
         let deniedUpdate = await host.handle(HostRequest(method: "GET", target: "/update/", headers: [], body: nil, contentLength: 0, origin: wrongUserOrigin))
         #expect(try deniedUpdate.status == 403 && errorCode(deniedUpdate) == "account_mismatch")
     }
+
+    @Test("공식 Tailscale로 만든 같은 계정 세션은 새 기기 합류와 내장 Swiftail 경로 전환 뒤에도 조회된다")
+    func 같은계정세션경로전환및기기합류() async throws {
+        let directory = HostLogic.resourceRoot.deletingLastPathComponent().appendingPathComponent("host-ts-session-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let clock = TestClock()
+        let host = try HostLogic(options: .init(
+            publishDirectory: directory.path,
+            info: { .init(hostID: "h_1", hostName: "Mac", fqDN: "rd-mac-1.example.ts.net", appVersion: "0.2.0") },
+            baseURL: { "https://rd-mac-1.example.ts.net" },
+            now: { clock.now() },
+            direct: { .init(id: "0123456789abcdef", port: 49152, spki: "c3BraQ==") },
+            events: { _ in },
+            selfLoginName: { Self.login },
+            officialTailscaleHost: { "mac.example.ts.net:53443" }
+        ))
+        defer { host.close() }
+
+        let ipad = DeviceEntry(id: "d_ipad", name: "iPad", nodeStableId: "n_ipad", nodeName: "rd-ipad-1",
+                               loginName: Self.login, pairedAt: clock.now())
+        let guest = DeviceEntry(id: "d_guest", name: "Guest", nodeStableId: "n_guest", nodeName: "rd-guest-1",
+                                loginName: "guest@example.com", pairedAt: clock.now().addingTimeInterval(5))
+        try host.setDevices([ipad, guest])
+
+        let ipaURL = directory.appendingPathComponent("app.ipa")
+        let ipaData = Data("0123456789abcdef".utf8)
+        try ipaData.write(to: ipaURL)
+        let buildID = try host.publish(PublishRequest(
+            build: BuildDescriptor(
+                id: "", bundleId: "com.oozoofrog.app.RemoteDebugPhone", displayName: "RemoteDebug",
+                version: "0.2.0", buildNumber: "97", minOS: "26.0", debug: true,
+                configuration: "Debug", configurationEvidence: .path,
+                signing: .init(teamId: "T", profileName: "P", profileExpires: clock.now().addingTimeInterval(3600),
+                               provisionedDeviceCount: 1, getTaskAllow: true),
+                ipa: .init(size: Int64(ipaData.count), sha256: digest(ipaData)),
+                publishedAt: clock.now()
+            ),
+            ipaPath: ipaURL.path
+        ))
+
+        let officialOrigin = HostOrigin.officialTailscale(remoteIP: "127.0.0.1", publicOrigin: Self.publicOrigin, loginName: Self.login)
+        let createResp = await host.handle(HostRequest(
+            method: "POST",
+            target: "/v1/builds/\(buildID)/sessions",
+            headers: [],
+            body: nil, contentLength: 0,
+            origin: officialOrigin
+        ))
+        #expect(createResp.status == 201)
+        let session: SessionResponse = try decode(createResp)
+
+        // 같은 계정의 iPhone이 내장 Swiftail로 처음 합류하면서 진행 상태를 조회해도 성공한다.
+        clock.advance(60)
+        let phonePeer = HostPeer(stableID: "n_phone", nodeName: "rd-phone-1", loginName: Self.login)
+        let tailnetStatusResp = await host.handle(HostRequest(
+            method: "GET",
+            target: "/v1/sessions/\(session.sessionId)",
+            headers: [],
+            body: nil, contentLength: 0,
+            origin: .tailnet(phonePeer)
+        ))
+        #expect(tailnetStatusResp.status == 200)
+        let tailnetStatus: SessionStatus = try decode(tailnetStatusResp)
+        #expect(tailnetStatus.sessionId == session.sessionId)
+
+        // 새 기기(n_phone)가 합류한 뒤에도 공식 Tailscale 경로(:53443)에서 세션 조회가 계속 성공한다.
+        let officialStatusResp = await host.handle(HostRequest(
+            method: "GET",
+            target: "/v1/sessions/\(session.sessionId)",
+            headers: [],
+            body: nil, contentLength: 0,
+            origin: officialOrigin
+        ))
+        #expect(officialStatusResp.status == 200)
+
+        // 다른 계정의 페어링된 기기는 이 세션을 조회할 수 없다.
+        let guestPeer = HostPeer(stableID: "n_guest", nodeName: "rd-guest-1", loginName: "guest@example.com")
+        let guestResp = await host.handle(HostRequest(
+            method: "GET",
+            target: "/v1/sessions/\(session.sessionId)",
+            headers: [],
+            body: nil, contentLength: 0,
+            origin: .tailnet(guestPeer)
+        ))
+        #expect(try guestResp.status == 403 && errorCode(guestResp) == "token_invalid")
+
+        // 막은 노드는 같은 계정이어도 세션을 조회할 수 없다.
+        host.setAccountJoin(AccountJoinPolicy(enabled: true, blockedNodes: ["n_phone"]))
+        let blockedResp = await host.handle(HostRequest(
+            method: "GET",
+            target: "/v1/sessions/\(session.sessionId)",
+            headers: [],
+            body: nil, contentLength: 0,
+            origin: .tailnet(phonePeer)
+        ))
+        #expect(try blockedResp.status == 403 && errorCode(blockedResp) == "token_invalid")
+    }
 }

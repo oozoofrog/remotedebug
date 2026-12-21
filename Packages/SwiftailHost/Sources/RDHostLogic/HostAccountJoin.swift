@@ -62,7 +62,8 @@ extension HostLogic {
     }
 
     /// 공식 Tailscale 프록시(`:53443`)에서 `RD-Device` 토큰 없이 온 같은 계정 요청의 신원을 찾거나 만든다.
-    /// 이미 같은 계정의 기기가 허용 목록에 있으면 중복 항목을 늘리지 않고 가장 최근 항목을 재사용한다.
+    /// 이미 같은 계정의 기기가 허용 목록에 있으면 중복 항목을 늘리지 않고 가장 오래된 항목을 고정해 재사용한다
+    /// (새 기기가 합류해도 진행 중인 세션의 소유자가 바뀌지 않게).
     func resolveOfficialTailscaleSameAccountPeer(loginName: String) -> HostPeer? {
         guard accountJoinEnabled, AccountIdentity.isSameAccount(options.selfLoginName(), loginName) else {
             return nil
@@ -75,11 +76,25 @@ extension HostLogic {
         }
         if let sameAccount = devices.values
             .filter({ AccountIdentity.isSameAccount($0.loginName, loginName) })
-            .max(by: { $0.pairedAt < $1.pairedAt }) {
+            .min(by: { ($0.pairedAt, $0.id) < ($1.pairedAt, $1.id) }) {
             return sameAccount.hostPeer
         }
         let peer = HostPeer(stableID: syntheticID, nodeName: normalized, loginName: normalized)
         return admitSameAccountPeer(peer, preferredName: normalized).hostPeer
+    }
+
+    /// 설치 세션 조회·다운로드 권한을 확인한다.
+    /// 세션을 만든 기기 자신이거나, 같은 Tailscale 사람 계정 자동 연결이 켜져 있고 양쪽이 모두 이 Mac과 같은 계정의 허용된 기기면 허용한다.
+    func canAccessSession(_ session: Session, peer: HostPeer) -> Bool {
+        if session.peer.stableID == peer.stableID { return true }
+        guard accountJoinEnabled,
+              !blockedAccountNodes.contains(peer.stableID),
+              let owner = devices[session.peer.stableID],
+              AccountIdentity.isSameAccount(options.selfLoginName(), peer.loginName),
+              AccountIdentity.isSameAccount(owner.loginName, peer.loginName) else {
+            return false
+        }
+        return true
     }
 
     private func accountJoinResponse(_ device: DeviceEntry) -> HostResponse {

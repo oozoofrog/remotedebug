@@ -78,4 +78,63 @@ struct OfficialTailscaleRouteTests {
         #expect(thirdRequests.contains { $0.url?.host == hostFQDN && $0.url?.path == "/v1/builds" })
         #expect(h.model.refreshError == nil)
     }
+
+    @Test @MainActor func resumesOfficialTailscaleSessionPollingOnOfficialHostAndFallsBackOnFailure() async throws {
+        let h = DirectHarness(tunnel: .connected, enrolled: nil)
+        h.network.isOnLocalNetwork = false
+        let officialInfo = Examples.info.replacingOccurrences(
+            of: "\"appVersion\"",
+            with: "\"tailscaleHost\": \"mac.example.ts.net:53443\", \"appVersion\""
+        )
+        let token = String(repeating: "b", count: 43)
+        let sessionJSON = """
+        {
+          "sessionId": "s_52d9a07e",
+          "state": "created",
+          "manifestUrl": "https://mac.example.ts.net:53443/i/\(token)/manifest.plist",
+          "installUrl": "itms-services://?action=download-manifest&url=https%3A%2F%2Fmac.example.ts.net%3A53443%2Fi%2F\(token)%2Fmanifest.plist",
+          "expiresAt": "2026-11-12T10:05:00Z"
+        }
+        """
+        h.serveTailnet()
+        h.tailnet.set("GET", "/v1/info", .json(officialInfo))
+        h.tailnet.set("GET", "/v1/builds", .json(Examples.builds))
+        h.tailnet.set("POST", "/v1/builds/b_9f3a1c2e/sessions", .json(sessionJSON, status: 201))
+        h.tailnet.set("GET", "/v1/sessions/s_52d9a07e",
+                      .json(try Examples.sessionStatus(.downloading, served: 4_000_000)),
+                      .fail(.cannotConnectToHost),
+                      .json(try Examples.sessionStatus(.completed, served: 52_428_800)))
+
+        await h.model.restore()
+        #expect(h.model.host?.tailscaleHost == "mac.example.ts.net:53443")
+
+        // 1) 설치 시작 → 공식 Tailscale(:53443)로 세션 생성 후 첫 폴링 대기에서 백그라운드 전환
+        h.clock.setMode(.blocking)
+        let build = try #require(h.model.builds.first)
+        h.model.install(build)
+        var spins = 0
+        while h.clock.sleeps < 1, spins < 10_000 {
+            spins += 1
+            await Task.yield()
+        }
+        let createReq = try #require(h.tailnet.requests.last { $0.url?.path == "/v1/builds/b_9f3a1c2e/sessions" })
+        #expect(createReq.url?.host == "mac.example.ts.net")
+        #expect(createReq.url?.port == 53443)
+
+        h.model.stopPolling()
+        await h.model.waitForBackgroundWork()
+
+        // 2) 복귀 → 공식 Tailscale(:53443)로 재개하고, 연결 실패 시 내장 Swiftail(hostFQDN)로 폴백해 완료한다.
+        let beforeResume = h.tailnet.requests.count
+        h.clock.setMode(.instant)
+        h.model.resumePolling()
+        await h.model.waitForBackgroundWork()
+        #expect(h.model.installs[build.id] == .completed)
+
+        let statusReqs = h.tailnet.requests.dropFirst(beforeResume).filter { $0.url?.path == "/v1/sessions/s_52d9a07e" }
+        #expect(statusReqs.count == 3)
+        #expect(statusReqs[0].url?.host == "mac.example.ts.net" && statusReqs[0].url?.port == 53443)
+        #expect(statusReqs[1].url?.host == "mac.example.ts.net" && statusReqs[1].url?.port == 53443)
+        #expect(statusReqs[2].url?.host == hostFQDN)
+    }
 }
