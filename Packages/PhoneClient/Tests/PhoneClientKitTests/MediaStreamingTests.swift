@@ -357,7 +357,8 @@ struct ClientModelStreamingTests {
         defer { try? FileManager.default.removeItem(at: cache) }
         let model = ClientModel(deviceName: "내 iPhone", client: ClientInfo(osVersion: "26.1", appVersion: "0.1.0"),
                                 transport: FakeTransport(), store: InMemoryPairedHostStore(host: nil), opener: FakeOpener(),
-                                tunnel: FakeTunnel(.off), clock: TestClock(), reviewCacheDirectory: cache)
+                                tunnel: FakeTunnel(.off), clock: TestClock(), reviewCacheDirectory: cache,
+                                iconStore: MemoryBuildIconStore())
         let item = ReviewItem(id: "rv_111122223333", title: "t", revision: 1, state: .pending, createdAt: "2026-12-01T00:00:00Z",
                               updatedAt: "2026-12-01T00:00:00Z", media: [video], checklist: [], optionGroups: [])
         #expect(model.cachedReviewMediaURL(for: item, media: video) == nil)

@@ -79,7 +79,7 @@ import Testing
         let wan = PeerPath(direct: true, addr: "203.0.113.7:41641", relay: "tok")
         let relayed = PeerPath(direct: false, relay: "tok")
         #expect(VPNStatusText.connected(holder: .thisApp, path: lan) == "연결됨 · 직접 연결(같은 네트워크)")
-        #expect(VPNStatusText.connected(holder: .thisApp, path: wan) == "연결됨 · 직접 연결")
+        #expect(VPNStatusText.connected(holder: .thisApp, path: wan) == "연결됨 · 직접 경로(중계 없음)")
         #expect(VPNStatusText.connected(holder: .thisApp, path: relayed) == "연결됨 · 중계 서버 경유")
         #expect(VPNStatusText.connected(holder: .thisApp, path: nil) == "연결됨")
         // 다른 앱의 VPN이면 경로를 모른다.

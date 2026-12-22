@@ -39,8 +39,10 @@ public enum SPKIPin {
 }
 
 /// 공개 키가 고정 값과 같을 때만 TLS 연결을 받아들인다. 다르면 연결 단계에서 끊으므로 요청 헤더(토큰)는 나가지 않는다.
-private final class PinnedDelegate: NSObject, URLSessionTaskDelegate, URLSessionDownloadDelegate, @unchecked Sendable {
+private final class PinnedDelegate: NSObject, URLSessionDataDelegate, URLSessionDownloadDelegate, @unchecked Sendable {
     let pin: String
+    /// `send`의 데이터 작업. 작업별 대리자를 쓰지 않으므로 고정 값 확인은 늘 이 대리자가 한다.
+    let tracker = ProgressTaskTracker()
     private let lock = NSLock()
     private var progress: [Int: FileDownloader.Progress] = [:]
 
@@ -55,6 +57,20 @@ private final class PinnedDelegate: NSObject, URLSessionTaskDelegate, URLSession
               let trust = challenge.protectionSpace.serverTrust, SPKIPin.matches(trust, pin: pin)
         else { return (.cancelAuthenticationChallenge, nil) }
         return (.useCredential, URLCredential(trust: trust))
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        tracker.received(response, for: dataTask)
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        tracker.received(data, for: dataTask)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        tracker.completed(task, error: error)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -105,26 +121,13 @@ public final class PinnedURLSessionTransport: HTTPTransport, @unchecked Sendable
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let limit = min(max(request.timeoutInterval, 0.2), maximumTimeout)
-        let session = self.session
-        return try await withThrowingTaskGroup(of: (Data, HTTPURLResponse).self) { group in
-            group.addTask {
-                do {
-                    let (data, response) = try await session.data(for: request)
-                    guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-                    return (data, http)
-                } catch let error as URLError where error.code == .cancelled && !Task.isCancelled {
-                    // 부른 쪽이 취소하지 않았는데 취소로 끝났다: 공개 키가 고정 값과 달라 연결을 끊은 것이다.
-                    // 취소가 아니라 연결 실패로 알려야 VPN 경로로 넘어간다.
-                    throw URLError(.serverCertificateUntrusted)
-                }
-            }
-            group.addTask {
-                try await Task.sleep(for: .seconds(limit))
-                throw URLError(.timedOut)
-            }
-            defer { group.cancelAll() }
-            guard let first = try await group.next() else { throw URLError(.unknown) }
-            return first
+        do {
+            return try await delegate.tracker.send(request, on: session, stallTimeout: limit, maximumTimeout: maximumTimeout,
+                                                   totalDeadline: ContinuousClock.now.advanced(by: .seconds(maximumTimeout)))
+        } catch let error as URLError where error.code == .cancelled && !Task.isCancelled {
+            // 부른 쪽도 멈춤 감시도 취소하지 않았는데 취소로 끝났다: 공개 키가 고정 값과 달라 연결을 끊은 것이다.
+            // 취소가 아니라 연결 실패로 알려야 VPN 경로로 넘어간다.
+            throw URLError(.serverCertificateUntrusted)
         }
     }
 

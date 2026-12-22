@@ -70,10 +70,28 @@ public struct BuildDescriptor: Codable, Sendable, Hashable, Identifiable {
     public var ipa: IPAInfo
     public var publishedAt: Date
     /// 앱 아이콘 PNG(선택, docs/protocol-addenda.md F). JSON에는 base64 문자열로 담긴다.
-    public var icon: Data?
+    /// 값을 넣으면 `iconHash`도 맞춘다. 지울 때는 해시를 남긴다(목록에서 아이콘만 뺀 모양과 같다).
+    public var icon: Data? {
+        didSet { if let hash = Self.computeIconHash(icon) { iconHash = hash } }
+    }
+
+    /// `icon` PNG의 SHA-256(소문자 16진수 64자, 선택). 목록이 아이콘을 빼고 와도 이 값으로 받아 둔 아이콘을 찾는다.
+    public var iconHash: String?
 
     /// `icon`의 최대 크기(바이트). 코어도 같은 값으로 거부한다.
     public static let maxIconBytes = 64 * 1024
+
+    /// 아이콘이 있으면 SHA-256을 소문자 16진수 64자로 돌려준다. 없거나 비었으면 `nil`.
+    public static func computeIconHash(_ data: Data?) -> String? {
+        guard let data, !data.isEmpty else { return nil }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// ASCII 16진수 정확히 64자인지. 파일 이름으로도 쓰므로 다른 글자는 받지 않는다.
+    public static func isValidIconHash(_ value: String?) -> Bool {
+        guard let value, value.utf8.count == 64 else { return false }
+        return value.utf8.allSatisfy { (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }
+    }
 
     /// 게시한 사람이 적은 업데이트 내역(선택, docs/protocol-addenda.md T). 여러 줄 일반 글이다.
     public var releaseNotes: String?
@@ -103,6 +121,7 @@ public struct BuildDescriptor: Codable, Sendable, Hashable, Identifiable {
         ipa: IPAInfo,
         publishedAt: Date,
         icon: Data? = nil,
+        iconHash: String? = nil,
         releaseNotes: String? = nil
     ) {
         self.id = id
@@ -118,12 +137,13 @@ public struct BuildDescriptor: Codable, Sendable, Hashable, Identifiable {
         self.ipa = ipa
         self.publishedAt = publishedAt
         self.icon = icon
+        self.iconHash = Self.computeIconHash(icon) ?? (Self.isValidIconHash(iconHash) ? iconHash?.lowercased() : nil)
         self.releaseNotes = releaseNotes
     }
 
     enum CodingKeys: String, CodingKey {
         case id, bundleId, displayName, version, buildNumber, minOS, debug
-        case configuration, configurationEvidence, signing, ipa, publishedAt, icon, releaseNotes
+        case configuration, configurationEvidence, signing, ipa, publishedAt, icon, iconHash, releaseNotes
     }
 
     public init(from decoder: any Decoder) throws {
@@ -143,8 +163,11 @@ public struct BuildDescriptor: Codable, Sendable, Hashable, Identifiable {
         // 아이콘은 꾸밈이다. 형식이 틀리거나 너무 크면 빌드는 받고 아이콘만 버린다.
         if let data = try? c.decodeIfPresent(Data.self, forKey: .icon), data.count <= Self.maxIconBytes, Self.isPNG(data) {
             icon = data
+            iconHash = Self.computeIconHash(data)
         } else {
             icon = nil
+            let hash = try? c.decodeIfPresent(String.self, forKey: .iconHash)
+            iconHash = Self.isValidIconHash(hash) ? hash?.lowercased() : nil
         }
         // 내역도 꾸밈이다. 문자열이 아니거나 너무 길면 빌드는 받고 내역만 버린다.
         if let text = Self.cleanReleaseNotes(try? c.decodeIfPresent(String.self, forKey: .releaseNotes)),
@@ -175,6 +198,7 @@ public struct BuildDescriptor: Codable, Sendable, Hashable, Identifiable {
         try c.encode(ipa, forKey: .ipa)
         try c.encodeRDDate(publishedAt, forKey: .publishedAt)
         try c.encodeIfPresent(icon, forKey: .icon)
+        try c.encodeIfPresent(Self.computeIconHash(icon) ?? iconHash, forKey: .iconHash)
         try c.encodeIfPresent(releaseNotes, forKey: .releaseNotes)
     }
 

@@ -38,6 +38,32 @@ import Testing
         #expect(h.model.logSendError == nil)
     }
 
+    @Test func failedRefreshStillSendsLogsWhileTheTunnelIsConnected() async throws {
+        let h = Harness(storedHost: Harness.pairedHost)
+        h.transport.on("GET", "/v1/info", .json(Examples.info))
+        h.transport.on("GET", "/v1/builds", .fail(.timedOut))
+        h.transport.on("POST", "/v1/logs", .json(#"{"accepted":1}"#, status: 202))
+        await h.model.restore()
+
+        #expect(h.model.refreshErrorCode == HostAPIError.timedOutCode)
+        #expect(h.model.lastError != nil)
+        #expect(h.transport.count("POST", "/v1/logs") == 1)
+        let entries = try #require(h.transport.requests.last?.jsonBody?["entries"] as? [[String: Any]])
+        #expect(entries.contains { ($0["message"] as? String)?.contains("timed_out") == true })
+        #expect(h.model.logBook.unsentCount == 0)
+    }
+
+    @Test func failedRefreshAndFailedLogsStopAfterOneTry() async {
+        let h = Harness(storedHost: Harness.pairedHost)
+        h.transport.on("GET", "/v1/info", .fail(.timedOut))
+        h.transport.on("POST", "/v1/logs", .fail(.timedOut))
+        await h.model.restore()
+        #expect(h.model.refreshErrorCode == HostAPIError.timedOutCode)
+        #expect(h.transport.count("GET", "/v1/info") == 1)
+        #expect(h.transport.count("POST", "/v1/logs") == 1)
+        #expect(h.model.logBook.unsentCount > 0)
+    }
+
     @Test func doesNotSendWithoutTunnelOrHost() async {
         let off = Harness(tunnel: .off, storedHost: Harness.pairedHost)
         off.model.log(.info, "app", "x")

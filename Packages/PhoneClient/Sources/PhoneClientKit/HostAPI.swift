@@ -63,11 +63,11 @@ public final class ConditionalResponseCache: @unchecked Sendable {
 
 /// 호스트 한 곳(`https://<host>`)의 REST API(protocol §4). 만들 때 정한 주소로만 요청한다.
 public struct HostAPI: Sendable {
-    /// 요청 하나의 제한 시간(초).
+    /// 요청 하나의 제한 시간(초). 이 시간 동안 응답이 전혀 오지 않으면 끊는다(`HTTPTransport`).
     public struct Timeouts: Hashable, Sendable {
         /// 설치 세션 생성과 목록 조회를 뺀 모든 요청.
         public var request: TimeInterval
-        /// 빌드·파일·검토 목록 조회. 아이콘이 포함된 큰 JSON 응답을 셀룰러/DERP 경유에서도 받을 수 있도록 넉넉히 둔다.
+        /// 빌드·파일·검토 목록 조회. 큰 JSON 응답(이전 Mac은 아이콘도 포함)을 셀룰러/DERP 경유에서도 받을 수 있도록 넉넉히 둔다.
         public var list: TimeInterval
         /// `POST /v1/builds/{id}/sessions`. 호스트가 응답 전에 IPA 전체의 해시를 다시 계산하므로 길게 둔다.
         public var createSession: TimeInterval
@@ -232,8 +232,28 @@ public struct HostAPI: Sendable {
         try await call("GET", ["v1", "info"], expect: InfoResponse.self)
     }
 
-    public func builds() async throws -> [BuildDescriptor] {
-        try await call("GET", ["v1", "builds"], bodyData: nil, timeout: timeouts.list, expect: BuildsResponse.self, useConditionalCache: true).builds
+    /// 게시된 빌드 목록. `omitInlineIcons`면 아이콘 대신 `iconHash`만 받는다(docs/protocol-addenda.md F).
+    /// 이 요청을 모르는 이전 Mac은 아이콘을 함께 보낸다.
+    public func builds(omitInlineIcons: Bool = false) async throws -> [BuildDescriptor] {
+        try await call("GET", ["v1", "builds"], bodyData: nil, timeout: timeouts.list, expect: BuildsResponse.self, useConditionalCache: true,
+                       headers: omitInlineIcons ? ["X-RD-Icons": "none"] : [:], cacheVariant: omitInlineIcons ? "|icons=none" : "").builds
+    }
+
+    /// 빌드 하나의 아이콘 PNG(docs/protocol-addenda.md F). 내용이 `iconHash`와 같은지는 부른 쪽이 확인한다.
+    public func buildIcon(buildID: String) async throws -> Data {
+        var url = baseURL
+        for component in ["v1", "builds", try Self.checkedID(buildID), "icon"] { url.append(path: component, directoryHint: .notDirectory) }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeouts.request
+        request.setValue(client.headerValue, forHTTPHeaderField: "X-RD-Client")
+        request.setValue("image/png", forHTTPHeaderField: "Accept")
+        if let authorization { request.setValue(authorization, forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await sendChecked(request)
+        guard response.statusCode == 200, data.count <= BuildDescriptor.maxIconBytes, BuildDescriptor.isPNG(data) else {
+            throw HostAPIError.invalidResponse(status: response.statusCode, "build icon")
+        }
+        return data
     }
 
     public func requestPairing(code: PairingCode, deviceName: String) async throws -> PairRequestState {
@@ -793,9 +813,11 @@ public struct HostAPI: Sendable {
     }
 
     /// `authorization`은 이 요청 하나에만 싣는 `Authorization` 값이다(노드 묶기). 직접 연결의 값이 있으면 그것을 쓴다.
+    /// 응답을 바꾸는 `headers`를 실으면 `cacheVariant`로 캐시 키를 나눈다(다른 모양의 `ETag`가 섞이지 않게).
     private func call<T: Decodable>(_ method: String, _ path: [String], bodyData: Data?, timeout: TimeInterval, expect: T.Type,
                                     authorization requestAuthorization: String? = nil, expectedSuccessStatus: Int? = nil,
-                                    useConditionalCache: Bool = false) async throws -> T {
+                                    useConditionalCache: Bool = false, headers: [String: String] = [:],
+                                    cacheVariant: String = "") async throws -> T {
         var url = baseURL
         for component in path { url.append(path: component, directoryHint: .notDirectory) }
         var request = URLRequest(url: url)
@@ -803,6 +825,7 @@ public struct HostAPI: Sendable {
         request.timeoutInterval = timeout
         request.setValue(client.headerValue, forHTTPHeaderField: "X-RD-Client")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         if let value = authorization ?? requestAuthorization { request.setValue(value, forHTTPHeaderField: "Authorization") }
         if let bodyData {
             request.httpBody = bodyData
@@ -810,7 +833,7 @@ public struct HostAPI: Sendable {
         }
 
         let cacheKey = useConditionalCache && method == "GET" && conditionalCache != nil
-            ? "\(cacheScope ?? host)|/\(path.joined(separator: "/"))" : nil
+            ? "\(cacheScope ?? host)|/\(path.joined(separator: "/"))\(cacheVariant)" : nil
         var cachedEntry = cacheKey.flatMap { conditionalCache?.entry(for: $0) }
         if let cachedEntry {
             request.setValue(cachedEntry.etag, forHTTPHeaderField: "If-None-Match")

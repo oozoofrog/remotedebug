@@ -178,12 +178,13 @@ struct PhoneBuildIcon: View {
         }
     }
 
-    /// 화면은 설치 진행을 1초마다 다시 그리므로 빌드 id별로 한 번만 디코딩한다.
+    /// 화면은 설치 진행을 1초마다 다시 그리므로 아이콘 내용(해시)별로 한 번만 디코딩한다.
+    /// 늦게 받은 아이콘도 바로 보이고, 아이콘이 같은 빌드끼리는 그림 하나를 함께 쓴다.
     @MainActor private static let cache = NSCache<NSString, UIImage>()
 
     @MainActor private static func image(for build: BuildDescriptor) -> UIImage? {
         guard let data = build.icon else { return nil }
-        let key = build.id as NSString
+        let key = (build.iconHash ?? "\(build.id):\(data.count)") as NSString
         if let cached = cache.object(forKey: key) { return cached }
         guard let image = UIImage(data: data) else { return nil }
         cache.setObject(image, forKey: key)

@@ -352,6 +352,7 @@ public final class ClientModel {
     private let timing: Timing
     private let receivedStore: ReceivedFileStore
     private let resourceSnapshots: any ResourceSnapshotStoring
+    private let iconStore: any BuildIconStoring
     /// 시스템 백그라운드 세션의 전송을 멈추는 곳.
     private let downloader: any FileTransferCancelling
     private let reviewOutbox: any ReviewOutboxStoring
@@ -404,6 +405,8 @@ public final class ClientModel {
     @ObservationIgnored private var tunnelObserver: Task<Void, Never>?
     /// 현재 진행 중인 목록 받기 작업(중복 실행 합치기와 백그라운드 전환 시 취소용).
     @ObservationIgnored private var activeRefresh: (token: UUID, generation: Int, task: Task<HostAPI?, Never>)?
+    /// 목록에 해시만 온 아이콘을 받는 작업. 새 목록이 오면 바꾸고, 호스트가 바뀌면 취소한다.
+    @ObservationIgnored private var iconFetch: Running?
     /// 목록 받기 뒤의 동기화까지 포함한 전체 `refresh()` 실행 수(`hasVPNNeed`용).
     @ObservationIgnored private var refreshWorkInFlight = 0
     /// 앱이 백그라운드에 있다(`stopPolling`과 `resumePolling` 사이). 이때 끝난 새로고침 실패는 화면에 올리지 않는다.
@@ -457,8 +460,10 @@ public final class ClientModel {
         reviewDrafts: (any ReviewDraftStoring)? = nil,
         reviewCacheDirectory: URL? = nil,
         resourceSnapshots: (any ResourceSnapshotStoring)? = nil,
-        downloader: any FileTransferCancelling = FileDownloader.shared
+        downloader: any FileTransferCancelling = FileDownloader.shared,
+        iconStore: any BuildIconStoring = DiskBuildIconStore.shared
     ) {
+        self.iconStore = iconStore
         self.resourceSnapshots = resourceSnapshots ?? MemoryResourceSnapshotStore()
         self.downloader = downloader
         let outbox = reviewOutbox ?? MemoryReviewOutboxStore()
@@ -509,6 +514,7 @@ public final class ClientModel {
         resumeTask?.cancel()
         autoStartTask?.cancel()
         idleTask?.cancel()
+        iconFetch?.task.cancel()
         pairing?.task.cancel()
         pairingPrep?.cancel()
         for running in installTasks.values { running.task.cancel() }
@@ -1107,7 +1113,7 @@ public final class ClientModel {
                     let info = try await api.info()
                     // 다른 Mac이거나 규약이 다르면 빌드 목록을 받지 않는다.
                     guard info.hostId == current.hostId, info.protocolVersion == 1 else { return (info, nil, api) }
-                    return (info, try await api.builds(), api)
+                    return (info, try await api.builds(omitInlineIcons: true), api)
                 }
                 api = used
                 guard !Task.isCancelled, generation == self.hostGeneration else { return nil }
@@ -1122,7 +1128,8 @@ public final class ClientModel {
                 if self.builds.map(\.id) != list.map(\.id) {
                     self.log(.info, "builds", "빌드 목록 \(list.count)개: " + list.map { "\($0.displayName) \($0.id) 게시 \(RDTimestamp.string($0.publishedAt))" }.joined(separator: ", "))
                 }
-                self.builds = list
+                self.builds = self.hydrateIcons(in: list)
+                self.fetchMissingIcons(api: api, generation: generation)
                 self.buildsLoadedAt = self.clock.now
                 if let previous = self.refreshError, self.lastError == previous { self.lastError = nil }
                 self.refreshError = nil
@@ -1177,7 +1184,14 @@ public final class ClientModel {
         }
         activeRefresh = (token: token, generation: generation, task: task)
         isRefreshing = true
-        guard let _ = await task.value else { return }
+        guard let _ = await task.value else {
+            // 목록을 받지 못했어도 Mac에 닿을 수 있으면 실패를 적은 로그는 보낸다. 로그도 못 보내면 `sendLogs()`가 남겨 두고 끝낸다.
+            if !Task.isCancelled, generation == hostGeneration, !isBackgrounded, backgroundCount == backgroundsAtStart,
+               isDirectConnected || tunnelController.currentState() == .connected {
+                await sendLogs()
+            }
+            return
+        }
         guard !Task.isCancelled, generation == hostGeneration, backgroundCount == backgroundsAtStart else { return }
         await flushReviewOutbox()
         guard !Task.isCancelled, generation == hostGeneration, backgroundCount == backgroundsAtStart else { return }
@@ -1191,6 +1205,74 @@ public final class ClientModel {
         await sendLogs()
         guard !Task.isCancelled, generation == hostGeneration, backgroundCount == backgroundsAtStart else { return }
         await sendCrashes()
+    }
+
+    // MARK: 빌드 아이콘 (docs/protocol-addenda.md F)
+
+    /// 목록에 실려 온 아이콘은 보관하고, 해시만 온 빌드에는 보관해 둔 아이콘을 채운다.
+    private func hydrateIcons(in list: [BuildDescriptor]) -> [BuildDescriptor] {
+        list.map { build in
+            var build = build
+            guard let hash = build.iconHash else { return build }
+            if let icon = build.icon {
+                iconStore.save(icon, hash: hash)
+            } else {
+                build.icon = iconStore.load(hash: hash)
+            }
+            return build
+        }
+    }
+
+    /// 보관해 두지 않은 아이콘을 뒤에서 받는다(같은 아이콘은 한 번, 한꺼번에 4개까지). 목록 받기와 동기화는 기다리지 않는다.
+    /// 받지 못한 아이콘은 이름 타일로 남고 다음 새로고침 때 다시 받는다.
+    private func fetchMissingIcons(api: HostAPI, generation: Int) {
+        iconFetch?.task.cancel()
+        iconFetch = nil
+        var seen: Set<String> = []
+        let missing = builds.compactMap { build -> (hash: String, buildID: String)? in
+            guard build.icon == nil, let hash = build.iconHash, seen.insert(hash).inserted else { return nil }
+            return (hash, build.id)
+        }
+        guard !missing.isEmpty else { return }
+        let token = UUID()
+        let task = Task { [weak self] in
+            await withTaskGroup(of: (hash: String, result: Result<Data, any Error>).self) { group in
+                var waiting = missing[...]
+                func startNext() {
+                    guard let next = waiting.popFirst() else { return }
+                    group.addTask {
+                        do { return (next.hash, .success(try await api.buildIcon(buildID: next.buildID))) }
+                        catch { return (next.hash, .failure(error)) }
+                    }
+                }
+                for _ in 0..<4 { startNext() }
+                while let (hash, result) = await group.next() {
+                    guard let self, !Task.isCancelled, generation == self.hostGeneration else {
+                        group.cancelAll()
+                        return
+                    }
+                    switch result {
+                    case .success(let data): self.applyIcon(data, hash: hash)
+                    case .failure(let error):
+                        self.log(.debug, "builds", "아이콘 받기 실패: \(Self.logDetail(for: error))")
+                        // Mac에 닿지 않으면 남은 아이콘은 다음 새로고침으로 미룬다.
+                        if (error as? HostAPIError)?.isConnectionFailure == true { waiting = [] }
+                    }
+                    startNext()
+                }
+            }
+            if let self, self.iconFetch?.token == token { self.iconFetch = nil }
+        }
+        iconFetch = Running(token: token, task: task)
+    }
+
+    private func applyIcon(_ data: Data, hash: String) {
+        // 목록을 받은 뒤 Mac에서 아이콘이 바뀌었으면 해시가 다르다.
+        guard BuildDescriptor.computeIconHash(data) == hash else { return }
+        iconStore.save(data, hash: hash)
+        for index in builds.indices where builds[index].icon == nil && builds[index].iconHash == hash {
+            builds[index].icon = data
+        }
     }
 
     // MARK: 파일
@@ -1840,6 +1922,8 @@ public final class ClientModel {
         activeRefresh?.task.cancel()
         activeRefresh = nil
         isRefreshing = false
+        iconFetch?.task.cancel()
+        iconFetch = nil
         resumeTask?.cancel()
         resumeTask = nil
     }
@@ -1922,6 +2006,8 @@ public final class ClientModel {
         agentBoard = nil
         agentError = nil
         builds = []
+        iconFetch?.task.cancel()
+        iconFetch = nil
         buildsLoadedAt = nil
         remoteProjects = []
         activeRefresh?.task.cancel()
@@ -2222,7 +2308,7 @@ public final class ClientModel {
 
     /// Mac이 필요한 일이 남았는가. 남아 있으면 자동으로 켠 VPN을 끄지 않는다.
     var hasVPNNeed: Bool {
-        autoStartTask != nil || !activeMediaStreams.isEmpty || refreshWorkInFlight > 0 || isSendingLogs || isSendingCrashes
+        autoStartTask != nil || !activeMediaStreams.isEmpty || refreshWorkInFlight > 0 || iconFetch != nil || isSendingLogs || isSendingCrashes
             || !installTasks.isEmpty || !activeSessions.isEmpty || installs.values.contains(where: \.isInProgress)
             || downloadTasks.keys.contains { !directDownloads.contains($0) }
             || fileDownloads.contains { $0.value == .downloading && !directDownloads.contains($0.key) }
@@ -2840,6 +2926,7 @@ public final class ClientModel {
             var tasks: [Task<Void, Never>] = installTasks.values.map(\.task) + Array(downloadTasks.values)
             if let pairing { tasks.append(pairing.task) }
             if let resumeTask { tasks.append(resumeTask) }
+            if let iconFetch { tasks.append(iconFetch.task) }
             if tasks.isEmpty { return }
             for task in tasks { await task.value }
             await Task.yield()

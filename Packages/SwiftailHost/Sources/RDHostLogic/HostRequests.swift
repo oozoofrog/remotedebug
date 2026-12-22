@@ -19,7 +19,28 @@ extension HostLogic {
                 let a = $0.sortTimestamp ?? hostTimestamp($0.descriptor.publishedAt), b = $1.sortTimestamp ?? hostTimestamp($1.descriptor.publishedAt)
                 return a == b ? $0.descriptor.id < $1.descriptor.id : a > b
             }
-            return conditionalJSON(object(["builds": try sorted.map { try wireObject($0.wire, fallback: $0.descriptor) }]), request: request)
+            // `X-RD-Icons: none`이면 아이콘을 빼고 해시만 싣는다(addenda F). 헤더가 없는 이전 앱에는 지금처럼 함께 보낸다.
+            let omitIcons = request.header("x-rd-icons")?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "none"
+            let list = try sorted.map { build -> Any in
+                guard var dict = try wireObject(build.wire, fallback: build.descriptor) as? [String: Any] else {
+                    throw HostErrors.make("internal")
+                }
+                // 해시는 `GET /v1/builds/{id}/icon`이 줄 수 있는 아이콘에만 싣는다.
+                dict["iconHash"] = BuildDescriptor.computeIconHash(build.descriptor.icon)
+                if omitIcons { dict.removeValue(forKey: "icon") }
+                return dict
+            }
+            return conditionalJSON(object(["builds": list]), request: request, varyHeaders: ["X-RD-Icons"])
+        case "buildIcon":
+            guard let build = builds[route.parameter] else { throw HostErrors.make("build_not_found") }
+            guard let icon = build.descriptor.icon, let hash = BuildDescriptor.computeIconHash(icon) else { throw HostErrors.make("not_found") }
+            let etag = "\"\(hash)\"", cacheControl = "private, max-age=31536000, immutable"
+            if let ifNoneMatch = request.header("if-none-match"), Self.weakETagMatches(ifNoneMatch, etag: etag) {
+                return HostResponse(status: 304, headers: [("ETag", etag), ("Cache-Control", cacheControl)], body: .none)
+            }
+            return HostResponse(status: 200, headers: [
+                ("Content-Type", "image/png"), ("Cache-Control", cacheControl), ("X-Content-Type-Options", "nosniff"), ("ETag", etag)
+            ], body: .bytes(Array(icon)))
         case "updates":
             // 한 앱(번들 ID)의 가장 최근 게시 빌드 메타데이터만 돌려준다(아이콘 제외). 다른 `/v1/*`처럼 페어링한 기기만 받는다.
             guard FeedbackChecklist.isValidBundleID(route.parameter) else { throw HostErrors.make("bad_request", "bundleId가 올바르지 않습니다.") }

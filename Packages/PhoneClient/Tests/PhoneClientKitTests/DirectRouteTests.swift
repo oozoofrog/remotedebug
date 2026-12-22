@@ -125,7 +125,8 @@ struct DirectHarness {
             tunnel: tunnel,
             clock: clock,
             direct: route,
-            push: push
+            push: push,
+            iconStore: MemoryBuildIconStore()
         )
     }
 

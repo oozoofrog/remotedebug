@@ -92,7 +92,7 @@ public struct HostAPIError: Error, Equatable, Sendable {
     }
 
     public static let reachableConnectionFailedMessage = String(localized: "Mac에 연결할 수 없습니다. Mac이 깨어 있고 공유 중인지 확인한 뒤 다시 시도하세요.")
-    public static let reachableTimedOutMessage = String(localized: "Mac의 응답 시간이 지났습니다. Mac이 깨어 있고 공유 중인지 확인한 뒤 다시 시도하세요.")
+    public static let reachableTimedOutMessage = String(localized: "제한 시간 안에 Mac 응답을 다 받지 못했습니다. 네트워크가 느리거나 Mac이 잠들어 있을 수 있으니 잠시 뒤 다시 시도하세요.")
 
     /// 이미 VPN이나 직접 연결이 살아 있을 때는 "iPhone의 VPN이 켜져 있는지" 안내 대신 Mac 상태 확인을 권한다.
     public static func displayMessage(for message: String, code: String? = nil, isHostReachable: Bool) -> String {
