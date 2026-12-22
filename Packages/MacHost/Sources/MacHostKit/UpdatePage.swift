@@ -1,6 +1,8 @@
+import Darwin
 import Foundation
 import Observation
 import RDModels
+import Synchronization
 
 /// 업데이트 페이지 설정 입력(docs/protocol-addenda.md I. 예전 Go 코어의 `rd_update_page_set`과 같은 JSON).
 public struct UpdatePageConfig: Codable, Sendable, Hashable {
@@ -42,10 +44,48 @@ public struct TailscaleCLI: TailscaleControlling {
         "/usr/local/bin/tailscale",
     ]
 
-    public init() {}
+    public static let timedOutStatus: Int32 = 124
+    public let timeout: Duration
+    public let candidates: [String]
+
+    public init(timeout: Duration = .seconds(10), candidates: [String] = Self.candidates) {
+        self.timeout = timeout
+        self.candidates = candidates
+    }
+
+    private struct RunState {
+        typealias Continuation = CheckedContinuation<(status: Int32, output: String)?, Never>
+
+        var continuation: Continuation?
+        let reader: DispatchSourceRead
+        let timer: DispatchSourceTimer
+        var data = Data()
+
+        // 자손이 쓰기 끝을 물고 있어도 EOF를 기다리지 않는다. 계속 써도 한 번에 파이프
+        // 용량보다 넉넉한 1 MiB까지만 읽고 잠금을 풀어 타이머가 끼어들 수 있게 한다.
+        mutating func drain(_ fd: Int32) {
+            var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+            let start = data.count
+            while data.count - start < 1024 * 1024 {
+                let count = Darwin.read(fd, &buffer, buffer.count)
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { break }
+                data.append(buffer, count: count)
+            }
+        }
+
+        mutating func claim(draining fd: Int32? = nil) -> Continuation? {
+            guard let continuation else { return nil }
+            self.continuation = nil
+            timer.cancel()
+            if let fd { drain(fd) }
+            reader.cancel()
+            return continuation
+        }
+    }
 
     public func run(_ arguments: [String]) async -> (status: Int32, output: String)? {
-        guard let path = Self.candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return nil }
+        guard let path = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return nil }
         return await withCheckedContinuation { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: path)
@@ -58,19 +98,107 @@ public struct TailscaleCLI: TailscaleControlling {
             process.standardOutput = pipe
             process.standardError = pipe
             process.standardInput = FileHandle.nullDevice
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(returning: (127, error.localizedDescription))
+            let queue = DispatchQueue.global(qos: .utility)
+            let fd = pipe.fileHandleForReading.fileDescriptor
+            guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
+                let message = String(cString: strerror(errno))
+                try? pipe.fileHandleForReading.close()
+                try? pipe.fileHandleForWriting.close()
+                continuation.resume(returning: (127, message))
                 return
             }
-            // 출력이 파이프 버퍼보다 커도 막히지 않게 끝까지 읽은 뒤 종료를 기다린다.
-            DispatchQueue.global(qos: .utility).async {
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                continuation.resume(returning: (process.terminationStatus, String(decoding: data, as: UTF8.self)))
+            let state = Mutex(RunState(
+                continuation: continuation,
+                reader: DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue),
+                timer: DispatchSource.makeTimerSource(queue: queue)
+            ))
+            state.withLock { run in
+                run.reader.setEventHandler {
+                    state.withLock { run in
+                        if run.continuation != nil { run.drain(fd) }
+                    }
+                }
+                // 마지막 읽기 콜백이 끝난 뒤에만 fd를 닫아 재사용된 fd를 읽지 않게 한다.
+                run.reader.setCancelHandler {
+                    try? pipe.fileHandleForReading.close()
+                    try? pipe.fileHandleForWriting.close()
+                }
+                run.reader.activate()
+                run.timer.setEventHandler {
+                    guard let continuation = state.withLock({ $0.claim() }) else { return }
+                    if process.isRunning {
+                        process.terminate()
+                        queue.asyncAfter(deadline: .now() + .milliseconds(200)) {
+                            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                        }
+                    }
+                    continuation.resume(returning: (Self.timedOutStatus, "tailscale CLI timed out"))
+                }
+                run.timer.activate()
+            }
+            process.terminationHandler = { process in
+                let result = state.withLock { run -> (RunState.Continuation, Data)? in
+                    guard let continuation = run.claim(draining: fd) else { return nil }
+                    return (continuation, run.data)
+                }
+                if let (continuation, data) = result {
+                    continuation.resume(returning: (process.terminationStatus, String(decoding: data, as: UTF8.self)))
+                }
+            }
+            do {
+                try process.run()
+                state.withLock { run in
+                    if run.continuation != nil { run.timer.schedule(deadline: .now() + timeout / .seconds(1)) }
+                }
+            } catch {
+                state.withLock { $0.claim() }?.resume(returning: (127, error.localizedDescription))
             }
         }
+    }
+}
+
+enum TailscaleRouteLookup {
+    case confirmed(UpdatePageModel.TailscaleState, isRouted: Bool)
+    case failed(UpdatePageModel.TailscaleState)
+}
+
+private enum ProxyLookup {
+    case proxy(String?)
+    case failed
+}
+
+extension TailscaleControlling {
+    func route(port: Int, path: String?, localProxy: String?) async -> TailscaleRouteLookup {
+        guard let status = await run(["status", "--json"]) else {
+            return .confirmed(.missing, isRouted: false)
+        }
+        guard status.status == 0,
+              let json = (try? JSONSerialization.jsonObject(with: Data(status.output.utf8))) as? [String: Any] else {
+            let reason = status.status == TailscaleCLI.timedOutStatus ? String(localized: "응답 시간 초과") : String(localized: "응답 없음")
+            return .failed(.notConnected(reason))
+        }
+        let state = json["BackendState"] as? String ?? ""
+        let dns = ((json["Self"] as? [String: Any])?["DNSName"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard state == "Running", !dns.isEmpty else {
+            return .confirmed(.notConnected(state.isEmpty ? String(localized: "응답 없음") : state), isRouted: false)
+        }
+        let connected = UpdatePageModel.TailscaleState.connected(dnsName: dns)
+        guard let path, let localProxy else { return .confirmed(connected, isRouted: false) }
+        switch await currentProxy(dns: dns, port: port, path: path) {
+        case .proxy(let matched): return .confirmed(connected, isRouted: matched == localProxy)
+        case .failed: return .failed(connected)
+        }
+    }
+
+    private func currentProxy(dns: String, port: Int, path: String) async -> ProxyLookup {
+        guard let result = await run(["serve", "status", "--json"]), result.status == 0,
+              let json = (try? JSONSerialization.jsonObject(with: Data(result.output.utf8))) as? [String: Any]
+        else { return .failed }
+        let web = json["Web"] as? [String: Any]
+        let site = web?["\(dns):\(port)"] as? [String: Any]
+        let handlers = site?["Handlers"] as? [String: Any]
+        let handler = handlers?[path] as? [String: Any]
+        return .proxy((handler?["Proxy"] as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
     }
 }
 
@@ -166,21 +294,15 @@ public final class UpdatePageModel {
 
     /// 공식 Tailscale 연결과 경로를 다시 읽는다.
     public func refresh() async {
-        guard let status = await cli.run(["status", "--json"]) else {
-            tailscale = .missing
+        switch await cli.route(port: 443, path: settings?.path, localProxy: localProxy) {
+        case .confirmed(let state, let routed):
+            tailscale = state
+            isRouted = routed
+        case .failed(let state):
+            if isRouted, settings != nil { return }
+            tailscale = state
             isRouted = false
-            return await apply()
         }
-        let json = (try? JSONSerialization.jsonObject(with: Data(status.output.utf8))) as? [String: Any]
-        let state = json?["BackendState"] as? String ?? ""
-        let dns = ((json?["Self"] as? [String: Any])?["DNSName"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        guard state == "Running", !dns.isEmpty else {
-            tailscale = .notConnected(state.isEmpty ? String(localized: "응답 없음") : state)
-            isRouted = false
-            return await apply()
-        }
-        tailscale = .connected(dnsName: dns)
-        isRouted = await currentProxy(dns: dns) == localProxy
         await apply()
     }
 
@@ -213,17 +335,6 @@ public final class UpdatePageModel {
     private var localProxy: String? {
         guard let port = settings?.port, port > 0 else { return nil }
         return "http://127.0.0.1:\(port)"
-    }
-
-    private func currentProxy(dns: String) async -> String? {
-        guard let path = settings?.path, let result = await cli.run(["serve", "status", "--json"]), result.status == 0,
-              let json = (try? JSONSerialization.jsonObject(with: Data(result.output.utf8))) as? [String: Any],
-              let web = json["Web"] as? [String: Any],
-              let site = web["\(dns):443"] as? [String: Any],
-              let handlers = site["Handlers"] as? [String: Any],
-              let handler = handlers[path] as? [String: Any]
-        else { return nil }
-        return (handler["Proxy"] as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
     private func apply() async {

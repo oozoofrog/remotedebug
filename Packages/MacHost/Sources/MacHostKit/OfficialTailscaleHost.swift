@@ -77,21 +77,15 @@ public final class OfficialTailscaleHostModel {
     }
 
     public func refresh() async {
-        guard let status = await cli.run(["status", "--json"]) else {
-            tailscale = .missing
+        switch await cli.route(port: httpsPort, path: "/", localProxy: localProxy) {
+        case .confirmed(let state, let routed):
+            tailscale = state
+            isRouted = routed
+        case .failed(let state):
+            if isRouted, publicHost != nil { return }
+            tailscale = state
             isRouted = false
-            return await apply()
         }
-        let json = (try? JSONSerialization.jsonObject(with: Data(status.output.utf8))) as? [String: Any]
-        let state = json?["BackendState"] as? String ?? ""
-        let dns = ((json?["Self"] as? [String: Any])?["DNSName"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        guard state == "Running", !dns.isEmpty else {
-            tailscale = .notConnected(state.isEmpty ? String(localized: "응답 없음") : state)
-            isRouted = false
-            return await apply()
-        }
-        tailscale = .connected(dnsName: dns)
-        isRouted = await currentProxy(dns: dns) == localProxy
         await apply()
     }
 
@@ -127,17 +121,6 @@ public final class OfficialTailscaleHostModel {
     private var localProxy: String? {
         guard let port = settings?.port, port > 0 else { return nil }
         return "http://127.0.0.1:\(port)"
-    }
-
-    private func currentProxy(dns: String) async -> String? {
-        guard let result = await cli.run(["serve", "status", "--json"]), result.status == 0,
-              let json = (try? JSONSerialization.jsonObject(with: Data(result.output.utf8))) as? [String: Any],
-              let web = json["Web"] as? [String: Any],
-              let site = web["\(dns):\(httpsPort)"] as? [String: Any],
-              let handlers = site["Handlers"] as? [String: Any],
-              let handler = handlers["/"] as? [String: Any]
-        else { return nil }
-        return (handler["Proxy"] as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
     private func apply() async {
