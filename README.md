@@ -93,7 +93,7 @@ Traffic between the Mac and the iPhone goes through the tailnet, which on the iP
 
 - **Automatic on**: when the app needs the Mac (refreshing the build list, installing, receiving a file, sending logs, crashes or feedback, pairing from a link) and no VPN is up, it turns its own VPN on, waits up to 15 seconds, and shows "VPN 켜는 중…". It does this only when its VPN configuration already exists and is the selected one. It never triggers the iOS "Add VPN Configurations" prompt, never switches away from another selected VPN, and never replaces another app's running VPN; those stay behind the buttons.
 - **Automatic off**: a VPN the app turned on by itself is turned off after 30 seconds without an install (including one waiting in the iOS installer), a file transfer, or a send. A VPN you turned on yourself, or another app's VPN, is left alone.
-- **Path**: the VPN card shows "연결됨 · 직접 연결(같은 네트워크)" (direct, same network), "연결됨 · 직접 연결" (direct), or "연결됨 · 중계 서버 경유" (through a relay).
+- **Path**: the VPN card shows "연결됨 · 직접 연결(같은 네트워크)" (direct, same network), "연결됨 · 직접 경로(중계 없음)" (direct path, no relay), or "연결됨 · 중계 서버 경유" (through a relay).
 - **On Demand (optional, off by default)**: Settings > "Mac에 연결할 때 VPN 자동으로 켜기(주문형)" saves an iOS On Demand rule for the paired Mac's address. With it on, iOS turns the VPN back on even after you turn it off.
 
 ## Same-network direct connection (no VPN)
