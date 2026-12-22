@@ -98,6 +98,53 @@ import Testing
         #expect(AppBuildGrouping.groups([]).isEmpty)
     }
 
+    private static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01])
+
+    @Test func iconHashIsComputedAndValidated() {
+        // `printf abc | shasum -a 256`
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        #expect(BuildDescriptor.computeIconHash(Data("abc".utf8)) == abc)
+        #expect(BuildDescriptor.computeIconHash(nil) == nil)
+        #expect(BuildDescriptor.computeIconHash(Data()) == nil)
+        #expect(BuildDescriptor.isValidIconHash(abc) && BuildDescriptor.isValidIconHash(abc.uppercased()))
+        for bad in [nil, "", String(abc.dropLast()), abc + "0", "../" + abc.dropFirst(3), "g" + abc.dropFirst(), String(repeating: "０", count: 64)] {
+            #expect(!BuildDescriptor.isValidIconHash(bad), "\(bad ?? "nil")")
+        }
+
+        var d = sample()
+        #expect(d.iconHash == nil)
+        d.icon = Self.png
+        #expect(d.iconHash == BuildDescriptor.computeIconHash(Self.png))
+        d.icon = nil
+        #expect(d.iconHash == BuildDescriptor.computeIconHash(Self.png))
+    }
+
+    @Test func iconHashSurvivesAnIconlessPayload() throws {
+        var d = sample()
+        d.icon = Self.png
+        let hash = try #require(d.iconHash)
+        var object = try JSONSerialization.jsonObject(with: try RDJSON.encoder().encode(d)) as! [String: Any]
+        #expect(object["iconHash"] as? String == hash)
+
+        func decoded(_ hashValue: Any?, keepIcon: Bool = false) throws -> BuildDescriptor {
+            var copy = object
+            if !keepIcon { copy["icon"] = nil }
+            copy["iconHash"] = hashValue
+            return try RDJSON.decoder().decode(BuildDescriptor.self, from: JSONSerialization.data(withJSONObject: copy))
+        }
+        let slim = try decoded(hash.uppercased())
+        #expect(slim.icon == nil && slim.iconHash == hash)
+        #expect(try RDJSON.decoder().decode(BuildDescriptor.self, from: RDJSON.encoder().encode(slim)) == slim)
+        for bad: Any? in [nil, "abc", "../" + hash.dropFirst(3), 7] { #expect(try decoded(bad).iconHash == nil) }
+        // 아이콘이 있으면 실려 온 해시보다 내용이 먼저다. 이전 Mac은 해시를 보내지 않는다.
+        #expect(try decoded(String(repeating: "0", count: 64), keepIcon: true).iconHash == hash)
+        #expect(try decoded(nil, keepIcon: true).iconHash == hash)
+        // 버린 아이콘은 해시만 남는다.
+        object["icon"] = "bm90IHBuZw=="
+        let dropped = try decoded(hash, keepIcon: true)
+        #expect(dropped.icon == nil && dropped.iconHash == hash)
+    }
+
     @Test func makeIDMatchesSpec() {
         // sha256("com.example.app.Sample\n" + 64×"0") 의 앞 8자리
         let zeros = String(repeating: "0", count: 64)

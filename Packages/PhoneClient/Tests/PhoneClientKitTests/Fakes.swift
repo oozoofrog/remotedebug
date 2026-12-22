@@ -476,7 +476,8 @@ struct Harness {
         reviewDrafts: (any ReviewDraftStoring)? = nil,
         receivedFiles: ReceivedFileStore? = nil,
         resourceSnapshots: (any ResourceSnapshotStoring)? = nil,
-        downloader: any FileTransferCancelling = FakeTransferCanceller()
+        downloader: any FileTransferCancelling = FakeTransferCanceller(),
+        iconStore: any BuildIconStoring = MemoryBuildIconStore()
     ) {
         self.tunnel = FakeTunnel(tunnel)
         self.store = InMemoryPairedHostStore(host: storedHost)
@@ -501,7 +502,8 @@ struct Harness {
             reviewDrafts: reviewDrafts,
             reviewCacheDirectory: cacheBase.appendingPathComponent("rd-review-cache-\(UUID().uuidString)"),
             resourceSnapshots: resourceSnapshots,
-            downloader: downloader
+            downloader: downloader,
+            iconStore: iconStore
         )
     }
 

@@ -168,16 +168,18 @@ public final class HostLogic: HostRequestHandling, @unchecked Sendable {
         return try body()
     }
 
-    func conditionalJSON(_ response: HostResponse, request: HostRequest) -> HostResponse {
+    /// `varyHeaders`는 응답 본문을 바꾸는 요청 헤더다. 200과 304 모두 `Vary`에 싣는다.
+    func conditionalJSON(_ response: HostResponse, request: HostRequest, varyHeaders: [String] = []) -> HostResponse {
         guard response.status == 200, case .bytes(let bytes) = response.body else { return response }
         let digest = SHA256.hash(data: bytes)
         let hex = digest.map { String(format: "%02x", $0) }.joined()
         let etag = "\"\(hex)\""
+        let vary = varyHeaders.isEmpty ? [] : [("Vary", varyHeaders.joined(separator: ", "))]
         if let ifNoneMatch = request.header("if-none-match"), Self.weakETagMatches(ifNoneMatch, etag: etag) {
-            return HostResponse(status: 304, headers: [("ETag", etag), ("Cache-Control", "no-store")], body: .none)
+            return HostResponse(status: 304, headers: [("ETag", etag), ("Cache-Control", "no-store")] + vary, body: .none)
         }
         var updated = response
-        updated.headers.append(("ETag", etag))
+        updated.headers += [("ETag", etag)] + vary
         return updated
     }
 

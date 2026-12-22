@@ -61,6 +61,8 @@ extension HostLogic {
         default:
             if path.count == 3 && path[0] == "v1" && path[1] == "resources" { name = "resource"; parameter = path[2]; methods = ["GET", "DELETE"] }
             else if path.count == 3 && path[0] == "v1" && path[1] == "builds" { name = "buildDelete"; parameter = path[2]; methods = ["DELETE"] }
+            // 아이콘 하나(addenda F): 모든 리스너가 받는다.
+            else if path.count == 4 && path[0] == "v1" && path[1] == "builds" && path[3] == "icon" { name = "buildIcon"; parameter = path[2] }
             else if path.count == 3 && path[0] == "v1" && path[1] == "apps" { name = "appDelete"; parameter = path[2]; methods = ["DELETE"] }
             else if path.count == 3 && path[0] == "v1" && path[1] == "projects" { name = "projectDelete"; parameter = path[2]; methods = ["DELETE"] }
             // 검토 요청(addenda U): 두 리스너 모두 받는다.

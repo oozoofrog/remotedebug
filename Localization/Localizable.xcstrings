@@ -8304,6 +8304,7 @@
       }
     },
     "Mac의 응답 시간이 지났습니다. Mac이 깨어 있고 공유 중인지 확인한 뒤 다시 시도하세요.": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -38564,6 +38565,40 @@
         }
       }
     },
+    "응답 시간 초과": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Timed out"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "応答タイムアウト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "응답 시간 초과"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "响应超时"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回應逾時"
+          }
+        }
+      }
+    },
     "응답한 Mac의 주소가 연결하려던 Mac과 다릅니다. Mac의 QR 코드로 페어링하세요.": {
       "localizations": {
         "en": {
@@ -45864,6 +45899,40 @@
         }
       }
     },
+    "제한 시간 안에 Mac 응답을 다 받지 못했습니다. 네트워크가 느리거나 Mac이 잠들어 있을 수 있으니 잠시 뒤 다시 시도하세요.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Did not finish receiving the Mac's response in time. The network may be slow or the Mac may be asleep. Try again in a moment."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "制限時間内にMacの応答をすべて受信できませんでした。ネットワークが遅いか、Macがスリープしている可能性があります。しばらくしてからもう一度試してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "제한 시간 안에 Mac 응답을 다 받지 못했습니다. 네트워크가 느리거나 Mac이 잠들어 있을 수 있으니 잠시 뒤 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能在限定时间内收完 Mac 的响应。网络可能较慢，或 Mac 可能已睡眠。请稍后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能在時限內收完 Mac 的回應。網路可能較慢，或 Mac 可能已進入睡眠。請稍後再試一次。"
+          }
+        }
+      }
+    },
     "제한 시간 안에 USB 케이블 설치가 끝났는지 확인하지 못했습니다. 홈 화면에서 앱이 설치되었는지 확인하고, 없으면 다시 설치하세요.": {
       "localizations": {
         "en": {
@@ -46729,6 +46798,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "僅上一個修訂版 (r%lld) 保留全部附件，前 2–5 版僅保留文字附件。"
+          }
+        }
+      }
+    },
+    "직접 경로(중계 없음)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct path (no relay)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接経路(中継なし)"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "직접 경로(중계 없음)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接路径（无中继）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接路徑（無中繼）"
           }
         }
       }

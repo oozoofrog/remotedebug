@@ -306,7 +306,7 @@ public struct PeerPath: Codable, Sendable, Hashable {
     /// 화면에 보여 줄 경로 이름.
     public var label: String {
         if !direct { return String(localized: "중계 서버 경유") }
-        return isLocalNetwork ? String(localized: "직접 연결(같은 네트워크)") : String(localized: "직접 연결")
+        return isLocalNetwork ? String(localized: "직접 연결(같은 네트워크)") : String(localized: "직접 경로(중계 없음)")
     }
 
     /// 중계 지역 표시 문구(예: 숫자 ID `"26"` → `"지역 26"`, 지역 코드 `"tok"` → `"tok"`).
